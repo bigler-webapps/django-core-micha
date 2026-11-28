@@ -10,7 +10,7 @@ import sys
 import threading
 import time
 
-from .http_relay import HOP_HEADERS, MAX_BYTES, allowed_path
+from .http_relay import HOP_HEADERS, MAX_BYTES, allowed_path, persistent_command
 from .relay_pool import RelayPool
 from .relay_response import validate_response
 from django_core_micha.scripts.isolated_test_start import (
@@ -112,7 +112,7 @@ def handler_for(project, cwd):
                 raise RuntimeError("relay server closed")
             if pool is None:
                 command = ["docker", "compose", "-p", project, "-f", "docker-compose.test-management.yml", "exec", "-T",
-                           "backend", "python", "-m", "django_core_micha.test_management.http_relay", "--persistent"]
+                           "backend", "python", "-c", persistent_command()]
                 pool = RelayPool(command, cwd, compose_env(project, cwd))
             return pool
 

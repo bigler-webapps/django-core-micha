@@ -8,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from django_core_micha.test_management import local_proxy, relay_response
+from django_core_micha.test_management import http_relay, local_proxy, relay_response
 from django_core_micha.test_management.relay_pool import RelayPool
 
 
@@ -57,8 +57,27 @@ def test_handler_builds_persistent_relay_command(tmp_path, monkeypatch):
     assert len(built) == 1
     command = built[0][0]
     assert command[:3] == ['docker', 'compose', '-p'] and command[3] == 'app'
-    assert command[-4:] == ['python', '-m', 'django_core_micha.test_management.http_relay', '--persistent']
+    assert command[-3:-1] == ['python', '-c'] and command[-1] == http_relay.persistent_command()
     assert 'exec' in command and '-T' in command and 'backend' in command
+
+
+def test_shipped_loop_runs_on_container_with_old_relay_module(tmp_path):
+    """The container pins an older dcm: only relay() and MAX_BYTES exist there."""
+    import subprocess
+    package = tmp_path / 'django_core_micha' / 'test_management'
+    package.mkdir(parents=True)
+    (tmp_path / 'django_core_micha' / '__init__.py').write_text('')
+    (package / '__init__.py').write_text('')
+    (package / 'http_relay.py').write_text(
+        "MAX_BYTES = 64\n"
+        "def relay(message):\n"
+        "    if message.get('bad'): raise ValueError()\n"
+        "    return {'status': 200, 'headers': [], 'body': message['path']}\n")
+    frames = b'{"path":"a"}\n{"bad":1}\n' + b'x' * 300 + b'\n{"path":"b"}\n'
+    result = subprocess.run([sys.executable, '-c', http_relay.persistent_command()], input=frames,
+                            capture_output=True, timeout=20, cwd=tmp_path, env={'PYTHONPATH': str(tmp_path)})
+    statuses = [json.loads(line)['status'] for line in result.stdout.decode().splitlines()]
+    assert statuses == [200, 502, 502, 200]
 
 
 @pytest.mark.parametrize('script', ['pass', "import sys; sys.stdin.readline(); print('bad',flush=True)", 'import sys,time; sys.stdin.readline(); time.sleep(2)'])
