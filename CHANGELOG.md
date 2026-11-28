@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.48.2
+
+- DCM-NOTIF-33 fix: `NotificationPushActionToken` now names its (expires_at, consumed_at) index `notif_action_expiry_idx` in the model, matching migration 0012. 3.47.0 and later declared it unnamed, so `makemigrations --check` in consumer apps wanted a `0013_rename_...` migration. No migration is added or needed; a test guards model/migration sync. Intended as 3.47.1, but main was already at 3.48.1, so it ships as 3.48.2.
+
 ## 3.48.1
 
 - DCM-DX-18 fix: the persistent relay loop is now shipped from the host as `python -c` and runs on top of the container's own `relay()`, so isolated instances whose app pins an older dcm (no `--persistent` mode) work again; the container-side allow list and size limits stay the enforcing code. Update both global run-dev installations (Python313 and Python314).

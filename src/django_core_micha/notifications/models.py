@@ -327,4 +327,4 @@ class NotificationPushActionToken(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
-        indexes = [models.Index(fields=["expires_at", "consumed_at"])]
+        indexes = [models.Index(fields=["expires_at", "consumed_at"], name="notif_action_expiry_idx")]
