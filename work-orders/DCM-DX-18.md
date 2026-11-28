@@ -147,3 +147,5 @@ Tier 3 in a shared core: configured implementer, full independent review (envelo
 ## Gate record
 
 Earlier round (2026-11-22): the previous Part A was released by the operator and dropped the same day before implementation (cause: global `run-dev` on 3.40.0). The reopened Part A above supersedes it.
+
+Gate #1 approved by the operator 2026-11-28 (Expertenchat, AskUserQuestion "Freigeben, Übergabetext"; routes chosen before: "Dauerhafte Relay-Prozesse", "Start schneller + 60 s", "Gustav F1/F2 + hram"). Scope: Part A as committed in d4b8c08, Tier 3, including the install into both global Python installations and one acceptance run each for GUS-UX-25 and HRAM-CI-26.
