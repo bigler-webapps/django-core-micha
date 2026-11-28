@@ -26,3 +26,7 @@ Robustness improvement to ship with the helper: prefer `ModelBackend` (or any su
 ## Release discipline
 
 Patch-bumps (`X.Y.Z` → `X.Y.Z+1`) are the default for any change. Only minor-bump (`X.Y+1.0`) when there is a genuinely new public-API surface that consumer apps need to adopt. The 2.9.0 incident (broken release auto-propagated via `>=2.9.0` to all apps) led to switching all consumer apps to exact pins (`==X.Y.Z`); rollouts now require an explicit per-app bump PR.
+
+## Isolated-instance relay (DCM-DX-18)
+
+Code that runs inside an isolated app container runs with the dcm version the APP pins, not the host checkout: a new container-side CLI mode breaks every consumer on an older pin. Ship new loops from the host (`python -c`) on top of the container's stable functions (`relay()`), and test them against a stub module that only has the old surface. Run the dcm `backend` scope with `.venv-test/Scripts` first on PATH, otherwise the installed global dcm shadows the checkout. The relay runs with the interpreter of the global `run-dev`, so both global installs (Python313 and Python314) need the new version.
