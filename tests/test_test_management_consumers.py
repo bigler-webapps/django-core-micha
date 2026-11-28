@@ -68,10 +68,14 @@ def test_proxy_checks_runtime_before_forwarding(tmp_path, monkeypatch, valid):
         if not valid:
             raise starter.IsolationError("unverified")
     monkeypatch.setattr(local_proxy, "validate_runtime", runtime)
-    def execute(*args, **kwargs):
-        calls.append("exec")
-        return SimpleNamespace(stdout=json.dumps({"status": 200, "headers": [], "body": "b2s="}))
-    monkeypatch.setattr(local_proxy.subprocess, "run", execute)
+    class Pool:
+        def __init__(self, *args): pass
+        def request(self, message, before_send=None):
+            before_send()
+            calls.append("exec")
+            return {"status": 200, "headers": [], "body": "b2s="}
+    monkeypatch.setattr(local_proxy, "compose_env", lambda *args: {})
+    monkeypatch.setattr(local_proxy, "RelayPool", Pool)
     handler.handle_app()
     assert ("exec" in calls) == valid
     assert errors == ([] if valid else [502])

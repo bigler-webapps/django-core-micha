@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.48.0
+
+- DCM-DX-18: the loopback relay of the isolated local test-management instance serves large single-page apps. Up to six long-lived relay processes (`http_relay --persistent`, one framed request at a time each) replace one `docker compose exec` per request; a request waits for a free process, and a process that exits, answers malformed data or exceeds the 150 s bound is replaced with 502 for that request. The per-request validation result is reused for at most 2 s and re-checked right before a request reaches a relay process; a failed validation is never reused. The relay validates the runtime with the bundled snapshot inspection before `READY <port>`, and the launcher waits up to 60 s (was 15 s) for that line. Both global `run-dev` installations (Python313 and Python314) must be updated to take effect, because the relay runs with the interpreter of the `run-dev` process.
+
 ## 3.47.0
 
 - DCM-NOTIF-32 adds optional browser-push icon, badge, tag, renotify and localized open/done actions. Done actions carry a one-use, 14-day, recipient- and delivery-bound opaque token and complete through same-origin, session-authenticated CSRF-protected endpoints. The push CSRF endpoint is `GET /api/notifications/push/csrf/`; completion is `POST /api/notifications/push/done/`. Consumers must update their service worker before enabling done actions.

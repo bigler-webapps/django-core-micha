@@ -91,7 +91,7 @@ def test_handler_rejects_when_docker_inspection_fails(tmp_path, monkeypatch, err
     assert all(command[1] != "compose" for command in commands)
 
 
-def test_handler_rechecks_snapshot_before_each_request(tmp_path, monkeypatch):
+def test_handler_rechecks_snapshot_after_validation_window(tmp_path, monkeypatch):
     root = tmp_path / "app"
     root.mkdir()
     project = "alpha-tm-" + "1" * 32
@@ -107,6 +107,16 @@ def test_handler_rechecks_snapshot_before_each_request(tmp_path, monkeypatch):
     monkeypatch.setattr(local_proxy, "consumer", lambda cwd: (root, "alpha"))
     monkeypatch.setattr(local_proxy, "validate_compose_file", lambda *args, **kwargs: None)
     monkeypatch.setattr(local_proxy, "compose_env", lambda *args: {})
+    now = [10]
+    monkeypatch.setattr(local_proxy.time, "monotonic", lambda: now[0])
+    class Pool:
+        def __init__(self, *args):
+            pass
+        def request(self, message, before_send=None):
+            if before_send:
+                before_send()
+            return {"status": 200, "headers": [], "body": "b2s="}
+    monkeypatch.setattr(local_proxy, "RelayPool", Pool)
     def verify(*args, inspect, **kwargs):
         current = inspect(project + "-backend-1", ".State.Running")
         checks.append(current)
@@ -124,6 +134,7 @@ def test_handler_rechecks_snapshot_before_each_request(tmp_path, monkeypatch):
         return SimpleNamespace(stdout=json.dumps({"status": 200, "headers": [], "body": "b2s="}))
     monkeypatch.setattr(local_proxy.subprocess, "run", run)
     handler.handle_app()
+    now[0] += 2
     handler.handle_app()
     assert checks == [True, False]
     assert results == [200, 502]

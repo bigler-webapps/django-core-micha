@@ -571,7 +571,7 @@ def _start_loopback_proxy(project, cwd, env):
     lines = queue.Queue(maxsize=1)
     threading.Thread(target=lambda: lines.put(process.stdout.readline()), daemon=True).start()
     try:
-        line = lines.get(timeout=15).strip()
+        line = lines.get(timeout=60).strip()
         match = re.fullmatch(r"READY ([0-9]{1,5})", line)
         if not match or not 1 <= int(match.group(1)) <= 65535:
             raise ValueError

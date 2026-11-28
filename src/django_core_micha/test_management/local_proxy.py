@@ -11,6 +11,8 @@ import threading
 import time
 
 from .http_relay import HOP_HEADERS, MAX_BYTES, allowed_path
+from .relay_pool import RelayPool
+from .relay_response import validate_response
 from django_core_micha.scripts.isolated_test_start import (
     IsolationError, _assert_local_docker, consumer, consumer_compose_environment, consumer_image, project_instance, validate_compose_file, validate_runtime,
 )
@@ -37,6 +39,12 @@ class QuietServer(ThreadingHTTPServer):
     def handle_error(self, request, client_address):
         # Request data and authentication cookies must never enter logs.
         return
+
+    def server_close(self):
+        super().server_close()
+        close_pool = getattr(self.RequestHandlerClass, "close_pool", None)
+        if close_pool:
+            close_pool()
 
 
 def _runtime_snapshot(project):
@@ -80,6 +88,34 @@ def _runtime_snapshot(project):
 
 
 def handler_for(project, cwd):
+    lock = threading.Lock()
+    validated_until = 0
+    pool = None
+    closed = False
+
+    def validate():
+        nonlocal validated_until
+        with lock:
+            if closed:
+                raise RuntimeError("relay server closed")
+            if time.monotonic() >= validated_until:
+                validated_until = 0
+                checked_cwd, identity = consumer(cwd)
+                project_instance(project, identity)
+                validate_compose_file(checked_cwd / "docker-compose.test-management.yml", identity=identity)
+                validate_runtime(project, inspect=_runtime_snapshot(project), identity=identity, cwd=checked_cwd)
+                validated_until = time.monotonic() + 2
+    def get_pool():
+        nonlocal pool
+        with lock:
+            if closed:
+                raise RuntimeError("relay server closed")
+            if pool is None:
+                command = ["docker", "compose", "-p", project, "-f", "docker-compose.test-management.yml", "exec", "-T",
+                           "backend", "python", "-m", "django_core_micha.test_management.http_relay", "--persistent"]
+                pool = RelayPool(command, cwd, compose_env(project, cwd))
+            return pool
+
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, format, *args):
             return
@@ -102,20 +138,9 @@ def handler_for(project, cwd):
                 message = {"method": self.command, "path": self.path,
                            "headers": [[key, value] for key, value in self.headers.items()],
                            "body": base64.b64encode(body).decode("ascii")}
-                checked_cwd, identity = consumer(cwd)
-                project_instance(project, identity)
-                validate_compose_file(checked_cwd / "docker-compose.test-management.yml", identity=identity)
-                validate_runtime(project, inspect=_runtime_snapshot(project), identity=identity, cwd=checked_cwd)
-                command = ["docker", "compose", "-p", project, "-f", "docker-compose.test-management.yml", "exec", "-T",
-                           "backend", "python", "-m", "django_core_micha.test_management.http_relay"]
-                result = subprocess.run(command, cwd=str(cwd), env=compose_env(project, cwd), input=json.dumps(message),
-                                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
-                                        encoding="utf-8", timeout=150, check=True, shell=False)
-                response = json.loads(result.stdout)
-                data = base64.b64decode(response["body"], validate=True)
+                response = get_pool().request(message, before_send=validate)
+                data = validate_response(response)
                 status = response["status"]
-                if not isinstance(status, int) or not 100 <= status <= 599 or len(data) > MAX_BYTES:
-                    raise ValueError
                 self.send_response(status)
                 for key, value in response["headers"]:
                     if key.lower() not in HOP_HEADERS | {"content-length", "server", "date"} and "\r" not in value and "\n" not in value:
@@ -132,6 +157,14 @@ def handler_for(project, cwd):
 
         do_GET = do_HEAD = do_POST = do_PUT = do_PATCH = do_DELETE = do_OPTIONS = handle_app
 
+    def close_pool():
+        nonlocal closed
+        with lock:
+            closed = True
+            if pool is not None:
+                pool.close()
+
+    Handler.close_pool = staticmethod(close_pool)
     return Handler
 
 
@@ -162,7 +195,7 @@ def main():
         _assert_local_docker(cwd, docker_env)
         os.environ.pop("DOCKER_CONTEXT", None)
         os.environ["DOCKER_HOST"] = docker_env["DOCKER_HOST"]
-        validate_runtime(project, identity=identity, cwd=cwd)
+        validate_runtime(project, inspect=_runtime_snapshot(project), identity=identity, cwd=cwd)
     except (IsolationError, OSError):
         raise SystemExit(1) from None
     server = QuietServer(("127.0.0.1", 0), handler_for(project, cwd))

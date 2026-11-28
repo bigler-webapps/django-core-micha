@@ -56,6 +56,24 @@ def relay(message, connection_factory=http.client.HTTPConnection):
 
 
 def main():
+    if sys.argv[1:] == ["--persistent"]:
+        while True:
+            raw = sys.stdin.buffer.readline(MAX_BYTES * 2 + 1)
+            if not raw:
+                return
+            oversized = len(raw) > MAX_BYTES * 2 or not raw.endswith(b"\n")
+            if oversized:
+                while raw and not raw.endswith(b"\n"):
+                    raw = sys.stdin.buffer.readline(MAX_BYTES * 2 + 1)
+            try:
+                if oversized:
+                    raise ValueError("request too large")
+                result = relay(json.loads(raw))
+            except Exception:
+                result = {"status": 502, "headers": [], "body": ""}
+            sys.stdout.write(json.dumps(result, separators=(",", ":")) + "\n")
+            sys.stdout.flush()
+        return
     try:
         raw = sys.stdin.buffer.read(MAX_BYTES * 2 + 1)
         if len(raw) > MAX_BYTES * 2:
