@@ -64,3 +64,5 @@ Excluded:
 - Report back to: `local_9ef3b5e5-763d-4d48-a151-31b8553002b2`.
 
 ## Gate record
+
+Gate #1 approved by the operator 2026-11-29 (answer "Übergeben" in session local_9ef3b5e5-763d-4d48-a151-31b8553002b2); approach "dcm: fixed User-Agent" chosen by the operator in the same session.
