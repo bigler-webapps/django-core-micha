@@ -44,6 +44,7 @@ Excluded:
 - Tests: `tests/test_ai_policy.py` (110 lines; it uses a fake transport). A new transport test file is named by behaviour.
 - Release: `pyproject.toml:7` (version 3.48.2) and `CHANGELOG.md`.
 - Environment: the tests use the repo's `.venv-test` interpreter. No network access is needed, because the opener is injected.
+- urllib's `Request` stores header names via `str.capitalize()`, so the name becomes `User-agent`. In a test, read it with `request.get_header("User-agent")`. A header already set on the `Request` keeps the opener from adding its default Python User-Agent.
 
 ## Preamble
 
