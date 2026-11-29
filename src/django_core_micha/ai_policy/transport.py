@@ -26,6 +26,7 @@ class EnrollmentTransport:
         data = None if body is None else json.dumps(body, separators=(",", ":")).encode("utf-8")
         request = urllib.request.Request(self._url(path), data=data, method=method,
             headers={"Authorization": f"Bearer {credential}", "Accept": "application/json",
+                     "User-Agent": "django-core-micha/ai-policy",
                      **({"Content-Type": "application/json"} if data is not None else {})})
         try:
             with self.opener.open(request, timeout=self.timeout) as response:

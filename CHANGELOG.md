@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.48.3
+
+- DCM-CHAT-25: AI policy enrollment requests identify the shared-core client with a fixed User-Agent.
+
 ## 3.48.2
 
 - DCM-NOTIF-33 fix: `NotificationPushActionToken` now names its (expires_at, consumed_at) index `notif_action_expiry_idx` in the model, matching migration 0012. 3.47.0 and later declared it unnamed, so `makemigrations --check` in consumer apps wanted a `0013_rename_...` migration. No migration is added or needed; a test guards model/migration sync. Intended as 3.47.1, but main was already at 3.48.1, so it ships as 3.48.2.

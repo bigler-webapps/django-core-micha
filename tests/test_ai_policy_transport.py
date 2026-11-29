@@ -1,0 +1,34 @@
+from io import BytesIO
+
+from django.test import override_settings
+
+from django_core_micha.ai_policy.transport import EnrollmentTransport
+
+
+@override_settings(
+    DCM_AI_POLICY_BASE_URL="https://example.test",
+    DCM_AI_POLICY_ENROLLMENT_CREDENTIAL="test-credential",
+)
+def test_enrollment_requests_include_expected_headers():
+    class CapturingOpener:
+        def __init__(self):
+            self.requests = []
+
+        def open(self, request, timeout):
+            self.requests.append(request)
+            return BytesIO(b"{}")
+
+    opener = CapturingOpener()
+    transport = EnrollmentTransport(opener=opener)
+    transport.get()
+    transport.applied(1)
+
+    get_request, post_request = opener.requests
+    for request in opener.requests:
+        assert request.get_header("User-agent") == "django-core-micha/ai-policy"
+        assert request.get_header("Authorization") == "Bearer test-credential"
+        assert request.get_header("Accept") == "application/json"
+    assert get_request.get_method() == "GET"
+    assert get_request.get_header("Content-type") is None
+    assert post_request.get_method() == "POST"
+    assert post_request.get_header("Content-type") == "application/json"
