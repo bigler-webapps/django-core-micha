@@ -13,6 +13,30 @@ class ToolSpec:
     handler: object
 
 @dataclass(frozen=True)
+class ProtectedToolPolicy:
+    tool_names: frozenset
+    authorize: object
+
+@dataclass(frozen=True)
+class ProtectedToolResult:
+    content: str
+    sources: list
+    references: object
+
+def protected_tool_policy(chat):
+    try:
+        hook = _hook("PROTECTED_TOOL_POLICY")
+        policy = hook(chat) if hook else None
+    except Exception:
+        raise ValueError("invalid_protected_tool_policy") from None
+    if policy is not None and (not isinstance(policy, ProtectedToolPolicy)
+            or not isinstance(policy.tool_names, frozenset) or not policy.tool_names
+            or any(not isinstance(name, str) or not name for name in policy.tool_names)
+            or not callable(policy.authorize)):
+        raise ValueError("invalid_protected_tool_policy")
+    return policy
+
+@dataclass(frozen=True)
 class AfterTurnResult:
     text: str | None = None
     frames: list = ()

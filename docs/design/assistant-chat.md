@@ -167,6 +167,42 @@ Allowed error codes: `quota_exceeded`, `provider_error`, `timeout`, `prompt_too_
 ## Lifecycle and provider security
 
 One generating turn per chat is enforced by a partial unique constraint. Heartbeats refresh at the configured interval; stale rows reconcile on chat access and with `assistant_reconcile_turns`. A user title is never overwritten by automatic first-turn naming. Provider switching and missing CLI sessions rebuild history from stored completed turns; history rebuilds trim oldest turns to `max_prompt_bytes` and emit `history_trimmed`. Claude CLI sessions rebuild when accumulated input tokens exceed `session_rebuild_tokens` or the configured prompt version changes. While a provider stream runs, scope permission, session validity, and the optional turn-validity hook are rechecked at `access_recheck_seconds`; lost access cancels the turn and closes the socket with 4403. CLI sessions live in per-chat 0700 directories; CLI stdin receives the prompt, built-in tools are disabled with `--tools ""`, and an init event must exactly match the MCP tool allow list or fail closed. Before init, system events other than init are ignored; any other event before init and any incorrect init fail closed. If a resumed CLI session fails before init, the session reference is discarded so the next turn starts fresh and rebuilds history from stored turns. Its child environment is allow-listed and excludes `ANTHROPIC_API_KEY`; stderr stays server-side. A cancelled or failed process tree is killed through the injectable kill function.
+## Protected tool results
+
+Apps may configure `DCM_ASSISTANT_PROTECTED_TOOL_POLICY(chat)` to return `None` or
+`ProtectedToolPolicy(frozenset({"lookup"}), authorize)`, imported from
+`django_core_micha.assistant.hooks`. The hook must identify the protected scope
+independently of the current tool offer, including for chats created before opt-in.
+Each named tool must return `ProtectedToolResult(content, sources, references)`;
+references are app-owned server-side identifiers for every item in that result,
+including any version and lifetime information needed to verify it. Do not derive
+authority from model arguments, client assertions, or the stored result. The app
+must protect reference integrity and reject missing, unknown, incomplete, expired,
+or otherwise unverifiable references.
+
+Before each Anthropic or OpenAI request containing protected results, DCM calls
+`authorize(user, chat, results)` with the authenticated server-side user, chat,
+and an ordered tuple of `(tool_name, references)` for every protected result in
+that request. It must query current app state and return exactly `True` only when
+all results remain authorized. The hook can be synchronous or asynchronous. A
+denial, malformed result or hook failure cancels the turn without sending that
+request; a request already in flight follows existing cancellation behavior.
+Protected result content must not be included in app diagnostics or references.
+DCM records the registered tool and protection status in server-owned, in-turn
+provenance for each result. Ordinary results recorded this way can be sent without
+the authorization hook; protected results are checked on every request that includes
+them. Provenance is never sent to the provider or inferred from result content.
+Prebuilt tool-result messages, including results from before opt-in, have no such
+provenance and are rejected as unverifiable; ordinary stored conversation text is
+unaffected.
+
+Claude CLI cannot enforce this boundary. When the policy applies, a CLI turn with
+a named protected tool or a resumable session is unavailable; the app may offer a
+fresh ordinary CLI chat with no protected tools, or the user may explicitly select
+a supported API route. DCM does not switch providers. Apps without a policy and
+tools outside its named set retain their existing behavior. The policy does not
+redact stored chat text or replace access checks and group grants.
+
 # Private chat group grants (integration contract)
 
 An app may register `DCM_ASSISTANT_GROUP_CATALOGUE(chat, user)` returning groups with unique IDs, labels, `read` or `write` kind and members. Members have unique IDs, labels, a boolean `available`, optional `tools` and `selectors` lists, and an `unavailable_reason` when unavailable. Write members declare `confirmation` as `direct` or `confirmation_required`.

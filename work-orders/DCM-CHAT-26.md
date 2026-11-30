@@ -15,6 +15,7 @@ DCM 3.48.3 already checks chat access before the first request and periodically 
 ### Scope and contract
 
 - Provide an opt-in server-side contract for a host app to declare protected tool results and reauthorize the exact protected results included in each outgoing Anthropic or OpenAI chat request. The host must be able to identify the original disclosed items under its own current domain rules. Pass trusted server-side identity and app-owned references to the authorization check. Do not use the model output, client-supplied authority, or the existence of a stored result as proof of permission.
+- The server alone records tool-result provenance at execution time, associating each result with the registered tool and whether it is protected. Provenance is not derived from model output, client input or result content and is not exposed to the model. Permit ordinary results with trusted provenance; reauthorize protected results; reject results whose provenance is unknown, including results from before this contract or opt-in.
 - Check at the provider request boundary, after tool execution and adjacent to sending. Cover ordinary tool continuations, including a request that contains both a newly returned result and earlier results. A revocation committed before the check must be observed. A denied, unrecognized, or unverifiable result, or an authorization failure, stops the continuation before a provider request containing it. Use the existing safe failure or cancellation behavior and omit protected content from diagnostics. A request already in flight remains subject to the existing cancellation behavior.
 - Preserve behavior for tools and apps that do not opt in. Preserve the existing hosted-analysis safeguards, turn handling, summaries and stored transcript. This contract governs raw protected tool output at the provider boundary. It does not change group grants, retroactively redact chat text, or restore the group lifecycle removed by DCM-CHAT-24.
 - A route that cannot enforce the contract must fail closed for the protected tool scope. In the current Claude CLI integration the subprocess controls its own provider requests, so protected tool use and resume of a session that may already contain those results must be disallowed under the opt-in policy. Ordinary CLI chats remain eligible under their existing policy. Do not silently route a user to a different model or provider.
@@ -28,6 +29,7 @@ A check performed before the tool runs, or applied only to the latest result, ca
 
 - Use fake Anthropic and OpenAI clients. On each driver, allow a protected result to be sent, then revoke access before a later continuation that would include it alongside a new result. Assert that no outbound request containing the revoked result is made and the turn exits through the safe failure path. Verify the same guard when access is revoked after lookup but before the first result is sent.
 - Verify successful multi-step continuations and multiple protected results. Verify that a hook error or an unverifiable result prevents the request and leaves diagnostics free of the synthetic protected content. Use ordered synthetic events and recorded request bodies rather than a timed race or a real provider.
+- Verify an ordinary result with trusted provenance is accepted, forged provenance in result content is ignored, an unmarked result is rejected, and a mixed protected/ordinary history is stopped when protected access is revoked.
 - Verify that the opted-in scope cannot disclose through unsupported Claude CLI or resume a session that may contain protected results, including existing sessions created before opt-in. Check that a normal CLI chat and existing non-opted-in API tools retain their behavior.
 - Keep coverage of the existing access recheck, structured repair and hosted-analysis continuation contracts. Downstream Maana verifies the expiry boundary, immediate withdrawal and source version with a fake provider on the published pin.
 
@@ -102,4 +104,17 @@ Run the affected assistant and security-inventory tests through the declared bac
 
 ## Gate record
 
-Pending Orchestrator handover.
+Gate #1 approved by the operator 2026-11-30 (handover of DCM-CHAT-26 for implementation).
+
+Gate #1 scope amendment approved by the operator 2026-11-30: server-owned provenance and the additional tests described in Part A; unknown provenance remains fail-closed.
+
+## Completion
+
+- Resolved by the approved scope amendment: provenance is recorded server-side for in-turn tool results. Unmarked prebuilt tool results fail closed, and ordinary in-turn results retain their behavior.
+- Part B: accurate. Initial implementation: codex/gpt-6.1-terra medium, returned blocked without changes; retry at high due to cross-provider authorization complexity. Further fix dispatches: codex/gpt-6.1-terra medium.
+- Review rounds 1 and 2: envelope, regression, duplication, tests, sec_review; OpenAI codex/gpt-6.1-terra except duplication codex/gpt-6-luna. Closing review retained the history compatibility defect and identified two test gaps; tests for those gaps were added after review. Security lens reported no findings. No release or landing.
+- First backend scope could not run: global installed package shadowed the checkout. With the documented test virtualenv on PATH, the full backend scope was stopped after 807 seconds, RESULT: BLOCKED. Its captured output subsequently showed progress to 75%; CPU activity and that output do not establish a hang.
+- An assistant-only run reported 312 tests, zero failures and one skipped, but was not accepted as gate evidence because the tree changed and no full run had fixed the test list.
+- A repeat on the stable tree reported 311 passed, one skipped, zero failures; RESULT: FAIL because the full backend gate has no fixed test list. Log: `.claude/scratch/tests-django-core-micha-20261130-094606/backend.log` in the workspace.
+- Following the scope amendment, review round 3 ran under the operator-approved Envelope change: envelope, regression, duplication, tests and sec_review; the tests lens identified missing provider-payload assertions, subsequently added. No security, regression, duplication or Envelope findings in that round. Full backend gate: 2,318 tests, zero failures, three skipped, PASS on tree `7a71361+082679a4`; after the test-only fix, 39 affected tests passed on `7a71361+acde210a` and the assembled backend gate remained GREEN.
+- Foreign open: `.claude/`, owner unknown; leave untouched and coordinate with its owner.

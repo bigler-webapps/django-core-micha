@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.49.0
+
+- Add opt-in provider-boundary reauthorization for protected assistant tool results.
+
 ## 3.48.3
 
 - DCM-CHAT-25: AI policy enrollment requests identify the shared-core client with a fixed User-Agent.

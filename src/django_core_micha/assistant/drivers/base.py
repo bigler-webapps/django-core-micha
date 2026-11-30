@@ -138,7 +138,7 @@ async def call_with_budget(*, user_id, model, prompt_bytes, operation):
         raise
 
 
-async def invoke_tool(tool, user, chat, arguments, trust_class):
+async def invoke_tool(tool, user, chat, arguments, trust_class, policy=None):
     if not isinstance(arguments, dict):
         raise DriverError("invalid_output")
     try:
@@ -155,18 +155,46 @@ async def invoke_tool(tool, user, chat, arguments, trust_class):
             result = await sync_to_async(handler)(user, chat, arguments, trust_class)
         if inspect.isawaitable(result):
             result = await result
-        content, sources = result
+        from ..hooks import ProtectedToolResult
+        protected = policy is not None and tool.name in policy.tool_names
+        if protected:
+            if not isinstance(result, ProtectedToolResult) or result.references is None:
+                raise DriverError("access_lost")
+            content, sources, references = result.content, result.sources, result.references
+        else:
+            content, sources = result
         if not isinstance(sources, list):
             raise ValueError
         content = str(content)
         from ..limits import get_limit
         if len(content.encode("utf-8")) > get_limit("max_prompt_bytes"):
             raise DriverError("prompt_too_long")  # a tool result must not push a later provider call past the prompt bound
-        return content, sources
+        return (content, sources, references) if protected else (content, sources)
     except DriverError:
+        if policy is not None and tool.name in policy.tool_names:
+            raise DriverError("access_lost") from None
         raise
     except Exception as exc:
+        if policy is not None and tool.name in policy.tool_names:
+            raise DriverError("access_lost") from None
         raise DriverError("provider_error") from exc
+
+
+async def authorize_protected_results(policy, user, chat, results):
+    if not results:
+        return
+    try:
+        check = policy.authorize
+        if inspect.iscoroutinefunction(check):
+            allowed = await check(user, chat, tuple(results))
+        else:
+            allowed = await sync_to_async(check)(user, chat, tuple(results))
+            if inspect.isawaitable(allowed):
+                allowed = await allowed
+        if allowed is not True:
+            raise DriverError("access_lost")
+    except Exception:
+        raise DriverError("access_lost") from None
 
 
 def tool_specs(tools):
