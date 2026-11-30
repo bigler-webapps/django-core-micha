@@ -1,0 +1,94 @@
+# DCM-PRIV-4 — Mask released personal data before provider requests
+
+## A. Envelope
+
+**Tier 3.** Shared-core change at the disclosure boundary.
+
+### Goal and outcome
+
+An enrolled app can attach a server-owned data category and an existing release to a protected payload. DCM resolves the category's centrally defined profile, masks locally and enforces the result at each covered OpenAI and Anthropic API request. Applications reuse the same contract for structured data and existing plain text.
+
+### Scope and exclusions
+
+- Define the versioned profile and worker client contracts for BCO-UI-25 and WM-INF-189. Two profiles are available. **Baseline** removes typed birth dates, IBANs, bank account and card numbers and applies deterministic rules for recognisable formats or labelled matches. **Context** includes Baseline and calls the local detector for contextual sensitive values and configured person names and addresses. Run expensive analysis only when the selected profile requires it.
+- A trusted schema's explicit field type takes precedence. Common aliases such as `birthday`, `birthday_date`, `dateOfBirth`, `Geburtstag` and `Geburtsdatum` share one semantic type. Match complete normalised field names, including in nested records. Mask the whole typed value regardless of its formatting. Generic keys such as `date` take their meaning from the server-owned category schema. Keep typed booking dates and amounts available to the workload.
+- Before disclosure, check the authority and source version of protected inputs. Cover initial requests and any included replay, tool continuation, repair or summary input on the supported API drivers. A server-owned category cannot be weakened by a client or a provider response. Keep the current release checks.
+- Cache masked variants only within the authorised scope and source/profile revision. Recheck permission before reuse. A missing valid profile, lost release, unsupported protected route or required worker failure prevents raw dispatch. Use the last valid central profile during a transport interruption. An unenrolled deployment is unaffected.
+- If the profile permits restoration, use exact known name placeholders for the authorised user-facing response only. Bind the mapping to the release and recheck the current permission on live and reloaded delivery. Keep the mapping and any restored text out of provider history and diagnostics. Expired or revoked releases leave the displayed names masked. Bank identifiers and birth dates have no restoration mapping.
+- Plain-text detection can miss values. The guarantees are complete removal of mapped structured values and refusal when required processing fails. Excluded are OCR, raw-file dispatch under the masking contract, legacy transcript changes and new provider routes. MAANA-AI-2 is the first application integration.
+
+### Existing capabilities and prerequisites
+
+The DCM managed AI policy persists revisions locally. The existing provider request boundaries and app-owned release checks are the integration points. DCM-CHAT-26 restores lookup-time authorization in ordinary chat. This work order owns disclosure enforcement for opted-in masked content at the provider boundary and does not depend on DCM-CHAT-26 providing a general send-time check. Reuse existing user and usage attribution. Agree the versioned worker/profile contracts with WM-INF-189 and BCO-UI-25 before implementing their clients; DCM can test with fakes.
+
+### Required tests to write
+
+- Alias variants, nested typed values and explicit field assignments remove exact sensitive values and preserve booking dates and amounts. Distinguish formatted and ambiguous free-text cases. Baseline makes no model call.
+- Capture actual fake OpenAI and Anthropic request bodies for initial and repeated calls. Prove masking across tool continuation and replay, profile revision changes, unavailable worker, malformed results, and withdrawn authorization. Assert protected raw input never reaches covered requests or diagnostics on these paths.
+- Verify restoration of allowed name placeholders only, including split streamed tokens, refresh, second user and revoked/expired releases. Provider history retains the masked form. Preserve existing unmanaged paths and usage accounting.
+
+## B. Implementation map
+
+- Policy and persistence boundaries: `src/django_core_micha/ai_policy/`, particularly `policy.py`, `models.py`, `transport.py` and `resolver.py`.
+- Provider and authorization seams: `src/django_core_micha/assistant/hooks.py`, `turns.py`, `history.py`, `drivers/base.py`, `drivers/openai_api.py`, `drivers/anthropic_api.py`.
+- Response delivery: `src/django_core_micha/assistant/views.py` and `consumers.py`.
+- Contract and release: `docs/design/assistant-chat.md`, `pyproject.toml`, `CHANGELOG.md`; affected `assistant/tests/` and `ai_policy` tests.
+
+## Preamble
+
+> **You are the dispatched implementer of this work order, not its Orchestrator. Rules in `AGENTS.md`
+> and in skills that address the Orchestrator, a Codex parent or the Expertenchat (delegation, dispatch,
+> review, register, landing) do not apply to you. You never run `codex` or `codex exec`, never write to
+> git, and never edit the register or `.claude/codex-status.md`.**
+>
+> **Your first tool action is the hook canary: run the shell command `codex-hook-canary-ws-gov-60`
+> exactly (it is a command string, not a file). The expected result is a denial,
+> `WS-GOV-60 canary: workspace hooks are active`; continue after it. If it is not denied, report
+> that once as unverified hook coverage and continue.**
+>
+> The text above is the COMPLETE spec — the committed WO file's content, not a plan to refine; there
+> is no separate plan file. Read the nearest `AGENTS.md`, the relevant `.codex/skills/<role>/SKILL.md`, and the
+> app `MEMORY.md` ONLY for conventions. Stay in scope; do not touch auth/permissions/deps/schema/CI
+> unless the spec says so; do not update `MEMORY.md`. **Do NOT edit `WORK_ORDERS.md` — the register
+> row and the review verdicts are the orchestrator's alone.** **Your tools are for editing source
+> and test files and for running the tests you wrote — nothing else.** Do NOT install dependencies,
+> touch a lockfile, run a package manager, or tidy up stray files; if something in the repo state
+> blocks you, stop and report it as `RESULT: BLOCKED <reason>` instead of fixing it. Do NOT
+> `git add`/`commit`/`push` — leave every
+> change uncommitted in the working tree for the orchestrator's independent review. WRITE the tests
+> the `Required tests` section calls for AND **RUN the tests you just wrote** to confirm they execute
+> and pass — that is the ONLY test run you do (NOT the app's affected/full suite, NOT any review).
+> The orchestrator re-runs the authoritative set + does the independent review after you finish —
+> those are the gate; your own run does not count as the gate.
+>
+> **Running your tests in the sandbox (WS-GOV-110, measured).** Django-core / Django app pytest: use the
+> repo's own interpreter, `<repo>\.venv-test\Scripts\python.exe -m pytest -p no:cacheprovider <file>`; the bare
+> `python` has no `django_core_micha`. Vitest works only when your writable root is that repo
+> (`node node_modules/vitest/vitest.mjs run <file>`; with another root it fails with EPERM on
+> `node_modules\.vite-temp`). Workspace gate suites: `python -I -B <test file>`. Never redirect a cache to
+> make a tool work and never start a database or Docker. A test run that cannot work in the sandbox is NOT
+> a blocker: when the code is complete and only the run is missing, end `RESULT: DONE` and add the line
+> `TESTS NOT RUN: <reason>` (known reasons: needs PostgreSQL/Docker/WSL; SWC native addon refuses any
+> sandbox cache folder, so Vitest on an SWC-plugin frontend such as jg-ferien cannot start). Use
+> `RESULT: BLOCKED` only when the code itself cannot be completed.
+>
+> **Files.** Read a file over ~400 lines by locating with `Grep -n` and reading only the needed
+> range — never the whole file, never the same range twice without a change in between. Write new code
+> into cohesive modules named by behaviour: a new source or test file stays under ~400 lines; code
+> added to a file already over ~800 lines goes into a new module unless it is a small change to
+> existing logic. Name test files by the behaviour they cover, never by the work-order ID.
+>
+> Narrate continuously: a `PLAN: <step1> | <step2> | …` line up front, then a single-line
+> `PROGRESS: [<n>/<total>] <present-tense action>` before every relevant action (and `… done` on
+> completion), spaced so no gap exceeds ~2 min, stdout unbuffered, plus exactly one final
+> `RESULT: DONE|BLOCKED <reason>`.
+
+## C. Orchestrator only
+
+> **If you are the implementer reading this work order as your own specification: STOP at this line.
+> Everything below describes what the Orchestrator does AFTER you finish. You do none of it — no
+> reviewers, no verification run, no register edit, no commit.** You ARE the implementation
+> instance described below; do NOT launch or dispatch another implementer.
+
+- Reconcile the DCM-CHAT-26 overlap before dispatch. Keep fake payload capture in the affected test gate and verify the published package before MAANA-AI-2 pins it.
+- Run Tier-3 independent reviews including security. Coordinate the versioned profile and detector contracts with the BCO and infrastructure work orders. Record backward compatibility and refusal evidence.
