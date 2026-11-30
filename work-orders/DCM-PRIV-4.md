@@ -107,3 +107,7 @@ The DCM managed AI policy persists revisions locally. The existing provider requ
 
 - Reconcile the DCM-CHAT-26 overlap before dispatch. Keep fake payload capture in the affected test gate and verify the published package before MAANA-AI-2 pins it.
 - Run Tier-3 independent reviews including security. Coordinate the versioned profile and detector contracts with the BCO and infrastructure work orders. Record backward compatibility and refusal evidence.
+
+## Gate record
+
+Gate #1 approved by the operator 2026-11-30 (approved the complete masking work-order package in the BCO Expert chat).
