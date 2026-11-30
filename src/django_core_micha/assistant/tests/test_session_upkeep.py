@@ -61,7 +61,9 @@ def test_resumed_session_accumulates_input_tokens(monkeypatch,chat,user,tmp_path
     seen=[]
     class Driver:
         async def stream(self,**kwargs): seen.append(kwargs); yield {"type":"usage","usage":{"input_tokens":3}}; yield {"type":"session","session_id":"stored"}
-    with override_settings(DCM_ASSISTANT_CLI_ROOT=tmp_path): _run(monkeypatch,chat,user,Driver(),[])()
+    with override_settings(DCM_ASSISTANT_CLI_ROOT=tmp_path,
+                           DCM_ASSISTANT_PROTECTED_TOOL_POLICY=_former_policy):
+        _run(monkeypatch,chat,user,Driver(),[])()
     assert seen[0]["session_id"] == "stored"
     chat.refresh_from_db(); assert chat.session_tokens == 7
 
@@ -78,3 +80,54 @@ def test_history_budget_trims_oldest_turns_and_emits_notice(monkeypatch,user):
     assert notice["left_out"] == 2
     assert seen["messages"][-1]["content"] == "question"
     assert len(seen["messages"]) < 7
+
+
+def _former_policy(_chat):
+    # The removed hook returned this policy when the old implementation was present.
+    from django_core_micha.assistant import hooks
+    policy = getattr(hooks, "ProtectedToolPolicy", None)
+    return policy(frozenset({"lookup"}), lambda *_: False) if policy else None
+
+
+@pytest.mark.parametrize("kind", ["anthropic", "openai"])
+def test_lookup_continues_with_former_policy_setting(monkeypatch, user, kind):
+    from django_core_micha.assistant import turns
+    from django_core_micha.assistant.drivers import anthropic_api, base, openai_api
+    from django_core_micha.assistant.drivers.base import DriverError
+    from django_core_micha.assistant.hooks import ToolSpec
+    from django_core_micha.assistant.tests.test_lookup_authorization import Provider
+    from django_core_micha.extraction import cost_guard
+
+    for module in (base, openai_api):
+        monkeypatch.setattr(module, "_reserve", lambda *args: None)
+        monkeypatch.setattr(module, "release_unstarted", lambda *args: None)
+    monkeypatch.setattr(cost_guard, "settle_reservation", lambda **kwargs: None)
+    monkeypatch.setattr(openai_api, "settle_reservation", lambda **kwargs: None)
+    client = Provider()
+    driver = anthropic_api.AnthropicDriver(client) if kind == "anthropic" else openai_api.OpenAIDriver(client)
+    route = "anthropic_api" if kind == "anthropic" else "openai_api"
+    chat = AssistantChat.objects.create(owner=user, selected_driver=route, selected_model="model")
+    calls = []
+    def lookup(*_):
+        calls.append(True)
+        if len(calls) == 3:
+            raise DriverError("access_lost")
+        return f"authorized result {len(calls)}", []
+    monkeypatch.setattr(turns, "tools_for_chat", lambda _: [ToolSpec("lookup", "Lookup", "Lookup", {}, lookup)])
+    monkeypatch.setattr(turns, "resolve_credential", lambda *_: ("credential", "deployment"))
+    monkeypatch.setattr(turns, "build_system_prompt", lambda _: "system")
+    monkeypatch.setattr(turns, "_make_driver", lambda *_: driver)
+    entry = {"driver": route, "model": "model", "name": "API", "efforts": ["medium"],
+             "billing": "pay_per_use", "default": True}
+    async def emit(_): pass
+    async def run():
+        return await turns.run_turn(chat, user, "question", emit)
+    with override_settings(DCM_ASSISTANT_CATALOGUE=[entry],
+                           DCM_ASSISTANT_PROTECTED_TOOL_POLICY=_former_policy):
+        with pytest.raises(DriverError, match="access_lost"):
+            async_to_sync(run)()
+    assert len(calls) == 3
+    assert len(client.requests) == 3
+    assert "authorized result 1" in str(client.requests[1])
+    assert "authorized result 1" in str(client.requests[2])
+    assert "authorized result 2" in str(client.requests[2])

@@ -170,10 +170,6 @@ class OpenAIDriver:
                   "parameters": t["parameters"], "strict": True} for t in tool_specs(tools)]
         execution = kwargs.pop("execution", None)
         authorize = kwargs.pop("authorize", None)
-        protected_policy = kwargs.pop("protected_policy", None)
-        protected_results = []
-        from .tool_result_provenance import ToolResultProvenance
-        provenance = ToolResultProvenance(protected_policy)
         refresh_execution = kwargs.pop("refresh_execution", None)
         session = execution.session if execution is not None else None
         container_id = session.container_id if session else None
@@ -252,7 +248,6 @@ class OpenAIDriver:
                 try:
                     if execution is not None and authorize and not await authorize():
                         raise DriverError("access_lost")
-                    await provenance.check(input_rows, user, chat)
                     started = True
                     provider_tools = list(specs)
                     if execution is not None:
@@ -408,18 +403,13 @@ class OpenAIDriver:
                         raise DriverError("security_violation")
                     tool = tool_map[call["name"]]
                     yield {"type": "tool", "phase": "start", "name": tool.name, "label": tool.label}
-                    result = await invoke_tool(tool, user, chat, arguments_json(call["arguments"]), "cloud", protected_policy)
-                    content, sources = result[:2]
-                    if len(result) == 3:
-                        protected_results.append((tool.name, result[2]))
+                    content, sources = await invoke_tool(tool, user, chat, arguments_json(call["arguments"]), "cloud")
                     yield {"type": "tool", "phase": "end", "name": tool.name, "label": tool.label, "sources": sources}
                     if execution is not None:
                         await _upload_refreshed_execution_inputs(
                             self.client, execution, container_id, authorize, refresh_execution, cancel_event)
-                    result_row = {"type": "function_call_output", "call_id": call["id"], "output": content}
-                    provenance.record(result_row, tool, result)
                     input_rows.extend([{"type": "function_call", "call_id": call["id"], "name": call["name"],
-                        "arguments": call["arguments"]}, result_row])
+                        "arguments": call["arguments"]}, {"type": "function_call_output", "call_id": call["id"], "output": content}])
         except DriverError as exc:
             if execution_possible and not execution_reported:
                 exc.execution_cost_estimate = execution.reserved_usd_micros
@@ -427,7 +417,7 @@ class OpenAIDriver:
         except Exception as exc:
             if execution_possible and not execution_reported:
                 exc.execution_cost_estimate = execution.reserved_usd_micros
-            if execution is None and protected_policy is None:
+            if execution is None:
                 log_provider_error("openai_api", model, exc)
             else:
                 log.warning("Hosted execution provider failed driver=openai_api type=%s", type(exc).__name__)
@@ -435,8 +425,6 @@ class OpenAIDriver:
             error = DriverError(code)
             if hasattr(exc, "execution_cost_estimate"):
                 error.execution_cost_estimate = exc.execution_cost_estimate
-            if protected_policy is not None:
-                raise error from None
             raise error from exc
         except BaseException as exc:
             if execution_possible and not execution_reported:

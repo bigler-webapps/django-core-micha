@@ -178,10 +178,6 @@ class AnthropicDriver:
         tool_map = {t.name: t for t in tools}
         execution = kwargs.pop("execution", None)
         authorize = kwargs.pop("authorize", None)
-        protected_policy = kwargs.pop("protected_policy", None)
-        protected_results = []
-        from .tool_result_provenance import ToolResultProvenance
-        provenance = ToolResultProvenance(protected_policy)
         refresh_execution = kwargs.pop("refresh_execution", None)
         session = execution.session if execution is not None else None
         uploaded_ids = list(session.input_file_ids) if session else []
@@ -259,7 +255,6 @@ class AnthropicDriver:
                 try:
                     if execution is not None and authorize and not await authorize():
                         raise DriverError("access_lost")
-                    await provenance.check(rows, user, chat)
                     execution_possible = execution is not None
                     started = True
                     stream_context = await create()
@@ -441,10 +436,7 @@ class AnthropicDriver:
                         raise DriverError("security_violation")
                     tool = tool_map[name]
                     yield {"type": "tool", "phase": "start", "name": tool.name, "label": tool.label}
-                    result = await invoke_tool(tool, user, chat, arguments, "cloud", protected_policy)
-                    content, sources = result[:2]
-                    if len(result) == 3:
-                        protected_results.append((tool.name, result[2]))
+                    content, sources = await invoke_tool(tool, user, chat, arguments, "cloud")
                     yield {"type": "tool", "phase": "end", "name": tool.name, "label": tool.label, "sources": sources}
                     refreshed_ids = []
                     if execution is not None:
@@ -455,7 +447,6 @@ class AnthropicDriver:
                         if refreshed_ids:
                             execution_possible = True
                     result_blocks = [{"type": "tool_result", "tool_use_id": block_id, "content": content}]
-                    provenance.record(result_blocks[0], tool, result)
                     result_blocks.extend({"type": "container_upload", "file_id": file_id}
                         for file_id in refreshed_ids)
                     rows.append({"role": "user", "content": result_blocks})
@@ -470,7 +461,7 @@ class AnthropicDriver:
                 session.possible_charge = True
             if execution_possible and not execution_reported:
                 exc.execution_cost_estimate = execution.reserved_usd_micros
-            if execution is None and protected_policy is None:
+            if execution is None:
                 log_provider_error("anthropic_api", model, exc)
             else:
                 log.warning("Hosted execution provider failed driver=anthropic_api type=%s", type(exc).__name__)
@@ -478,8 +469,6 @@ class AnthropicDriver:
             error = DriverError(code)
             if hasattr(exc, "execution_cost_estimate"):
                 error.execution_cost_estimate = exc.execution_cost_estimate
-            if protected_policy is not None:
-                raise error from None
             raise error from exc
         except BaseException as exc:
             if session and execution_possible:

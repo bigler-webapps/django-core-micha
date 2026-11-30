@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.49.1
+
+- Restore lookup-time authorization for ordinary assistant tools and Claude CLI sessions.
+
 ## 3.49.0
 
 - Add opt-in provider-boundary reauthorization for protected assistant tool results.

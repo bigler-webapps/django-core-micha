@@ -75,9 +75,6 @@ class ClaudeCliDriver:
 
     async def stream(self, *, prompt, model="", tools=(), credential="", effort="medium", chat=None, cancel_event=None,
                      session_id=None, response_schema=None, **kwargs):
-        policy = kwargs.get("protected_policy")
-        if policy is not None and (session_id or any(t.name in policy.tool_names for t in tools)):
-            raise DriverError("unavailable")
         binary = shutil.which("claude")
         if not binary or not credential:
             raise DriverError("not_configured")

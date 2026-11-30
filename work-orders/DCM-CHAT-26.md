@@ -104,7 +104,19 @@ Prior envelope: Gate #1 approved by the operator 2026-11-30 (handover of DCM-CHA
 
 Prior envelope scope amendment on 2026-11-30: server-owned provenance and the additional tests described in Part A; unknown provenance remains fail-closed on the API paths.
 
-The operator confirmed removal of the additional provider-boundary checks for all chat providers, with Maana checking permission at each lookup. The corrective implementation awaits its Orchestrator handover.
+Gate #1 approved by the operator 2026-11-30 (handover of the corrective implementation): remove the additional provider-boundary checks for all chat providers, with Maana checking permission at each lookup.
+
+Gate #1 clarification approved by the operator 2026-11-30: Claude CLI may resume a prior session containing previously received tool results after withdrawal; new lookups remain subject to current authorization.
+
+The operator explicitly excepted the 56 deleted historical tests from the backend gate on 2026-11-30 and authorized landing and publication. They belonged solely to the removed contract; current backend runs had no failures.
+
+## Corrective implementation status
+
+The operator authorized the hook's readable-patch procedure after the initial stdin-patch denial. The corrective implementation and independent reviews are complete; the operator excepted the 56 removed historical tests from the backend gate. A local source search and GitHub code search in bigler-webapps found no consumer use outside DCM; unknown external consumers remain unverified.
+
+- Review rounds 4 and 5 follow the operator-approved corrective Envelope and CLI clarification. Lenses: envelope, regression, duplication, tests, sec_review; codex/gpt-6.1-terra except duplication codex/gpt-6-luna. The deliberately restored API and CLI behavior permits previously disclosed results to be reused after revocation; the operator approved both the correction and the CLI session consequence. Removal of the 3.49.0 public types is an incompatible change for any unidentified external adopter. Round 4's hosted-continuation and former-policy test gaps were addressed; round 5's repeated test concerns are covered by turn-level tests in `test_session_upkeep.py`. Part B: accurate.
+- Two complete backend executions reported zero test failures: 2,269 tests and 2,271 tests respectively, each with three skipped. Neither passed the assembled gate: the reused WO's earlier completed test list still includes 56 tests deliberately removed with the retired contract. `test_gate.py` marks absent units missing and provides no removal mechanism; both runs also observed parallel tree changes. Logs: workspace `.claude/scratch/tests-django-core-micha-20261130-105459/backend.log` and `tests-django-core-micha-20261130-110726/backend.log`. The gate remains INCOMPLETE; the operator explicitly excepted those 56 removed tests. Subsequent commits through 49a4bc8 change only the DCM-PRIV-4 work-order document.
+- Foreign open paths observed during the work: `.claude/` (unknown owner) and `work-orders/DCM-PRIV-4.md` and shared register changes (DCM-PRIV-4); leave to the owning session. Parallel commits 0342114, 2d3461b and 5ff9dff changed HEAD while tests ran.
 
 ## Completion of the original implementation
 

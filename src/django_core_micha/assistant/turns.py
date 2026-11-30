@@ -399,7 +399,6 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
     saw_init = False
     task = asyncio.current_task()
     access_lost = False
-    protected_policy = None
     watcher = None
     driver = None
     execution = None
@@ -453,11 +452,9 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
                 await sync_to_async(AssistantChat.objects.filter(pk=current.pk).update)(session_driver="", session_reference="", session_tokens=0)
         history = await sync_to_async(build_history)(current)
         tools = await sync_to_async(tools_for_chat)(current)
-        from .hooks import protected_tool_policy
-        protected_policy = await sync_to_async(protected_tool_policy)(current)
         configured_version = await sync_to_async(prompt_version)()
         resumed = False
-        if (protected_policy is None and turn.driver == "claude_cli" and current.session_driver == turn.driver and current.session_reference
+        if (turn.driver == "claude_cli" and current.session_driver == turn.driver and current.session_reference
                 and current.session_source_id == turn.source_id):
             from .drivers.claude_cli import _session_dirs
             _, config_dir, _ = _session_dirs(current.pk)
@@ -495,8 +492,6 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
             "session_id": current.session_reference if session_file else None,
             "max_tool_calls": get_limit("max_tool_calls"),
             "billing_reference": str(turn.pk), "billing_purpose": "chat", "source_id": turn.source_id}
-        if protected_policy is not None:
-            kwargs["protected_policy"] = protected_policy
         async def access_ok():
             try:
                 allowed = await sync_to_async(can_view_chat)(user, current)  # scope permission, and for a non-creator the shared-scope decision
@@ -726,13 +721,10 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
         code = getattr(exc, "code", "provider_error")
         if isinstance(exc, DriverError) and getattr(exc, "before_init", False) and session_file:
             await sync_to_async(AssistantChat.objects.filter(pk=chat.pk).update)(session_driver="", session_reference="")
-        user_cancelled = (protected_policy is not None and code == "cancelled"
-                          and cancel_event is not None and cancel_event.is_set())
-        state = "cancelled" if access_lost or user_cancelled else "failed"
+        state = "cancelled" if access_lost else "failed"
         await _finish_and_hook(turn.pk, "" if access_lost else "".join(chunks), state, code, usage, [] if access_lost else trace, context_tokens=last_context_tokens, execution_results=execution_results, usage_reported=usage_reported)
         if access_lost: raise AccessLost() from exc
         await _emit_final(turn.pk, emit)
-        if user_cancelled: raise asyncio.CancelledError from exc
         if isinstance(exc, DriverError): raise
         log.exception("Assistant provider turn failed")
         raise DriverError(code) from exc
