@@ -6,7 +6,7 @@
 
 ### Goal and expected outcome
 
-An app can require current authorization whenever a chat provider request includes a protected tool result. If a release is withdrawn or the original result no longer meets the app's policy, a subsequent provider request containing that result must be prevented. The same rule applies before the result's first provider request and whenever a continuation would send it again.
+An app can require current authorization whenever an Anthropic or OpenAI chat API request includes a protected tool result. If a release is withdrawn or the original result no longer meets the app's policy, a subsequent API request containing that result must be prevented. The same rule applies before the result's first API request and whenever a continuation would send it again.
 
 ### Existing capabilities and evidence
 
@@ -18,19 +18,19 @@ DCM 3.48.3 already checks chat access before the first request and periodically 
 - The server alone records tool-result provenance at execution time, associating each result with the registered tool and whether it is protected. Provenance is not derived from model output, client input or result content and is not exposed to the model. Permit ordinary results with trusted provenance; reauthorize protected results; reject results whose provenance is unknown, including results from before this contract or opt-in.
 - Check at the provider request boundary, after tool execution and adjacent to sending. Cover ordinary tool continuations, including a request that contains both a newly returned result and earlier results. A revocation committed before the check must be observed. A denied, unrecognized, or unverifiable result, or an authorization failure, stops the continuation before a provider request containing it. Use the existing safe failure or cancellation behavior and omit protected content from diagnostics. A request already in flight remains subject to the existing cancellation behavior.
 - Preserve behavior for tools and apps that do not opt in. Preserve the existing hosted-analysis safeguards, turn handling, summaries and stored transcript. This contract governs raw protected tool output at the provider boundary. It does not change group grants, retroactively redact chat text, or restore the group lifecycle removed by DCM-CHAT-24.
-- A route that cannot enforce the contract must fail closed for the protected tool scope. In the current Claude CLI integration the subprocess controls its own provider requests, so protected tool use and resume of a session that may already contain those results must be disallowed under the opt-in policy. Ordinary CLI chats remain eligible under their existing policy. Do not silently route a user to a different model or provider.
-- Document the opt-in app contract, fallbacks, failure behavior and supported routes. Deliver a published compatible DCM release through the existing release path. Maana's exact pin and the adapter for project access, active grants, source version and excerpt lifetime are the dependent MAANA-CHAT-24 integration. The Maana integration requires its own scope approval and verification of the installed DCM version. No UCM change is needed for this contract.
+- Keep Claude CLI available under the existing chat access, tool eligibility and session-resume rules. Remove the CLI-only tool and resume restrictions introduced by this work order in `1ce612e`. Enabling API reauthorization must not change CLI behavior or switch the model or provider. The API provider-boundary guarantee applies to the two API drivers.
+- Document the opt-in app contract, failure behavior and API coverage. Deliver a published compatible DCM release through the existing release path. Maana's exact pin and the adapter for project access, active grants, source version and excerpt lifetime are the dependent MAANA-CHAT-24 integration. The Maana integration requires its own scope approval and verification of the installed DCM version. No UCM change is needed for this contract.
 
 ### Risks
 
-A check performed before the tool runs, or applied only to the latest result, can miss the result sent after a revocation. An existing Claude CLI session may contain protected output even if its tools are subsequently removed. Opt-in registration and route capability must not change disclosure or model selection for existing callers.
+A check performed before the tool runs, or applied only to the latest result, can miss a result sent by an API continuation after a revocation. Keep the API opt-in isolated from the CLI lifecycle and existing model selection.
 
 ### Required tests to write
 
 - Use fake Anthropic and OpenAI clients. On each driver, allow a protected result to be sent, then revoke access before a later continuation that would include it alongside a new result. Assert that no outbound request containing the revoked result is made and the turn exits through the safe failure path. Verify the same guard when access is revoked after lookup but before the first result is sent.
 - Verify successful multi-step continuations and multiple protected results. Verify that a hook error or an unverifiable result prevents the request and leaves diagnostics free of the synthetic protected content. Use ordered synthetic events and recorded request bodies rather than a timed race or a real provider.
 - Verify an ordinary result with trusted provenance is accepted, forged provenance in result content is ignored, an unmarked result is rejected, and a mixed protected/ordinary history is stopped when protected access is revoked.
-- Verify that the opted-in scope cannot disclose through unsupported Claude CLI or resume a session that may contain protected results, including existing sessions created before opt-in. Check that a normal CLI chat and existing non-opted-in API tools retain their behavior.
+- With API reauthorization enabled, verify that Claude CLI can start, invoke tools permitted by its existing access rules, and resume a valid existing session. Keep the existing CLI denial cases for disallowed tools and invalid sessions, and verify that non-opted-in API tools retain their behavior.
 - Keep coverage of the existing access recheck, structured repair and hosted-analysis continuation contracts. Downstream Maana verifies the expiry boundary, immediate withdrawal and source version with a fake provider on the published pin.
 
 ## B. Implementation map
@@ -38,7 +38,7 @@ A check performed before the tool runs, or applied only to the latest result, ca
 - Assistant tool registration and invocation — `src/django_core_micha/assistant/hooks.py`, `src/django_core_micha/assistant/drivers/base.py`.
 - Turn validity, dispatch and routing — `src/django_core_micha/assistant/turns.py`, `src/django_core_micha/assistant/catalogue.py`.
 - Request and tool continuation boundaries — `src/django_core_micha/assistant/drivers/anthropic_api.py`, `src/django_core_micha/assistant/drivers/openai_api.py`, `src/django_core_micha/assistant/drivers/claude_cli.py`.
-- Existing provider, access and retry coverage — `src/django_core_micha/assistant/tests/test_provider_execution.py`, `src/django_core_micha/assistant/tests/test_access_recheck.py`, `src/django_core_micha/assistant/tests/test_turn_hooks.py`, `src/django_core_micha/assistant/tests/test_structured_turns.py`, `src/django_core_micha/assistant/tests/test_cli_bridge_answer.py`.
+- Existing provider and route coverage — `src/django_core_micha/assistant/tests/test_protected_tool_results.py`, `src/django_core_micha/assistant/tests/test_protected_turn_outcomes.py`, `src/django_core_micha/assistant/tests/test_access_recheck.py`, `src/django_core_micha/assistant/tests/test_cli_bridge_answer.py`.
 - Consumer contract and package references — `docs/design/assistant-chat.md`, `pyproject.toml`, `CHANGELOG.md`. Existing backend test configuration — `project.yaml`.
 - First consumer and adoption boundary — Maana's separately scoped MAANA-CHAT-24, currently pinned to DCM 3.48.3.
 
@@ -100,15 +100,19 @@ A check performed before the tool runs, or applied only to the latest result, ca
 
 ### Verification
 
-Run the affected assistant and security-inventory tests through the declared backend scope. Record provider-boundary evidence for both API drivers and the unsupported CLI route, review the complete authorization diff and confirm availability of the released package before downstream adoption.
+Run the affected assistant and security-inventory tests through the declared backend scope. Record the API provider-boundary evidence and CLI tool and resume parity. Review the corrective diff and confirm availability of the corrected package before downstream adoption.
 
 ## Gate record
 
-Gate #1 approved by the operator 2026-11-30 (handover of DCM-CHAT-26 for implementation).
+Prior envelope: Gate #1 approved by the operator 2026-11-30 (handover of DCM-CHAT-26 for implementation).
 
-Gate #1 scope amendment approved by the operator 2026-11-30: server-owned provenance and the additional tests described in Part A; unknown provenance remains fail-closed.
+Prior envelope scope amendment on 2026-11-30: server-owned provenance and the additional tests described in Part A; unknown provenance remains fail-closed on the API paths.
 
-## Completion
+The operator requested correction of the Claude CLI scope in the work order. The corrective implementation awaits its Orchestrator handover.
+
+## Completion of the original implementation
+
+- The original implementation landed as `1ce612e` and the register closed in `5943731`. Its CLI restriction is superseded by the revised scope above. The corrective implementation and its verification are pending.
 
 - Resolved by the approved scope amendment: provenance is recorded server-side for in-turn tool results. Unmarked prebuilt tool results fail closed, and ordinary in-turn results retain their behavior.
 - Part B: accurate. Initial implementation: codex/gpt-6.1-terra medium, returned blocked without changes; retry at high due to cross-provider authorization complexity. Further fix dispatches: codex/gpt-6.1-terra medium.
