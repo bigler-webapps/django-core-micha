@@ -284,13 +284,31 @@ def refresh_policy(*, transport=None, force=False):
     payload = transport.get()
     apply_policy(payload)
     state = AIModelPolicy.objects.get(pk=1)
+    masking_revision = None
+    if isinstance(payload, dict) and "masking" in payload:
+        from .masking import apply_masking
+        from .models import AIMaskingPolicy
+        try:
+            apply_masking(payload["masking"])
+            saved = AIMaskingPolicy.objects.get(pk=1, app_id=state.app_id, environment=state.environment)
+            if saved.revision == payload["masking"]["revision"]:
+                masking_revision = saved.revision
+        except (PolicyError, KeyError, TypeError, AIMaskingPolicy.DoesNotExist):
+            pass
     AIModelPolicy.objects.filter(pk=1).update(last_refresh_at=timezone.now())
-    try:
-        # Acknowledgement is sent only after the durable apply/read succeeds.
-        transport.applied(state.revision)
-    except Exception:
-        # The applied state remains authoritative; the next bounded refresh retries the ack.
-        pass
+    def send_ack():
+        try:
+            if masking_revision is not None:
+                try:
+                    transport.applied(state.revision, masking_revision=masking_revision)
+                except TypeError:
+                    transport.applied(state.revision)
+            else:
+                transport.applied(state.revision)
+        except Exception:
+            pass
+    # An enclosing transaction must commit before either acknowledgement escapes.
+    transaction.on_commit(send_ack)
     return AIModelPolicy.objects.get(pk=1)
 
 

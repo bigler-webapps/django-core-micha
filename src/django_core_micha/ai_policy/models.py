@@ -21,3 +21,11 @@ class AIModelPolicy(models.Model):
 
 
 PolicyState = AIModelPolicy
+
+
+class AIMaskingPolicy(models.Model):
+    id = models.PositiveSmallIntegerField(primary_key=True, default=1, editable=False)
+    app_id = models.CharField(max_length=128)
+    environment = models.CharField(max_length=128)
+    revision = models.PositiveBigIntegerField()
+    profiles = models.JSONField(default=dict)

@@ -42,8 +42,11 @@ class EnrollmentTransport:
     def get(self):
         return self._request("GET", "/api/ai-policy/enrollment/")
 
-    def applied(self, revision):
-        return self._request("POST", "/api/ai-policy/enrollment/applied/", {"revision": revision})
+    def applied(self, revision, masking_revision=None):
+        body = {"revision": revision}
+        if masking_revision is not None:
+            body["masking_revision"] = masking_revision
+        return self._request("POST", "/api/ai-policy/enrollment/applied/", body)
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):

@@ -75,6 +75,12 @@ class ClaudeCliDriver:
 
     async def stream(self, *, prompt, model="", tools=(), credential="", effort="medium", chat=None, cancel_event=None,
                      session_id=None, response_schema=None, **kwargs):
+        from ..disclosure import contains_protected
+
+        disclosure = kwargs.get("disclosure")
+        if ((disclosure is not None and disclosure.active) or contains_protected(prompt)
+                or contains_protected(kwargs.get("messages")) or contains_protected(kwargs.get("system"))):
+            raise DriverError("protected_content_unavailable")
         binary = shutil.which("claude")
         if not binary or not credential:
             raise DriverError("not_configured")

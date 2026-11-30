@@ -44,10 +44,11 @@ The DCM managed AI policy persists revisions locally. The existing provider requ
 
 ## B. Implementation map
 
-- Policy and persistence boundaries: `src/django_core_micha/ai_policy/`, particularly `policy.py`, `models.py`, `transport.py` and `resolver.py`.
-- Provider and authorization seams: `src/django_core_micha/assistant/hooks.py`, `turns.py`, `history.py`, `drivers/base.py`, `drivers/openai_api.py`, `drivers/anthropic_api.py`.
-- Response delivery: `src/django_core_micha/assistant/views.py` and `consumers.py`.
-- Contract and release: `docs/design/assistant-chat.md`, `pyproject.toml`, `CHANGELOG.md`; affected `assistant/tests/` and `ai_policy` tests.
+- Policy and persistence boundaries: `src/django_core_micha/ai_policy/`, including policy refresh, profile validation and enrollment transport.
+- Provider and authorization seams: `src/django_core_micha/assistant/` hooks, turns, history, completion and API/CLI drivers. Masking, detector and disclosure modules live beside the chat core.
+- Response delivery: assistant turn storage, protected delivery serializer, REST views and WebSocket consumer.
+- Contracts and release: `docs/design/assistant-chat.md`, `docs/design/assistant-masking.md`, `pyproject.toml` and `CHANGELOG.md`.
+- Evidence: affected `assistant/tests/`, `tests/test_assistant_masking.py` and `tests/test_masking_profiles.py` in the backend scope.
 
 ## Preamble
 
@@ -107,6 +108,15 @@ The DCM managed AI policy persists revisions locally. The existing provider requ
 
 - Reconcile the DCM-CHAT-26 overlap before dispatch. Keep fake payload capture in the affected test gate and verify the published package before MAANA-AI-2 pins it.
 - Run Tier-3 independent reviews including security. Coordinate the versioned profile and detector contracts with the BCO and infrastructure work orders. Record backward compatibility and refusal evidence.
+
+## Completion
+
+- The [protected disclosure contract](../docs/design/assistant-masking.md) was agreed in the shared workspace with BCO-UI-25, UCM-CHAT-24 and WM-INF-189. The DCM-CHAT-26 lookup-time authorization baseline is `8fc87a1`. The masking boundary adds send-time checks on the supported API routes.
+- Both API SDK fakes captured initial, tool-continuation, replay and repair bodies. The affected tests cover typed field removal, worker refusal, changed profile and release authority, masked history, per-recipient display, rollback without acknowledgement, and ordinary tool and completion compatibility. Protected chat repair uses fixed feedback. Automatic summaries exclude protected transcript ranges. Protected after-turn frames are withheld, with display text derived from the masked answer.
+- `tests.py --repo django-core-micha --scope backend --wo DCM-PRIV-4` established the backend gate. Affected assistant, policy, masking and red billing tests ran on the corrected implementation. The final `--select src/django_core_micha/assistant/tests/test_protected_turn_flow.py` passed all six tests and completed the assembled gate at 2,315 green, zero red and zero missing. The ordinary execution fixture was aligned with the new history result. The billing test uses the CLI end-of-options marker for generated references.
+- Configured `codex/gpt-6.1-terra` implemented the chunks and applied the first review fixes. The Orchestrator completed the provider-boundary and verification work after partial worker results. Two independent rounds ran the envelope, regression, duplication, tests and security lenses through OpenAI `gpt-6.1-terra` and `gpt-6-luna`. The protected repair blocker was fixed. The closing pass reported zero blockers and no security findings. The additional closing checks address split stream tokens, typed payees, ordinary prompt validation, exact provider/worker capture and one-shot repair. Tool-only activation is verified at the SDK boundary, with separate tests of protected turn persistence and display.
+- The version-only review hunk included the existing package-author metadata in both OpenAI review payloads. Review output was not used as scope-gate evidence. Foreign `.claude/` scratch files for notification, billing and chat work remain with their owning sessions.
+- Part B: errors: the original map omitted completion, protected replay storage and the detector/delivery modules, identified and corrected by the Orchestrator.
 
 ## Gate record
 

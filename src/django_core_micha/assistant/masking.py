@@ -1,0 +1,157 @@
+"""Mask typed JSON values and lexical spans before disclosure."""
+import re
+import math
+import secrets
+
+from .masking_detector import MaskingDetector, MaskingError
+
+ALIASES = {
+    "birthday": "birth_date", "birthdaydate": "birth_date", "dateofbirth": "birth_date",
+    "geburtstag": "birth_date", "geburtsdatum": "birth_date", "birthdate": "birth_date",
+    "iban": "iban", "bankiban": "iban", "bankaccountnumber": "bank_account_number",
+    "cardnumber": "card_number", "firstname": "person_name", "lastname": "person_name",
+    "displayname": "person_name", "fullname": "person_name", "address": "address",
+    "zipcode": "address", "city": "address", "phone": "phone", "email": "email",
+    "recipientemail": "email",
+}
+OPERATIONS = {"booking_date", "value_date", "amount", "currency"}
+PATTERNS = [
+    ("iban", re.compile(r"(?i)\b[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]){11,30}\b")),
+    ("birth_date", re.compile(r"(?i)\b(?:date of birth|birthday|geburtsdatum|geburtstag)\s*[:=]\s*\d{1,4}[./-]\d{1,2}[./-]\d{1,4}\b")),
+    ("bank_account_number", re.compile(r"(?i)\b(?:bank account number|account number)\s*[:=]\s*[0-9][0-9 -]{4,30}[0-9]\b")),
+    ("card_number", re.compile(r"(?i)\b(?:card number)\s*[:=]\s*[0-9][0-9 -]{10,25}[0-9]\b")),
+]
+
+
+_CARD = re.compile(r"(?<![0-9])(?:[0-9][ -]?){12,18}[0-9](?![0-9])")
+
+
+def _luhn(value):
+    digits = [int(c) for c in value if c.isdigit()]
+    if not 13 <= len(digits) <= 19:
+        return False
+    total = 0
+    for index, digit in enumerate(reversed(digits)):
+        if index % 2:
+            digit *= 2
+            if digit > 9:
+                digit -= 9
+        total += digit
+    return total % 10 == 0
+
+
+def _safe_value(value):
+    if value is None or type(value) in (str, bool, int):
+        return True
+    if type(value) is float:
+        return math.isfinite(value)
+    if isinstance(value, list):
+        return all(_safe_value(item) for item in value)
+    if isinstance(value, dict):
+        return all(isinstance(key, str) and _safe_value(item) for key, item in value.items())
+    return False
+
+
+def _normal(key):
+    return re.sub(r"[^a-z0-9]", "", key.lower())
+
+
+def _validate_spans(response, text, types):
+    if not isinstance(response, dict) or set(response) != {"schema", "spans"} or type(response["schema"]) is not int or response["schema"] != 1 or not isinstance(response["spans"], list) or len(response["spans"]) > 1024:
+        raise MaskingError()
+    result = []
+    for span in response["spans"]:
+        if (not isinstance(span, dict) or set(span) != {"start", "end", "type"} or
+            type(span["start"]) is not int or type(span["end"]) is not int or
+            not 0 <= span["start"] < span["end"] <= len(text) or span["type"] not in types):
+            raise MaskingError()
+        result.append((span["start"], span["end"], span["type"]))
+    return result
+
+
+async def mask_value(value, profile, *, fields=None, detector=None):
+    if not isinstance(getattr(profile, "types", None), dict) or type(getattr(profile, "requires_detector", None)) is not bool:
+        raise MaskingError("invalid_masking_input")
+    fields = {} if fields is None else fields
+    if not isinstance(fields, dict) or any(not isinstance(k, tuple) or any(not isinstance(x, str) for x in k) or not isinstance(v, str) for k, v in fields.items()):
+        raise MaskingError("invalid_masking_input")
+    if not _safe_value(value) or any(v not in OPERATIONS and v not in ALIASES.values() for v in fields.values()):
+        raise MaskingError("invalid_masking_input")
+    mapping = {}
+    client = detector or MaskingDetector()
+
+    def replacement(original, kind):
+        if kind == "person_name" and profile.types.get(kind) is True and isinstance(original, str) and original:
+            token = "[NAME_" + secrets.token_hex(16) + "]"
+            mapping[token] = original
+            return token
+        return "[MASKED]"
+
+    async def walk(item, path=(), kind=None):
+        kind = fields.get(path, kind)
+        if kind in OPERATIONS:
+            if not _safe_value(item) or isinstance(item, (dict, list)):
+                raise MaskingError("invalid_masking_input")
+            return item
+        if kind in profile.types:
+            return replacement(item, kind)
+        if isinstance(item, dict):
+            if any(not isinstance(k, str) for k in item):
+                raise MaskingError("invalid_masking_input")
+            result = {}
+            for k, v in item.items():
+                child_path = path + (k,)
+                trusted = _normal(k) in ALIASES or any(p[:len(child_path)] == child_path for p in fields)
+                masked_key = k if trusted else await walk(k)
+                # Keys never receive restorable name placeholders.
+                for token in tuple(mapping):
+                    if token in masked_key:
+                        masked_key = masked_key.replace(token, "[MASKED]")
+                        del mapping[token]
+                if masked_key in result:
+                    raise MaskingError("invalid_masking_input")
+                result[masked_key] = await walk(v, child_path, ALIASES.get(_normal(k)))
+            return result
+        if isinstance(item, list):
+            return [await walk(v, path + ("*",)) for v in item]
+        if item is None or type(item) in (bool, int, float):
+            if not _safe_value(item):
+                raise MaskingError("invalid_masking_input")
+            return item
+        if not isinstance(item, str):
+            raise MaskingError("invalid_masking_input")
+        spans = [(m.start(), m.end(), k) for k, pattern in PATTERNS if k in profile.types for m in pattern.finditer(item)]
+        if "card_number" in profile.types:
+            spans.extend((m.start(), m.end(), "card_number") for m in _CARD.finditer(item) if _luhn(m.group()))
+        if profile.requires_detector and item:
+            if len(item) > 16384 or len(item.encode("utf-8")) > 65536:
+                raise MaskingError()
+            types = sorted(profile.types)
+            if not types:
+                raise MaskingError("invalid_masking_input")
+            try:
+                response = await client.detect(item, types)
+                spans.extend(_validate_spans(response, item, types))
+            except Exception:
+                raise MaskingError() from None
+        merged = []
+        for start, end, typ in sorted(spans):
+            if merged and start < merged[-1][1]:
+                a, b, kinds, count = merged[-1]
+                merged[-1] = (a, max(b, end), kinds | {typ}, count + 1)
+            else:
+                merged.append((start, end, {typ}, 1))
+        chunks, pos = [], 0
+        for start, end, kinds, count in merged:
+            chunks.append(item[pos:start])
+            kind = "person_name" if kinds == {"person_name"} and count == 1 else None
+            chunks.append(replacement(item[start:end], kind))
+            pos = end
+        chunks.append(item[pos:])
+        return "".join(chunks)
+    try:
+        return await walk(value), mapping
+    except MaskingError:
+        raise
+    except Exception:
+        raise MaskingError("invalid_masking_input") from None

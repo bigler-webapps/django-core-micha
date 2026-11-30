@@ -138,7 +138,7 @@ async def call_with_budget(*, user_id, model, prompt_bytes, operation):
         raise
 
 
-async def invoke_tool(tool, user, chat, arguments, trust_class):
+async def invoke_tool(tool, user, chat, arguments, trust_class, *, disclosure=None):
     if not isinstance(arguments, dict):
         raise DriverError("invalid_output")
     try:
@@ -158,7 +158,14 @@ async def invoke_tool(tool, user, chat, arguments, trust_class):
         content, sources = result
         if not isinstance(sources, list):
             raise ValueError
-        content = str(content)
+        from ..disclosure import contains_protected
+        if contains_protected(content):
+            if disclosure is None:
+                raise DriverError("protected_content_unavailable")
+            content = await prepare_provider_text(content, disclosure)
+            sources = []
+        else:
+            content = str(content)
         from ..limits import get_limit
         if len(content.encode("utf-8")) > get_limit("max_prompt_bytes"):
             raise DriverError("prompt_too_long")  # a tool result must not push a later provider call past the prompt bound
@@ -166,7 +173,56 @@ async def invoke_tool(tool, user, chat, arguments, trust_class):
     except DriverError:
         raise
     except Exception as exc:
+        if disclosure is not None:
+            raise DriverError("provider_error") from None
         raise DriverError("provider_error") from exc
+
+
+async def prepare_provider_text(value, disclosure):
+    from ..disclosure import contains_protected
+
+    if not contains_protected(value):
+        return value
+    if disclosure is None:
+        raise DriverError("protected_content_unavailable")
+    masked = await disclosure.prepare(value)
+    if isinstance(masked, str):
+        return masked
+    return json.dumps(masked, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+
+
+async def prepare_disclosure(disclosure, user, chat, system, messages, execution):
+    from ..disclosure import DisclosureSession, contains_protected
+
+    wrapped = contains_protected(system) or contains_protected(messages)
+    if wrapped and disclosure is None:
+        disclosure = DisclosureSession(user, chat)
+    if disclosure is not None and execution is not None and (wrapped or disclosure.active):
+        raise DriverError("protected_content_unavailable")
+    if wrapped:
+        system = await prepare_provider_text(system, disclosure)
+        messages = [
+            {**row, "content": await prepare_provider_text(row["content"], disclosure)}
+            if isinstance(row, dict) and "content" in row else row
+            for row in messages
+        ]
+        if contains_protected(messages):
+            raise DriverError("protected_content_unavailable")
+    return disclosure, system, messages
+
+
+async def disclosure_client(client, disclosure, authorize, cancel_event):
+    if disclosure is not None and disclosure.active:
+        with_options = getattr(client, "with_options", None)
+        if not callable(with_options):
+            raise DriverError("protected_content_unavailable")
+        client = with_options(max_retries=0)
+        if authorize is not None and not await authorize():
+            raise DriverError("access_lost")
+        await disclosure.recheck()
+        if cancel_event and cancel_event.is_set():
+            raise DriverError("cancelled")
+    return client
 
 
 def tool_specs(tools):

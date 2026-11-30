@@ -27,8 +27,11 @@ class CompletionResult:
 async def acomplete(user, *, prompt, system="", entry=None, source=None, driver=None, model=None,
                     provider=None, family=None, effort=None, purpose="completion", response_schema=None,
                     reference=""):
-    if not isinstance(prompt, str) or not prompt.strip(): raise DriverError("invalid_output")
-    if len(prompt.encode("utf-8")) + len((system or "").encode("utf-8")) > get_limit("max_prompt_bytes"): raise DriverError("prompt_too_long")
+    from .disclosure import DisclosureSession, contains_protected
+    protected = contains_protected(prompt) or contains_protected(system)
+    if not protected and (not isinstance(prompt, str) or not prompt.strip()): raise DriverError("invalid_output")
+    if not protected and len(prompt.encode("utf-8")) + len((system or "").encode("utf-8")) > get_limit("max_prompt_bytes"):
+        raise DriverError("prompt_too_long")
     if response_schema is not None and not check_schema(response_schema): raise DriverError("invalid_schema")
     source_id = ""
     if policy_enabled():
@@ -53,6 +56,19 @@ async def acomplete(user, *, prompt, system="", entry=None, source=None, driver=
         except ValueError as exc: raise DriverError("invalid_selection") from exc
         credential, _billing = resolve_credential(user, driver)
     if driver != "claude_cli" and not credential: raise DriverError("not_configured")
+    disclosure = None
+    if protected:
+        if driver not in ("openai_api", "anthropic_api"):
+            raise DriverError("protected_content_unavailable")
+        disclosure = DisclosureSession(user)
+        from .drivers.base import prepare_provider_text
+
+        prompt = await prepare_provider_text(prompt, disclosure)
+        system = await prepare_provider_text(system, disclosure)
+        if not isinstance(prompt, str) or not prompt.strip() or not isinstance(system, str):
+            raise DriverError("protected_content_unavailable")
+        if len(prompt.encode("utf-8")) + len(system.encode("utf-8")) > get_limit("max_prompt_bytes"):
+            raise DriverError("prompt_too_long")
     from django.apps import apps
     if apps.is_installed("django_core_micha.billing"):
         from django_core_micha.billing.services import require_ai_usage_adapter
@@ -89,7 +105,8 @@ async def acomplete(user, *, prompt, system="", entry=None, source=None, driver=
                         **({"source_id": source_id} if source_id else {}),
                         billing_reference=billing_reference, billing_purpose=purpose,
                         cancel_event=None, session_id=None, max_tool_calls=get_limit("max_tool_calls"),
-                        response_schema=response_schema):
+                        response_schema=response_schema,
+                        **({"disclosure": disclosure} if disclosure else {})):
                     if event.get("type")=="delta":
                         chunks.append(event.get("text", ""))
                         if sum(len(part.encode("utf-8")) for part in chunks)>get_limit("max_output_bytes"):
@@ -139,15 +156,22 @@ async def acomplete(user, *, prompt, system="", entry=None, source=None, driver=
                 raise DriverError("invalid_output")
             previous = text if text else json.dumps(data, ensure_ascii=False)
             repair = f"Your previous answer did not match the required JSON schema: {error}. Answer again with only the JSON object."
-            if driver == "claude_cli":
+            if protected:
+                repair = "Your previous answer did not match the required JSON schema. Answer again with only the JSON object."
+                current_messages = [{"role": "user", "content": f"{prompt}\n\n{repair}"}]
+            elif driver == "claude_cli":
                 current_prompt = f"{prompt}\n\n{previous}\n\n{repair}"
             else:
                 current_messages = [{"role": "user", "content": prompt}, {"role": "assistant", "content": previous}, {"role": "user", "content": repair}]
         return CompletionResult(text, usage, structured_data if response_schema is None else data,
             usage_reported=usage_reported)
     except TimeoutError as exc: raise DriverError("timeout") from exc
-    except DriverError: raise
-    except Exception as exc: raise DriverError(getattr(exc,"code","provider_error")) from exc
+    except DriverError as exc:
+        if protected: raise DriverError("protected_content_unavailable") from None
+        raise
+    except Exception as exc:
+        if protected: raise DriverError("protected_content_unavailable") from None
+        raise DriverError(getattr(exc,"code","provider_error")) from exc
     finally:
         if round_in_progress:
             usage_reported = False

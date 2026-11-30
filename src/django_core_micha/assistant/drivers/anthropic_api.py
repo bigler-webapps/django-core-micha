@@ -5,7 +5,8 @@ import logging
 import asyncio
 from .base import (DEFAULT_MAX_OUTPUT_TOKENS, DriverError, arguments_json, call_with_budget,
                    invoke_tool, map_effort, tool_specs, log_provider_error,
-                   release_unstarted, charge_aborted, estimate_tokens, _definitively_unbilled)
+                   release_unstarted, charge_aborted, estimate_tokens, _definitively_unbilled,
+                   disclosure_client, prepare_disclosure)
 
 log = logging.getLogger(__name__)
 
@@ -172,11 +173,12 @@ class AnthropicDriver:
         billing_reference = str(kwargs.pop("billing_reference", "") or getattr(chat, "pk", "") or "")
         billing_purpose = str(kwargs.pop("billing_purpose", "chat_aborted") or "chat_aborted")
         billing_source_id = str(kwargs.pop("source_id", "") or "")
-        rows = list(messages)
+        execution = kwargs.pop("execution", None)
+        disclosure, system, rows = await prepare_disclosure(
+            kwargs.pop("disclosure", None), user, chat, system, list(messages), execution)
         specs = [{"name": t["name"], "description": t["description"], "input_schema": t["parameters"]}
                  for t in tool_specs(tools)]
         tool_map = {t.name: t for t in tools}
-        execution = kwargs.pop("execution", None)
         authorize = kwargs.pop("authorize", None)
         refresh_execution = kwargs.pop("refresh_execution", None)
         session = execution.session if execution is not None else None
@@ -226,7 +228,7 @@ class AnthropicDriver:
             while True:
                 if cancel_event and cancel_event.is_set():
                     raise DriverError("cancelled")
-                async def create():
+                def create(client):
                     output_config = {"effort": map_effort("anthropic_api", effort)}
                     if response_schema is not None:
                         output_config["format"] = {"type": "json_schema", "schema": response_schema}
@@ -242,7 +244,7 @@ class AnthropicDriver:
                         "output_config": output_config}
                     if container_id:
                         options["container"] = {"id": container_id}
-                    return self.client.messages.stream(**options)
+                    return client.messages.stream(**options)
                 reservation = None
                 from django_core_micha.extraction.cost_guard import settle_reservation
                 from .base import _reserve
@@ -256,8 +258,9 @@ class AnthropicDriver:
                     if execution is not None and authorize and not await authorize():
                         raise DriverError("access_lost")
                     execution_possible = execution is not None
+                    client = await disclosure_client(self.client, disclosure, authorize, cancel_event)
                     started = True
-                    stream_context = await create()
+                    stream_context = create(client)
                     async with stream_context as stream:
                         async for event in _stream_events(stream, execution):
                             kind = _get(event, "type", "")
@@ -436,7 +439,8 @@ class AnthropicDriver:
                         raise DriverError("security_violation")
                     tool = tool_map[name]
                     yield {"type": "tool", "phase": "start", "name": tool.name, "label": tool.label}
-                    content, sources = await invoke_tool(tool, user, chat, arguments, "cloud")
+                    content, sources = await invoke_tool(tool, user, chat, arguments, "cloud",
+                        disclosure=disclosure if execution is None else None)
                     yield {"type": "tool", "phase": "end", "name": tool.name, "label": tool.label, "sources": sources}
                     refreshed_ids = []
                     if execution is not None:
@@ -461,7 +465,9 @@ class AnthropicDriver:
                 session.possible_charge = True
             if execution_possible and not execution_reported:
                 exc.execution_cost_estimate = execution.reserved_usd_micros
-            if execution is None:
+            if disclosure is not None and disclosure.active:
+                log.warning("Protected assistant provider failed driver=anthropic_api")
+            elif execution is None:
                 log_provider_error("anthropic_api", model, exc)
             else:
                 log.warning("Hosted execution provider failed driver=anthropic_api type=%s", type(exc).__name__)
@@ -469,6 +475,8 @@ class AnthropicDriver:
             error = DriverError(code)
             if hasattr(exc, "execution_cost_estimate"):
                 error.execution_cost_estimate = exc.execution_cost_estimate
+            if disclosure is not None and disclosure.active:
+                raise error from None
             raise error from exc
         except BaseException as exc:
             if session and execution_possible:

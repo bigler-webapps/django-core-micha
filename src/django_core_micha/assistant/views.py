@@ -434,7 +434,10 @@ class TurnsView(APIView):
             except Exception: return _problem("invalid_cursor")
         rows=list(qs.order_by("-sequence")[:limit+1]); more=len(rows)>limit; rows=rows[:limit]; rows.reverse()
         nxt=encode_cursor({"sequence":rows[0].sequence},context) if more and rows else None
-        result={"results":[turn_payload(row,chat) for row in rows],"next":nxt,"has_more":more}
+        result={"results":[turn_payload(row,chat,viewer=request.user) for row in rows],"next":nxt,"has_more":more}
         if not request.query_params.get("cursor"):
             result["summary"]=summary_payload(chat)
-        return Response(result)
+        response = Response(result)
+        if any(row.protected_replay is not None for row in rows):
+            response["Cache-Control"] = "private, no-store"
+        return response

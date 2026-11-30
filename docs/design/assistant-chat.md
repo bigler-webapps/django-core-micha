@@ -4,6 +4,8 @@
 
 ## Centrally managed AI policy
 
+See [Protected assistant disclosure](assistant-masking.md) for the opt-in masking profile, detector and protected response contracts.
+
 Enrolled deployments also add `django_core_micha.ai_policy` and run its migrations. Set `DCM_AI_POLICY_ENABLED`, `DCM_AI_POLICY_APP_ID`, `DCM_AI_POLICY_ENVIRONMENT`, the trusted HTTPS `DCM_AI_POLICY_BASE_URL`, and a dedicated `DCM_AI_POLICY_ENROLLMENT_CREDENTIAL` through the app's deployment settings. `DCM_AI_POLICY_SOURCES` maps source IDs to a trusted driver, display label and `credential_setting` used locally to resolve a server-side model credential. A catalogue row uses `source_id` to distinguish multiple accounts offering the same model.
 
 Run `manage.py sync_ai_policy --watch` as a deployment-managed worker to maintain contact even when no chat is open. The transport checks a fixed enrolment endpoint. It durably applies the newest valid policy for the configured app/environment before acknowledging that revision. Request-time checks continue to use the last valid policy during a transport outage. Until an enrolled deployment has a valid policy, managed provider calls are unavailable.
@@ -162,7 +164,7 @@ Server frames:
 {"type":"error","code":"quota_exceeded"}
 ```
 
-Allowed error codes: `quota_exceeded`, `provider_error`, `timeout`, `prompt_too_long`, `invalid_output`, `invalid_frame` (malformed or oversized client frame or context), `security_violation`, `not_configured`, `rate_limited`, `invalid_selection`, `archived`, `turn_active`, `cancelled`, and `unavailable` (with the app's `reason`). Provider details and stderr are never sent to clients. Tool activity uses only registered labels; tool sources are persisted in the final turn trace and flattened into final `turn.sources`. App frames are delivered to the chat owner before the final `turn` frame.
+Allowed error codes: `quota_exceeded`, `provider_error`, `timeout`, `prompt_too_long`, `invalid_output`, `invalid_frame` (malformed or oversized client frame or context), `security_violation`, `not_configured`, `rate_limited`, `invalid_selection`, `archived`, `turn_active`, `cancelled`, `protected_content_unavailable` (protected processing or authorisation failed), and `unavailable` (with the app's `reason`). Provider details and stderr are never sent to clients. Tool activity uses only registered labels; tool sources are persisted in the final turn trace and flattened into final `turn.sources`. App frames are delivered to the chat owner before the final `turn` frame.
 
 ## Lifecycle and provider security
 

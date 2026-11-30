@@ -11,6 +11,7 @@ class ToolSpec:
     description: str
     input_schema: dict
     handler: object
+    protected: bool = False
 
 @dataclass(frozen=True)
 class AfterTurnResult:

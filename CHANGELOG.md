@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.50.0
+
+- Apply versioned masking profiles before protected OpenAI and Anthropic assistant requests. Applications can bind structured or plain-text payloads to an existing release and display eligible names to currently authorised chat recipients.
+
 ## 3.49.1
 
 - Restore lookup-time authorization for ordinary assistant tools and Claude CLI sessions.

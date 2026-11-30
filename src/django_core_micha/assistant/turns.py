@@ -162,7 +162,7 @@ def _create_turn(chat_id, user_id, message):
     except IntegrityError as exc:
         raise DriverError("turn_active") from exc
 
-def _finish(turn_id, text, state, error="", usage=None, trace=None, session_id=None, session_tokens=None, session_version=None, context_tokens=0, execution_results=None, usage_reported=None):
+def _finish(turn_id, text, state, error="", usage=None, trace=None, session_id=None, session_tokens=None, session_version=None, context_tokens=0, execution_results=None, usage_reported=None, protected_replay=None, protected_names=()):
     with transaction.atomic():
         turn = AssistantTurn.objects.select_for_update().select_related("chat").get(pk=turn_id)
         if turn.state != "generating": return False
@@ -183,8 +183,14 @@ def _finish(turn_id, text, state, error="", usage=None, trace=None, session_id=N
         turn.usage_reported = usage_reported
         turn.execution_results = execution_results or []
         turn.cost_usd_micros, turn.context_tokens = normalized["cost_usd_micros"], normalized["context_tokens"]
+        protected_fields = ()
+        if protected_replay is not None:
+            from .protected_delivery import encode_names
+            turn.protected_replay = protected_replay
+            turn.protected_names = encode_names(turn.pk, turn.chat_id, protected_names) if protected_names else ""
+            protected_fields = ("protected_replay", "protected_names")
         turn.save(update_fields=("assistant_text", "state", "error_code", "finished_at", "usage", "usage_reported",
-                                 "execution_results", "tool_trace", "cost_usd_micros", "context_tokens"))
+                                 "execution_results", "tool_trace", "cost_usd_micros", "context_tokens") + protected_fields)
         from django.apps import apps
         if (turn.provider_started or usage_reported) and apps.is_installed("django_core_micha.billing"):
             try:
@@ -273,6 +279,9 @@ async def _summarize_if_needed(chat, user, message, turn=None):
     if previous:
         qs = qs.filter(sequence__gt=previous.up_to_sequence)
     turns = await sync_to_async(list)(qs.order_by("sequence"))
+    # Protected transcript inputs are never sent to the summary workload.
+    if any(getattr(row, "protected_replay", None) is not None for row in turns):
+        return None
     keep = get_limit("summary_keep_turns")
     if len(turns) <= keep:
         return None
@@ -404,6 +413,8 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
     execution = None
     resolved = None
     access_ok = None
+    disclosure = None
+    protected = False
     async def finish_execution_session():
         if execution is None or driver is None:
             return
@@ -438,7 +449,27 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
         prompt = await sync_to_async(build_system_prompt)(current)
         context_text = await sync_to_async(build_turn_context)(current, user, message, turn,
             **({"client_context": client_context} if client_context is not None else {}))
-        new_summary = await _summarize_if_needed(current, user, message, turn)
+        from .disclosure import DisclosureSession, contains_protected, Release
+        from dataclasses import asdict
+        categories = bool(getattr(settings, "DCM_ASSISTANT_PROTECTED_CATEGORIES", {}))
+        context_protected = contains_protected(context_text)
+        tools = await sync_to_async(tools_for_chat)(current)
+        history, history_replay, history_turns = await sync_to_async(build_history)(current, with_turns=True)
+        protected = context_protected or any(row is not None for row in history_replay)
+        declared_protected_tools = any(getattr(tool, "protected", False) for tool in tools)
+        if declared_protected_tools and turn.driver not in ("openai_api", "anthropic_api"):
+            raise DriverError("protected_content_unavailable")
+        if protected:
+            await sync_to_async(AssistantTurn.objects.filter(pk=turn.pk).update)(protected_replay=[])
+            if turn.driver not in ("openai_api", "anthropic_api"):
+                raise DriverError("protected_content_unavailable")
+        if categories or protected:
+            disclosure = DisclosureSession(user, current)
+        if context_protected:
+            context_text = await disclosure.prepare(context_text)
+            if not isinstance(context_text, str):
+                context_text = json.dumps(context_text, ensure_ascii=False)
+        new_summary = None if protected else await _summarize_if_needed(current, user, message, turn)
         session_discarded = bool(new_summary and turn.driver == "claude_cli" and current.session_reference)
         summary = await sync_to_async(latest_summary)(current)
         summary_text = summary.text if summary else ""
@@ -450,8 +481,8 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
             if turn.driver == "claude_cli":
                 current.session_driver, current.session_reference, current.session_tokens = "", "", 0
                 await sync_to_async(AssistantChat.objects.filter(pk=current.pk).update)(session_driver="", session_reference="", session_tokens=0)
-        history = await sync_to_async(build_history)(current)
-        tools = await sync_to_async(tools_for_chat)(current)
+        if new_summary:
+            history, history_replay, history_turns = await sync_to_async(build_history)(current, with_turns=True)
         configured_version = await sync_to_async(prompt_version)()
         resumed = False
         if (turn.driver == "claude_cli" and current.session_driver == turn.driver and current.session_reference
@@ -479,6 +510,22 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
             prompt_data = make_prompt(history_rows)
         if len(prompt_data.encode("utf-8")) > get_limit("max_prompt_bytes"):
             raise DriverError("prompt_too_long")
+        included_replay = history_replay[trimmed:] if rebuilding else []
+        if disclosure:
+            try:
+                for receipts in included_replay:
+                    if receipts is not None:
+                        disclosure.add_replay([Release(**item) for item in receipts])
+                await disclosure.recheck()
+                from .protected_delivery import replay_names
+                for old_turn in history_turns[trimmed:] if rebuilding else ():
+                    if old_turn.protected_replay is not None:
+                        old_names = await sync_to_async(replay_names)(old_turn, current)
+                        included_text = old_turn.user_text + old_turn.assistant_text
+                        disclosure.add_replay_names((receipt, {token: name for token, name in mapping.items() if token in included_text})
+                                                    for receipt, mapping in old_names)
+            except Exception:
+                raise DriverError("protected_content_unavailable") from None
         if trimmed:
             await emit({"type":"notice", "code":"history_trimmed", "left_out":trimmed})
         if turn.driver == "claude_cli" and not session_file and (current.session_reference or session_discarded):
@@ -492,6 +539,8 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
             "session_id": current.session_reference if session_file else None,
             "max_tool_calls": get_limit("max_tool_calls"),
             "billing_reference": str(turn.pk), "billing_purpose": "chat", "source_id": turn.source_id}
+        if disclosure and turn.driver in ("openai_api", "anthropic_api"):
+            kwargs["disclosure"] = disclosure
         async def access_ok():
             try:
                 allowed = await sync_to_async(can_view_chat)(user, current)  # scope permission, and for a non-creator the shared-scope decision
@@ -501,6 +550,8 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
                 log.exception("Assistant live access check failed")
                 return False
             return bool(allowed and valid and session_ok)
+        if disclosure and turn.driver in ("openai_api", "anthropic_api"):
+            kwargs["authorize"] = access_ok
         async def watch_access():
             nonlocal access_lost
             while True:
@@ -546,6 +597,8 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
             except Exception as exc:
                 log.warning("Assistant execution preparation failed (%s)", type(exc).__name__)
                 execution = None
+            if execution is not None and (protected or declared_protected_tools):
+                raise DriverError("protected_content_unavailable")
             if execution is not None:
                 kwargs["execution"] = execution
                 kwargs["authorize"] = access_ok
@@ -586,8 +639,10 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
                         round_chunks.append(value)
                         if sum(len(chunk.encode("utf-8")) for chunk in round_chunks) > get_limit("max_output_bytes"):
                             raise DriverError("invalid_output")
-                        if not structured: await emit({"type":"delta", "text":value})
+                        if not structured and not (protected or (disclosure and disclosure.active)): await emit({"type":"delta", "text":value})
                     elif event.get("type") == "tool":
+                        if protected or (disclosure and disclosure.active):
+                            continue
                         if event.get("phase") == "end": trace.append({"name":event["name"], "label":event["label"], "sources":event.get("sources", [])})
                         await emit(event)
                     elif event.get("type") == "usage":
@@ -625,27 +680,35 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
             return "".join(round_chunks)
         watcher = asyncio.create_task(watch_access())
         raw_text = await collect_round(kwargs)
+        if disclosure and disclosure.active and not protected:
+            protected = True
+            await sync_to_async(AssistantTurn.objects.filter(pk=turn.pk).update)(protected_replay=[])
         result = None
         try:
             result = await sync_to_async(process_after_turn)(current, user, turn, raw_text)
         except Exception:
-            log.exception("Assistant after-turn hook failed")
+            if not (protected or (disclosure and disclosure.active)):
+                log.exception("Assistant after-turn hook failed")
         repairs = 0
         while isinstance(result, AfterTurnResult) and result.repair and repairs < get_limit("max_repair_rounds"):
             repairs += 1
-            feedback = result.repair
+            protected_repair = protected or (disclosure and disclosure.active)
+            feedback = "Please correct your previous answer and try again." if protected_repair else result.repair
             if len(feedback.encode("utf-8")) > get_limit("max_prompt_bytes"): raise DriverError("prompt_too_long")
-            if turn.driver != "claude_cli":
-                follow_up = kwargs["messages"] + [{"role":"assistant","content":raw_text},{"role":"user","content":feedback}]
-                if len(json.dumps(follow_up, ensure_ascii=False).encode("utf-8")) > get_limit("max_prompt_bytes"): raise DriverError("prompt_too_long")
             if turn.driver == "claude_cli":
                 kwargs = {**kwargs, "prompt": json.dumps({"message": feedback}, ensure_ascii=False), "session_id": session_id}
             else:
-                kwargs = {**kwargs, "messages": kwargs["messages"] + [{"role":"assistant","content":raw_text},{"role":"user","content":feedback}]}
+                if protected_repair:
+                    follow_up = kwargs["messages"][:-1] + [{"role": "user", "content": f"{provider_message}\n\n{feedback}"}]
+                else:
+                    follow_up = kwargs["messages"] + [{"role":"assistant","content":raw_text},{"role":"user","content":feedback}]
+                if len(json.dumps(follow_up, ensure_ascii=False).encode("utf-8")) > get_limit("max_prompt_bytes"): raise DriverError("prompt_too_long")
+                kwargs = {**kwargs, "messages": follow_up}
             raw_text = await collect_round(kwargs)
             try: result = await sync_to_async(process_after_turn)(current, user, turn, raw_text)
             except Exception:
-                log.exception("Assistant after-turn hook failed")
+                if not (protected or (disclosure and disclosure.active)):
+                    log.exception("Assistant after-turn hook failed")
                 result = None
                 break
         watcher.cancel()
@@ -653,11 +716,12 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
         except BaseException: pass
         watcher = None
         text = raw_text
-        accepted = isinstance(result, AfterTurnResult) and not result.repair
-        if isinstance(result, str): text = result
-        elif isinstance(result, AfterTurnResult):
-            if result.text is not None: text = result.text
-            for frame in result.frames or ():
+        is_protected = protected or (disclosure and disclosure.active)
+        candidate = result if isinstance(result, str) else result.text if isinstance(result, AfterTurnResult) else None
+        if isinstance(candidate, str) and (not is_protected or candidate in raw_text):
+            text = candidate
+        if isinstance(result, AfterTurnResult):
+            for frame in (() if protected or (disclosure and disclosure.active) else (result.frames or ())):
                 if access_ok is not None and not await access_ok():
                     access_lost = True
                     raise asyncio.CancelledError
@@ -673,7 +737,17 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
         await finish_execution_session()
         input_tokens = int(usage.get("input_tokens", 0) or 0)
         session_tokens = (current.session_tokens + input_tokens) if resumed else input_tokens
-        await _finish_and_hook(turn.pk, text, "completed", usage=usage, trace=trace, session_id=session_id,
+        if disclosure and disclosure.active:
+            protected = True
+            await disclosure.recheck()
+        receipts = [asdict(item) for item in disclosure.releases] if protected and disclosure else ([] if protected else None)
+        names = ()
+        if protected and disclosure:
+            from .protected_delivery import mask_known_names
+
+            text, names = mask_known_names(text, disclosure.names)
+        await _finish_and_hook(turn.pk, text, "completed", usage=usage, trace=[] if protected else trace, session_id=session_id,
+            protected_replay=receipts, protected_names=names,
             session_tokens=session_tokens, session_version=configured_version or None, context_tokens=last_context_tokens,
             execution_results=execution_results, usage_reported=usage_reported)
     except asyncio.CancelledError as exc:
@@ -685,7 +759,7 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
             execution_results.clear()
         if getattr(exc, "before_init", False) and session_file:
             await sync_to_async(AssistantChat.objects.filter(pk=chat.pk).update)(session_driver="", session_reference="")
-        await _finish_and_hook(turn.pk, "" if access_lost else "".join(chunks), "cancelled", "cancelled", usage, [] if access_lost else trace, context_tokens=last_context_tokens, execution_results=execution_results, usage_reported=usage_reported)
+        await _finish_and_hook(turn.pk, "" if access_lost or protected or (disclosure and disclosure.active) else "".join(chunks), "cancelled", "cancelled", usage, [] if access_lost or protected else trace, context_tokens=last_context_tokens, execution_results=execution_results, usage_reported=usage_reported)
         if access_lost: raise AccessLost() from exc
         try:
             cancelled = await sync_to_async(AssistantTurn.objects.select_related("chat").get)(pk=turn.pk)
@@ -694,6 +768,9 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
             pass
         raise
     except TimeoutError as exc:
+        if disclosure and disclosure.active and not protected:
+            protected = True
+            await sync_to_async(AssistantTurn.objects.filter(pk=turn.pk).update)(protected_replay=[])
         await finish_execution_session()
         if access_ok is not None and not await access_ok():
             execution_results.clear()
@@ -704,10 +781,14 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
             usage["execution_usd_micros"] = max(int(usage.get("execution_usd_micros", 0) or 0), estimate)
         if session_file and not saw_init:
             await sync_to_async(AssistantChat.objects.filter(pk=chat.pk).update)(session_driver="", session_reference="")
-        await _finish_and_hook(turn.pk, "".join(chunks), "failed", "timeout", usage, trace, context_tokens=last_context_tokens, execution_results=execution_results, usage_reported=usage_reported)
+        code = "protected_content_unavailable" if protected or (disclosure and disclosure.active) else "timeout"
+        await _finish_and_hook(turn.pk, "" if protected or (disclosure and disclosure.active) else "".join(chunks), "failed", code, usage, [] if protected else trace, context_tokens=last_context_tokens, execution_results=execution_results, usage_reported=usage_reported)
         await _emit_final(turn.pk, emit)
-        raise DriverError("timeout") from exc
+        raise DriverError(code) from None
     except Exception as exc:
+        if disclosure and disclosure.active and not protected:
+            protected = True
+            await sync_to_async(AssistantTurn.objects.filter(pk=turn.pk).update)(protected_replay=[])
         await finish_execution_session()
         if access_ok is not None and not await access_ok():
             access_lost = True
@@ -718,13 +799,15 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
             access_lost = True
         if access_lost:
             execution_results.clear()
-        code = getattr(exc, "code", "provider_error")
+        code = "protected_content_unavailable" if protected or (disclosure and disclosure.active) else getattr(exc, "code", "provider_error")
         if isinstance(exc, DriverError) and getattr(exc, "before_init", False) and session_file:
             await sync_to_async(AssistantChat.objects.filter(pk=chat.pk).update)(session_driver="", session_reference="")
         state = "cancelled" if access_lost else "failed"
-        await _finish_and_hook(turn.pk, "" if access_lost else "".join(chunks), state, code, usage, [] if access_lost else trace, context_tokens=last_context_tokens, execution_results=execution_results, usage_reported=usage_reported)
+        await _finish_and_hook(turn.pk, "" if access_lost or protected or (disclosure and disclosure.active) else "".join(chunks), state, code, usage, [] if access_lost or protected else trace, context_tokens=last_context_tokens, execution_results=execution_results, usage_reported=usage_reported)
         if access_lost: raise AccessLost() from exc
         await _emit_final(turn.pk, emit)
+        if protected or (disclosure and disclosure.active):
+            raise DriverError(code) from None
         if isinstance(exc, DriverError): raise
         log.exception("Assistant provider turn failed")
         raise DriverError(code) from exc
@@ -748,7 +831,7 @@ async def _emit_final(turn_id, emit):
     except Exception:
         log.exception("Could not emit the final turn frame")
 
-def turn_payload(turn, chat=None):
+def turn_payload(turn, chat=None, *, viewer=None):
     chat = chat or turn.chat
     usage = turn.usage or {}
     if policy_enabled():
@@ -767,6 +850,11 @@ def turn_payload(turn, chat=None):
         "tool_steps": [{"name": item.get("name", ""), "label": item.get("label", "")} for item in turn.tool_trace],
         "sources": [source for item in turn.tool_trace for source in item.get("sources", [])],
         "effort": turn.effort, "usage": public_usage}
+    if getattr(turn, "protected_replay", None) is not None:
+        result["protected_response"] = True
+        if viewer is not None:
+            from .protected_delivery import display_text
+            result["assistant_text"] = display_text(turn, viewer, chat)
     if policy_enabled():
         provider, family = turn.provider, turn.family
         if not provider or not family:

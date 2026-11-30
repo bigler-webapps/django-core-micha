@@ -6,7 +6,8 @@ import logging
 from pathlib import PurePosixPath
 from .base import (DEFAULT_MAX_OUTPUT_TOKENS, DriverError, arguments_json, invoke_tool,
                    map_effort, tool_specs, _reserve, log_provider_error,
-                   release_unstarted, charge_aborted, estimate_tokens, _definitively_unbilled)
+                   release_unstarted, charge_aborted, estimate_tokens, _definitively_unbilled,
+                   disclosure_client, prepare_disclosure)
 from django_core_micha.extraction.cost_guard import release_reservation, settle_reservation
 
 log = logging.getLogger(__name__)
@@ -163,12 +164,14 @@ class OpenAIDriver:
         billing_purpose = str(kwargs.pop("billing_purpose", "chat_aborted") or "chat_aborted")
         billing_source_id = str(kwargs.pop("source_id", "") or "")
         tool_map = {t.name: t for t in tools}
+        execution = kwargs.pop("execution", None)
+        disclosure, system, messages = await prepare_disclosure(
+            kwargs.pop("disclosure", None), user, chat, system, list(messages), execution)
         input_rows = list(messages)
         if system:
             input_rows.insert(0, {"role": "system", "content": system})
         specs = [{"type": "function", "name": t["name"], "description": t["description"],
                   "parameters": t["parameters"], "strict": True} for t in tool_specs(tools)]
-        execution = kwargs.pop("execution", None)
         authorize = kwargs.pop("authorize", None)
         refresh_execution = kwargs.pop("refresh_execution", None)
         session = execution.session if execution is not None else None
@@ -248,7 +251,6 @@ class OpenAIDriver:
                 try:
                     if execution is not None and authorize and not await authorize():
                         raise DriverError("access_lost")
-                    started = True
                     provider_tools = list(specs)
                     if execution is not None:
                         provider_tools.append({"type": "code_interpreter", "container": container_id,
@@ -260,7 +262,9 @@ class OpenAIDriver:
                     if response_schema is not None:
                         request["text"] = {"format": {"type": "json_schema", "name": "completion",
                             "strict": True, "schema": response_schema}}
-                    stream = await self.client.responses.create(**request)
+                    client = await disclosure_client(self.client, disclosure, authorize, cancel_event)
+                    started = True
+                    stream = await client.responses.create(**request)
                     async for event in stream:
                         kind = getattr(event, "type", "")
                         if kind == "response.output_text.delta":
@@ -403,7 +407,8 @@ class OpenAIDriver:
                         raise DriverError("security_violation")
                     tool = tool_map[call["name"]]
                     yield {"type": "tool", "phase": "start", "name": tool.name, "label": tool.label}
-                    content, sources = await invoke_tool(tool, user, chat, arguments_json(call["arguments"]), "cloud")
+                    content, sources = await invoke_tool(tool, user, chat, arguments_json(call["arguments"]),
+                        "cloud", disclosure=disclosure if execution is None else None)
                     yield {"type": "tool", "phase": "end", "name": tool.name, "label": tool.label, "sources": sources}
                     if execution is not None:
                         await _upload_refreshed_execution_inputs(
@@ -417,7 +422,9 @@ class OpenAIDriver:
         except Exception as exc:
             if execution_possible and not execution_reported:
                 exc.execution_cost_estimate = execution.reserved_usd_micros
-            if execution is None:
+            if disclosure is not None and disclosure.active:
+                log.warning("Protected assistant provider failed driver=openai_api")
+            elif execution is None:
                 log_provider_error("openai_api", model, exc)
             else:
                 log.warning("Hosted execution provider failed driver=openai_api type=%s", type(exc).__name__)
@@ -425,6 +432,8 @@ class OpenAIDriver:
             error = DriverError(code)
             if hasattr(exc, "execution_cost_estimate"):
                 error.execution_cost_estimate = exc.execution_cost_estimate
+            if disclosure is not None and disclosure.active:
+                raise error from None
             raise error from exc
         except BaseException as exc:
             if execution_possible and not execution_reported:

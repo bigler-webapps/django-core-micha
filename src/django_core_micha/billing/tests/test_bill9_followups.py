@@ -407,7 +407,8 @@ def test_an_extraordinary_termination_with_a_future_date_is_scheduled_not_applie
         name="x",email=u.email,user=u,contract=contract,status="needs_review")
     future=timezone.now().date()+timedelta(days=20)
     # through the operator command, as an operator resolves a queued declaration
-    call_command("billing_resolve_declaration",declaration.reference,"--accept","--effective",future.isoformat(),"--note","ok")
+    call_command("billing_resolve_declaration", "--accept", "--effective", future.isoformat(), "--note", "ok",
+        "--", declaration.reference)
     declaration.refresh_from_db(); contract.refresh_from_db()
     assert [c[0] for c in calls]==["modify"] and calls[0][2]["proration_behavior"]=="none" and "cancel_at" in calls[0][2]
     assert declaration.status=="scheduled" and contract.status=="cancellation_scheduled" and contract.cancel_effective_at.date()==future

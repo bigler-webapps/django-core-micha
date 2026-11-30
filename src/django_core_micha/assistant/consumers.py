@@ -14,7 +14,7 @@ from django_core_micha.auth.ws_permissions import BaseSecureConsumer, IsAuthenti
 from .hooks import availability_reason, can_access_scope, is_shared_scope, validate_client_context
 from .access import can_view_chat
 from .limits import get_limit
-from .models import AssistantChat
+from .models import AssistantChat, AssistantTurn
 from .history import summary_payload
 from .turns import AccessLost, reconcile_interrupted, run_turn, turn_payload
 
@@ -37,7 +37,7 @@ class ChatConsumer(BaseSecureConsumer, AsyncJsonWebsocketConsumer):
         self.frames=deque(); self.task=None
         await sync_to_async(reconcile_interrupted)(self.chat)
         rows=await sync_to_async(list)(self.chat.turns.order_by("sequence"))
-        await self.send_json({"type":"history","chat_id":str(self.chat.pk),"turns":[turn_payload(t,self.chat) for t in rows],
+        await self.send_json({"type":"history","chat_id":str(self.chat.pk),"turns":await sync_to_async(lambda: [turn_payload(t,self.chat,viewer=self.scope["user"]) for t in rows])(),
             "summary":await sync_to_async(summary_payload)(self.chat)})
         self.group_name = f"dcm_assistant_chat_{self.chat.pk}"
         self.shared_group = bool(self.channel_layer and is_shared_scope(self.chat.scope))
@@ -86,13 +86,28 @@ class ChatConsumer(BaseSecureConsumer, AsyncJsonWebsocketConsumer):
         if reason: await self.send_json({"type":"error","code":"unavailable","reason":reason}); return
         async def execute():
             try:
-                    emit = self.send_json
+                    emit = self._deliver_frame
                     if getattr(self,"shared_group",False):
                         async def emit(frame): await self.channel_layer.group_send(self.group_name,{"type":"chat.frame","frame":frame})
                     await run_turn(self.chat,self.scope["user"],content["message"],emit,authorize=self._session_valid,client_context=context)
             except AccessLost: await self.close(code=4403)
             except Exception as exc: await self.send_json({"type":"error","code":getattr(exc,"code","provider_error")})
         self.task=asyncio.create_task(execute())
+    async def _deliver_frame(self, frame):
+        if frame.get("type") == "turn" and isinstance(frame.get("turn"), dict) and frame["turn"].get("protected_response") is True:
+            try:
+                chat = await self.get_object()
+                if not await self._session_valid() or not chat or not await sync_to_async(can_view_chat)(self.scope["user"], chat):
+                    await self.close(code=4403); return
+                row = await sync_to_async(AssistantTurn.objects.filter(chat=chat, pk=frame["turn"].get("id")).first)()
+                if row is None or row.protected_replay is None:
+                    await self.close(code=4403); return
+                payload = await sync_to_async(turn_payload)(row, chat, viewer=self.scope["user"])
+                frame = {**frame, "turn": payload}
+            except Exception:
+                await self.close(code=4403); return
+        await self.send_json(frame)
+
     async def chat_frame(self,event):
         now=time.monotonic()
         if now-self._last_group_access>=get_limit("access_recheck_seconds"):
@@ -104,7 +119,7 @@ class ChatConsumer(BaseSecureConsumer, AsyncJsonWebsocketConsumer):
             if not allowed:
                 await self.close(code=4403); return
             self._last_group_access=now
-        await self.send_json(event["frame"])
+        await self._deliver_frame(event["frame"])
     async def disconnect(self,code):
         if getattr(self,"shared_group",False): await self.channel_layer.group_discard(self.group_name,self.channel_name)
         if getattr(self,"task",None) and not self.task.done(): self.task.cancel()

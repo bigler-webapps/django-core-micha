@@ -872,7 +872,7 @@ def test_run_turn_wires_refresh_execution_to_the_current_chat_and_user(monkeypat
     monkeypatch.setattr(turns, "build_turn_context", lambda *_args, **_kwargs: "")
     monkeypatch.setattr(turns, "_summarize_if_needed", no_summary)
     monkeypatch.setattr(turns, "latest_summary", lambda *_: None)
-    monkeypatch.setattr(turns, "build_history", lambda *_: [])
+    monkeypatch.setattr(turns, "build_history", lambda *_, **__: ([], [], []))
     monkeypatch.setattr(turns, "tools_for_chat", lambda *_: [tool])
     monkeypatch.setattr(turns, "can_view_chat", lambda *_: True)
     monkeypatch.setattr(turns, "turn_is_valid", lambda *_: True)
