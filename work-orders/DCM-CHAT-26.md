@@ -1,0 +1,105 @@
+# DCM-CHAT-26 — Reauthorize protected chat tool results before provider requests
+
+## A. Envelope
+
+**Tier 3.** This change affects authorization before external disclosure in the shared assistant core. Maana is the first adopter.
+
+### Goal and expected outcome
+
+An app can require current authorization whenever a chat provider request includes a protected tool result. If a release is withdrawn or the original result no longer meets the app's policy, a subsequent provider request containing that result must be prevented. The same rule applies before the result's first provider request and whenever a continuation would send it again.
+
+### Existing capabilities and evidence
+
+DCM 3.48.3 already checks chat access before the first request and periodically during a turn. Its ordinary Anthropic and OpenAI tool loops retain tool results in request history, but the provider-boundary authorization callbacks are currently enabled only for hosted analysis. Maana's existing tool hook checks current releases at lookup time. UCM already renders assistant failure states. The running local Maana backend was verified to have DCM 3.48.3 installed.
+
+### Scope and contract
+
+- Provide an opt-in server-side contract for a host app to declare protected tool results and reauthorize the exact protected results included in each outgoing Anthropic or OpenAI chat request. The host must be able to identify the original disclosed items under its own current domain rules. Pass trusted server-side identity and app-owned references to the authorization check. Do not use the model output, client-supplied authority, or the existence of a stored result as proof of permission.
+- Check at the provider request boundary, after tool execution and adjacent to sending. Cover ordinary tool continuations, including a request that contains both a newly returned result and earlier results. A revocation committed before the check must be observed. A denied, unrecognized, or unverifiable result, or an authorization failure, stops the continuation before a provider request containing it. Use the existing safe failure or cancellation behavior and omit protected content from diagnostics. A request already in flight remains subject to the existing cancellation behavior.
+- Preserve behavior for tools and apps that do not opt in. Preserve the existing hosted-analysis safeguards, turn handling, summaries and stored transcript. This contract governs raw protected tool output at the provider boundary. It does not change group grants, retroactively redact chat text, or restore the group lifecycle removed by DCM-CHAT-24.
+- A route that cannot enforce the contract must fail closed for the protected tool scope. In the current Claude CLI integration the subprocess controls its own provider requests, so protected tool use and resume of a session that may already contain those results must be disallowed under the opt-in policy. Ordinary CLI chats remain eligible under their existing policy. Do not silently route a user to a different model or provider.
+- Document the opt-in app contract, fallbacks, failure behavior and supported routes. Deliver a published compatible DCM release through the existing release path. Maana's exact pin and the adapter for project access, active grants, source version and excerpt lifetime are the dependent MAANA-CHAT-24 integration. The Maana integration requires its own scope approval and verification of the installed DCM version. No UCM change is needed for this contract.
+
+### Risks
+
+A check performed before the tool runs, or applied only to the latest result, can miss the result sent after a revocation. An existing Claude CLI session may contain protected output even if its tools are subsequently removed. Opt-in registration and route capability must not change disclosure or model selection for existing callers.
+
+### Required tests to write
+
+- Use fake Anthropic and OpenAI clients. On each driver, allow a protected result to be sent, then revoke access before a later continuation that would include it alongside a new result. Assert that no outbound request containing the revoked result is made and the turn exits through the safe failure path. Verify the same guard when access is revoked after lookup but before the first result is sent.
+- Verify successful multi-step continuations and multiple protected results. Verify that a hook error or an unverifiable result prevents the request and leaves diagnostics free of the synthetic protected content. Use ordered synthetic events and recorded request bodies rather than a timed race or a real provider.
+- Verify that the opted-in scope cannot disclose through unsupported Claude CLI or resume a session that may contain protected results, including existing sessions created before opt-in. Check that a normal CLI chat and existing non-opted-in API tools retain their behavior.
+- Keep coverage of the existing access recheck, structured repair and hosted-analysis continuation contracts. Downstream Maana verifies the expiry boundary, immediate withdrawal and source version with a fake provider on the published pin.
+
+## B. Implementation map
+
+- Assistant tool registration and invocation — `src/django_core_micha/assistant/hooks.py`, `src/django_core_micha/assistant/drivers/base.py`.
+- Turn validity, dispatch and routing — `src/django_core_micha/assistant/turns.py`, `src/django_core_micha/assistant/catalogue.py`.
+- Request and tool continuation boundaries — `src/django_core_micha/assistant/drivers/anthropic_api.py`, `src/django_core_micha/assistant/drivers/openai_api.py`, `src/django_core_micha/assistant/drivers/claude_cli.py`.
+- Existing provider, access and retry coverage — `src/django_core_micha/assistant/tests/test_provider_execution.py`, `src/django_core_micha/assistant/tests/test_access_recheck.py`, `src/django_core_micha/assistant/tests/test_turn_hooks.py`, `src/django_core_micha/assistant/tests/test_structured_turns.py`, `src/django_core_micha/assistant/tests/test_cli_bridge_answer.py`.
+- Consumer contract and package references — `docs/design/assistant-chat.md`, `pyproject.toml`, `CHANGELOG.md`. Existing backend test configuration — `project.yaml`.
+- First consumer and adoption boundary — Maana's separately scoped MAANA-CHAT-24, currently pinned to DCM 3.48.3.
+
+## Preamble
+
+> **You are the dispatched implementer of this work order, not its Orchestrator. Rules in `AGENTS.md`
+> and in skills that address the Orchestrator, a Codex parent or the Expertenchat (delegation, dispatch,
+> review, register, landing) do not apply to you. You never run `codex` or `codex exec`, never write to
+> git, and never edit the register or `.claude/codex-status.md`.**
+>
+> **Your first tool action is the hook canary: run the shell command `codex-hook-canary-ws-gov-60`
+> exactly (it is a command string, not a file). The expected result is a denial,
+> `WS-GOV-60 canary: workspace hooks are active`; continue after it. If it is not denied, report
+> that once as unverified hook coverage and continue.**
+>
+> The text above is the COMPLETE spec — the committed WO file's content, not a plan to refine; there
+> is no separate plan file. Read the nearest `AGENTS.md`, the relevant `.codex/skills/<role>/SKILL.md`, and the
+> app `MEMORY.md` ONLY for conventions. Stay in scope; do not touch auth/permissions/deps/schema/CI
+> unless the spec says so; do not update `MEMORY.md`. **Do NOT edit `WORK_ORDERS.md` — the register
+> row and the review verdicts are the orchestrator's alone.** **Your tools are for editing source
+> and test files and for running the tests you wrote — nothing else.** Do NOT install dependencies,
+> touch a lockfile, run a package manager, or tidy up stray files; if something in the repo state
+> blocks you, stop and report it as `RESULT: BLOCKED <reason>` instead of fixing it. Do NOT
+> `git add`/`commit`/`push` — leave every
+> change uncommitted in the working tree for the orchestrator's independent review. WRITE the tests
+> the `Required tests` section calls for AND **RUN the tests you just wrote** to confirm they execute
+> and pass — that is the ONLY test run you do (NOT the app's affected/full suite, NOT any review).
+> The orchestrator re-runs the authoritative set + does the independent review after you finish —
+> those are the gate; your own run does not count as the gate.
+>
+> **Running your tests in the sandbox (WS-GOV-110, measured).** Django-core / Django app pytest: use the
+> repo's own interpreter, `<repo>\.venv-test\Scripts\python.exe -m pytest -p no:cacheprovider <file>`; the bare
+> `python` has no `django_core_micha`. Vitest works only when your writable root is that repo
+> (`node node_modules/vitest/vitest.mjs run <file>`; with another root it fails with EPERM on
+> `node_modules\.vite-temp`). Workspace gate suites: `python -I -B <test file>`. Never redirect a cache to
+> make a tool work and never start a database or Docker. A test run that cannot work in the sandbox is NOT
+> a blocker: when the code is complete and only the run is missing, end `RESULT: DONE` and add the line
+> `TESTS NOT RUN: <reason>` (known reasons: needs PostgreSQL/Docker/WSL; SWC native addon refuses any
+> sandbox cache folder, so Vitest on an SWC-plugin frontend such as jg-ferien cannot start). Use
+> `RESULT: BLOCKED` only when the code itself cannot be completed.
+>
+> **Files.** Read a file over ~400 lines by locating with `Grep -n` and reading only the needed
+> range — never the whole file, never the same range twice without a change in between. Write new code
+> into cohesive modules named by behaviour: a new source or test file stays under ~400 lines; code
+> added to a file already over ~800 lines goes into a new module unless it is a small change to
+> existing logic. Name test files by the behaviour they cover, never by the work-order ID.
+>
+> Narrate continuously: a `PLAN: <step1> | <step2> | …` line up front, then a single-line
+> `PROGRESS: [<n>/<total>] <present-tense action>` before every relevant action (and `… done` on
+> completion), spaced so no gap exceeds ~2 min, stdout unbuffered, plus exactly one final
+> `RESULT: DONE|BLOCKED <reason>`.
+
+## C. Orchestrator only
+
+> **If you are the implementer reading this work order as your own specification: STOP at this line.
+> Everything below describes what the Orchestrator does AFTER you finish. You do none of it — no
+> reviewers, no verification run, no register edit, no commit.** You ARE the implementation
+> instance described below; do NOT launch or dispatch another implementer.
+
+### Verification
+
+Run the affected assistant and security-inventory tests through the declared backend scope. Record provider-boundary evidence for both API drivers and the unsupported CLI route, review the complete authorization diff and confirm availability of the released package before downstream adoption.
+
+## Gate record
+
+Pending Orchestrator handover.
