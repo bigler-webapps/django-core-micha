@@ -15,11 +15,19 @@ Existing capabilities: DCM already validates and persists revisioned managed pol
 
 Required tests: round-trip old and new policy including disable and app/environment binding; missing/invalid capabilities and legacy responses; source/family validation and ordinary default isolation; stale/conflicting/composite transport revisions; transactional rollback without acknowledgement, after-commit acknowledgement of the exact revision/version, retry/idempotency and no credential or policy payload in failure logs. Include compatibility assertions with an old consumer or server and the affected policy/authorization tests.
 
+### Shared Assistant dispatch extension (2026-11-30)
+
+Provide an optional server-side route contract for the calling app to supply the route authorized for the current authenticated user and chat context. The actual chat creation/selection and turn path must agree on the authorized route, and the final pre-provider check must independently revalidate eligibility and the current applied policy revision. A route that was required and is missing, stale, invalid, revoked, exhausted or unavailable must fail closed with a stable unavailable result. It must never silently resolve to a paid provider. An absent or inapplicable override retains the existing ordinary-policy behaviour. The app decides Maana-specific roles and project scope. Do not accept route authority from request fields or client selections or alter the existing permission, disclosure, project context, metering or API-only workload boundaries.
+
+Required extension tests: actual shared Assistant creation/turn/provider path with an opt-in fake app; valid authorized route and ordinary opt-out; revoked identity, stale revision, forged selection, unavailable/exhausted override and no paid fallback; final recheck before invocation; regression for chat without the hook and non-chat completions, including summaries where applicable. No hosted account or pilot activation.
+
 ## B. Implementation map
 
 - `src/django_core_micha/ai_policy/policy.py` and `models.py`: validation, persisted policy and revision state.
 - `src/django_core_micha/ai_policy/transport.py`: authenticated fetch and acknowledgement.
 - `src/django_core_micha/ai_policy/resolver.py`: existing server-side source and family resolution.
+- `src/django_core_micha/assistant/turns.py`, `views.py`, and existing Assistant app hooks: chat selection, turn validation and final provider dispatch.
+- `src/django_core_micha/assistant/tests/`: existing Assistant routing and access-recheck tests.
 - `src/django_core_micha/ai_policy/migrations/`, `tests/test_ai_policy.py`, `tests/test_ai_policy_transport.py`: storage compatibility and existing policy/transport test surfaces.
 - `bigler-consult/work-orders/BCO-UI-26.md`, `maana/work-orders/MAANA-AI-3.md`: linked scope and rollout evidence, read-only.
 - Environment: DCM backend test scope; BCO and Maana consumer repositories outside writable scope.
@@ -80,6 +88,8 @@ Use the configured Tier 3 implementation and independent reviews and run the aff
 ## Gate record
 
 Gate #1 approved by the operator 2026-11-30 ("DCM und Maana freigeben" for the linked Tier 3 BCO-UI-26 slices and their rollout order).
+
+Gate #1 extension approved by the operator 2026-11-30 ("Gezielte DCM-Erweiterung freigeben" for the shared Assistant route/dispatch boundary). The previous 3.51.0 release evidence covers the policy contract only. MAANA-AI-3 requires compatible release evidence for this extension.
 
 ## Completion
 
