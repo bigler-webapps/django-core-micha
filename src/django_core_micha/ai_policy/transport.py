@@ -1,4 +1,11 @@
-"""Small, bounded enrollment transport with an injectable test seam."""
+"""Small, bounded enrollment transport with an injectable test seam.
+
+The authenticated GET advertises ``X-DCM-Operator-Route-Versions: 1``.
+Versioned policies carry ``operator_route`` as documented in policy.py.  Their
+applied POST contains the opaque integer ``revision`` and integer
+``operator_contract_version``; optional ``masking_revision`` is independent.
+Legacy applied POSTs contain only their existing revision fields.
+"""
 
 import json
 import urllib.error
@@ -27,6 +34,7 @@ class EnrollmentTransport:
         request = urllib.request.Request(self._url(path), data=data, method=method,
             headers={"Authorization": f"Bearer {credential}", "Accept": "application/json",
                      "User-Agent": "django-core-micha/ai-policy",
+                     "X-DCM-Operator-Route-Versions": "1",
                      **({"Content-Type": "application/json"} if data is not None else {})})
         try:
             with self.opener.open(request, timeout=self.timeout) as response:
@@ -42,10 +50,12 @@ class EnrollmentTransport:
     def get(self):
         return self._request("GET", "/api/ai-policy/enrollment/")
 
-    def applied(self, revision, masking_revision=None):
+    def applied(self, revision, masking_revision=None, operator_contract_version=None):
         body = {"revision": revision}
         if masking_revision is not None:
             body["masking_revision"] = masking_revision
+        if operator_contract_version is not None:
+            body["operator_contract_version"] = operator_contract_version
         return self._request("POST", "/api/ai-policy/enrollment/applied/", body)
 
 

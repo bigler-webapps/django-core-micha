@@ -36,13 +36,14 @@ class ValidatedPolicy:
     verified_execution: list
     default_provider: str
     default_family: str
+    operator_route: dict | None
 
     def as_dict(self):
         return {"app_id": self.app_id, "environment": self.environment, "revision": self.revision,
                 "allowed": self.allowed, "standard": {"source_id": self.standard_source_id,
                 "model_id": self.standard_model_id}, "families": self.families, "verified_execution": self.verified_execution,
                 "default_family": ({"provider": self.default_provider, "family": self.default_family}
-                                   if self.default_provider else None)}
+                                   if self.default_provider else None), "operator_route": self.operator_route}
 
 
 def _validate_families(value, allowed):
@@ -169,7 +170,7 @@ def validate_policy(value, *, expected_app_id=None, expected_environment=None):
         raise PolicyError("invalid_policy")
     if expected_app_id and app_id != expected_app_id or expected_environment and environment != expected_environment:
         raise PolicyError("policy_target_mismatch")
-    if type(revision) is not int or revision <= 0 or not isinstance(allowed, dict) or not allowed:
+    if type(revision) is not int or revision <= 0 or revision > 9223372036854775807 or not isinstance(allowed, dict) or not allowed:
         raise PolicyError("invalid_policy")
     clean = {}
     for source_id, models in allowed.items():
@@ -186,6 +187,23 @@ def validate_policy(value, *, expected_app_id=None, expected_environment=None):
     if model_id not in clean.get(source_id, ()):
         raise PolicyError("invalid_policy")
     families, default_provider, default_family = _validate_families(value, clean)
+    # Wire contract: operator_route is absent for legacy revisions; otherwise it
+    # is {"contract_version": 1, "route": null | {"source_id", "provider", "family"}}.
+    operator_route = value.get("operator_route")
+    if "operator_route" in value:
+        if (not isinstance(operator_route, dict) or set(operator_route) != {"contract_version", "route"}
+                or type(operator_route["contract_version"]) is not int or operator_route["contract_version"] != 1):
+            raise PolicyError("invalid_operator_contract")
+        route = operator_route["route"]
+        if route is not None:
+            if (not isinstance(route, dict) or set(route) != {"source_id", "provider", "family"}
+                    or not all(isinstance(route[k], str) for k in route)
+                    or not any(row["source_id"] == route["source_id"] and row["provider"] == route["provider"]
+                               and row["family"] == route["family"] and "chat" in row["capabilities"]
+                               for row in families)):
+                raise PolicyError("invalid_operator_route")
+            route = dict(route)
+        operator_route = {"contract_version": 1, "route": route}
     verification = value.get("verified_execution", [])
     if not isinstance(verification, list):
         raise PolicyError("invalid_policy")
@@ -204,7 +222,7 @@ def validate_policy(value, *, expected_app_id=None, expected_environment=None):
             raise PolicyError("invalid_policy")
         seen.add(key)
     return ValidatedPolicy(app_id, environment, revision, clean, source_id, model_id,
-                           families, [dict(item) for item in verification], default_provider, default_family)
+                           families, [dict(item) for item in verification], default_provider, default_family, operator_route)
 
 
 def policy_enabled():
@@ -243,19 +261,21 @@ def apply_policy(value):
                             "standard_source_id": checked.standard_source_id,
                             "standard_model_id": checked.standard_model_id,
                             "families": checked.families, "verified_execution": checked.verified_execution, "default_provider": checked.default_provider,
-                            "default_family": checked.default_family},
+                            "default_family": checked.default_family, "operator_route": checked.operator_route},
         )
         if not created:
             if current.app_id != checked.app_id or current.environment != checked.environment:
                 raise PolicyError("policy_target_mismatch")
             if checked.revision < current.revision:
                 return False
+            if current.operator_route is not None and current.operator_route["route"] is not None and checked.operator_route is None:
+                raise PolicyError("invalid_operator_contract")
             if checked.revision == current.revision:
                 old = {"app_id": current.app_id, "environment": current.environment, "revision": current.revision,
                        "allowed": current.allowed, "standard": {"source_id": current.standard_source_id,
                        "model_id": current.standard_model_id}, "families": current.families, "verified_execution": current.verified_execution,
                        "default_family": ({"provider": current.default_provider, "family": current.default_family}
-                                          if current.default_provider else None)}
+                                          if current.default_provider else None), "operator_route": current.operator_route}
                 if old != checked.as_dict():
                     raise PolicyError("conflicting_revision")
                 return False
@@ -264,10 +284,12 @@ def apply_policy(value):
             current.standard_source_id, current.standard_model_id = checked.standard_source_id, checked.standard_model_id
             current.families = checked.families
             current.verified_execution = checked.verified_execution
+            current.operator_route = checked.operator_route
+            current.acknowledgement_binding = None
             current.default_provider, current.default_family = checked.default_provider, checked.default_family
             current.applied_at = timezone.now()
             current.save(update_fields=("app_id", "environment", "revision", "allowed", "standard_source_id",
-                                        "standard_model_id", "families", "verified_execution", "default_provider", "default_family", "applied_at"))
+                                        "standard_model_id", "families", "verified_execution", "default_provider", "default_family", "operator_route", "acknowledgement_binding", "applied_at"))
         return True
 
 
@@ -282,29 +304,65 @@ def refresh_policy(*, transport=None, force=False):
         return existing
     transport = transport or EnrollmentTransport()
     payload = transport.get()
-    apply_policy(payload)
-    state = AIModelPolicy.objects.get(pk=1)
+    received = validate_policy(payload, expected_app_id=getattr(settings, "DCM_AI_POLICY_APP_ID", ""),
+                               expected_environment=getattr(settings, "DCM_AI_POLICY_ENVIRONMENT", ""))
     masking_revision = None
-    if isinstance(payload, dict) and "masking" in payload:
-        from .masking import apply_masking
-        from .models import AIMaskingPolicy
-        try:
-            apply_masking(payload["masking"])
-            saved = AIMaskingPolicy.objects.get(pk=1, app_id=state.app_id, environment=state.environment)
-            if saved.revision == payload["masking"]["revision"]:
+    masking_snapshot = None
+    with transaction.atomic():
+        apply_policy(payload)
+        state = AIModelPolicy.objects.get(pk=1)
+        if state.revision != received.revision:
+            return state
+        if isinstance(payload, dict) and "masking" in payload:
+            from .masking import apply_masking
+            from .models import AIMaskingPolicy
+            try:
+                apply_masking(payload["masking"])
+                saved = AIMaskingPolicy.objects.get(pk=1, app_id=state.app_id, environment=state.environment)
+                if saved.revision != payload["masking"]["revision"]:
+                    raise PolicyError("unapplied_masking_revision")
                 masking_revision = saved.revision
-        except (PolicyError, KeyError, TypeError, AIMaskingPolicy.DoesNotExist):
-            pass
-    AIModelPolicy.objects.filter(pk=1).update(last_refresh_at=timezone.now())
+                masking_snapshot = {"revision": saved.revision, "profiles": saved.profiles}
+            except (PolicyError, KeyError, TypeError, AIMaskingPolicy.DoesNotExist):
+                if received.operator_route is not None:
+                    raise
+        if received.operator_route is not None:
+            binding = {"masking": masking_snapshot}
+            state.acknowledgement_binding = binding
+            state.save(update_fields=("acknowledgement_binding",))
+        AIModelPolicy.objects.filter(pk=1).update(last_refresh_at=timezone.now())
+    if state.revision != received.revision:
+        return state
     def send_ack():
         try:
-            if masking_revision is not None:
+            if not AIModelPolicy.objects.filter(pk=1, revision=received.revision,
+                    app_id=received.app_id, environment=received.environment).exists():
+                return
+            if received.operator_route is not None:
+                current = AIModelPolicy.objects.filter(pk=1, revision=received.revision,
+                    app_id=received.app_id, environment=received.environment,
+                    operator_route=received.operator_route, acknowledgement_binding={"masking": masking_snapshot}).exists()
+                if not current:
+                    return
+                if masking_revision is not None and not AIMaskingPolicy.objects.filter(
+                        pk=1, app_id=received.app_id, environment=received.environment,
+                        revision=masking_revision, profiles=masking_snapshot["profiles"]).exists():
+                    return
+                kwargs = {"operator_contract_version": received.operator_route["contract_version"]}
+                if masking_revision is not None:
+                    kwargs["masking_revision"] = masking_revision
+                transport.applied(received.revision, **kwargs)
+            elif masking_revision is not None:
+                if not AIMaskingPolicy.objects.filter(
+                        pk=1, app_id=received.app_id, environment=received.environment,
+                        revision=masking_revision, profiles=masking_snapshot["profiles"]).exists():
+                    return
                 try:
-                    transport.applied(state.revision, masking_revision=masking_revision)
+                    transport.applied(received.revision, masking_revision=masking_revision)
                 except TypeError:
-                    transport.applied(state.revision)
+                    transport.applied(received.revision)
             else:
-                transport.applied(state.revision)
+                transport.applied(received.revision)
         except Exception:
             pass
     # An enclosing transaction must commit before either acknowledgement escapes.
@@ -318,20 +376,60 @@ def acknowledge_revision(revision, *, transport=None):
     state = AIModelPolicy.objects.get(pk=1)
     if state.revision != revision:
         raise PolicyError("unapplied_revision")
-    return (transport or EnrollmentTransport()).applied(revision)
+    transport = transport or EnrollmentTransport()
+    if state.operator_route is not None:
+        from .models import AIMaskingPolicy
+
+        route = state.operator_route
+        binding = state.acknowledgement_binding
+        if not isinstance(binding, dict) or set(binding) != {"masking"}:
+            raise PolicyError("unproven_revision")
+        masking = binding["masking"]
+        if masking is not None and (not isinstance(masking, dict) or set(masking) != {"revision", "profiles"}):
+            raise PolicyError("unproven_revision")
+        if masking is not None and not AIMaskingPolicy.objects.filter(
+                pk=1, app_id=state.app_id, environment=state.environment,
+                revision=masking["revision"], profiles=masking["profiles"]).exists():
+            raise PolicyError("unproven_revision")
+        def send_versioned_ack():
+            if not AIModelPolicy.objects.filter(pk=1, revision=revision, app_id=state.app_id,
+                    environment=state.environment, operator_route=route, acknowledgement_binding=binding).exists():
+                return
+            kwargs = {"operator_contract_version": route["contract_version"]}
+            if masking is not None:
+                if not AIMaskingPolicy.objects.filter(pk=1, app_id=state.app_id, environment=state.environment,
+                        revision=masking["revision"], profiles=masking["profiles"]).exists():
+                    return
+                kwargs["masking_revision"] = masking["revision"]
+            transport.applied(revision, **kwargs)
+        transaction.on_commit(send_versioned_ack)
+        return None
+    return transport.applied(revision)
 
 
 def policy_dict(state=None):
     state = state or current_policy()
     if not state:
         return None
-    return {"app_id": state.app_id, "environment": state.environment, "revision": state.revision,
+    result = {"app_id": state.app_id, "environment": state.environment, "revision": state.revision,
             "allowed": state.allowed, "standard": {"source_id": state.standard_source_id,
             "model_id": state.standard_model_id}, "families": state.families, "verified_execution": state.verified_execution,
             "default_family": ({"provider": state.default_provider, "family": state.default_family}
                                if state.default_provider else None)}
+    if state.operator_route is not None:
+        result["operator_route"] = state.operator_route
+    return result
 
 
 validate_revision = validate_policy
 apply_enrollment = apply_policy
 update_policy = apply_policy
+
+
+def operator_chat_route(state=None):
+    """Return the committed operator route and revision, or None when disabled."""
+    state = state or current_policy()
+    if not state or not state.operator_route or state.operator_route["route"] is None:
+        return None
+    return {**state.operator_route["route"], "revision": state.revision,
+            "contract_version": state.operator_route["contract_version"]}

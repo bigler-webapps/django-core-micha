@@ -108,3 +108,84 @@ def test_managed_resolver_keeps_last_applied_policy_during_outage(monkeypatch, m
             resolve_workload(None, rows=rows)
         apply_policy(policy())
         assert resolve_workload(None, rows=rows).source_id == "acct-a"
+
+
+def operator_policy(revision=1, route=True):
+    result = policy(revision)
+    result["families"] = [{"provider": "openai", "family": "sol", "source_id": "acct-a",
+                           "model_id": "same", "capabilities": ["chat"]}]
+    result["default_family"] = {"provider": "openai", "family": "sol"}
+    result["operator_route"] = {"contract_version": 1, "route": (
+        {"source_id": "acct-a", "provider": "openai", "family": "sol"} if route else None)}
+    return result
+
+
+def test_operator_route_round_trip_and_validation(managed_settings):
+    from django_core_micha.ai_policy.policy import operator_chat_route, policy_dict
+    with managed_settings:
+        apply_policy(policy())
+        assert operator_chat_route() is None
+        composite = 4294967299
+        assert apply_policy(operator_policy(composite))
+        assert operator_chat_route() == {"source_id": "acct-a", "provider": "openai", "family": "sol",
+                                         "revision": composite, "contract_version": 1}
+        assert policy_dict()["standard"] == policy()["standard"]
+        assert not apply_policy(operator_policy(composite))
+        with pytest.raises(PolicyError, match="conflicting_revision"):
+            apply_policy(operator_policy(composite, False))
+        assert not apply_policy(operator_policy(2, False))
+        bad = operator_policy(composite + 1)
+        bad["operator_route"]["route"]["source_id"] = "acct-b"
+        with pytest.raises(PolicyError, match="invalid_operator_route"):
+            apply_policy(bad)
+        bad["operator_route"]["contract_version"] = 2
+        with pytest.raises(PolicyError, match="invalid_operator_contract"):
+            apply_policy(bad)
+        with pytest.raises(PolicyError, match="policy_target_mismatch"):
+            apply_policy({**operator_policy(composite + 1), "environment": "production"})
+        assert apply_policy(operator_policy(composite + 1, False))
+        assert operator_chat_route() is None
+
+
+def test_versioned_ack_after_commit_exact_revision_and_rollback(managed_settings, django_capture_on_commit_callbacks):
+    from django.db import transaction
+    class Transport:
+        payload = operator_policy(4294967299)
+        calls = []
+        def get(self):
+            return self.payload
+        def applied(self, revision, **kwargs):
+            self.calls.append((revision, kwargs))
+    transport = Transport()
+    with managed_settings:
+        with django_capture_on_commit_callbacks(execute=True):
+            refresh_policy(transport=transport, force=True)
+            assert transport.calls == []
+        assert transport.calls == [(4294967299, {"operator_contract_version": 1})]
+        transport.calls.clear()
+        with django_capture_on_commit_callbacks(execute=True):
+            refresh_policy(transport=transport, force=True)
+            apply_policy(operator_policy(4294967300, False))
+        assert transport.calls == []
+        transport.payload = operator_policy(4294967301)
+        with pytest.raises(RuntimeError):
+            with transaction.atomic():
+                refresh_policy(transport=transport, force=True)
+                raise RuntimeError("rollback")
+        assert AIModelPolicy.objects.get().revision == 4294967300
+        assert transport.calls == []
+
+
+def test_versioned_ack_has_no_legacy_fallback(managed_settings, django_capture_on_commit_callbacks, caplog):
+    class OldTransport:
+        calls = []
+        def get(self):
+            return operator_policy()
+        def applied(self, revision, **kwargs):
+            self.calls.append((revision, kwargs))
+            raise TypeError("unsupported contract")
+    transport = OldTransport()
+    with managed_settings, django_capture_on_commit_callbacks(execute=True):
+        refresh_policy(transport=transport, force=True)
+    assert transport.calls == [(1, {"operator_contract_version": 1})]
+    assert "secret" not in caplog.text and "acct-a" not in caplog.text

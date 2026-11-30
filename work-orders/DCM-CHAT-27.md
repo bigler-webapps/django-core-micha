@@ -80,3 +80,10 @@ Use the configured Tier 3 implementation and independent reviews and run the aff
 ## Gate record
 
 Gate #1 approved by the operator 2026-11-30 ("DCM und Maana freigeben" for the linked Tier 3 BCO-UI-26 slices and their rollout order).
+
+## Completion
+
+- Part B: accurate. The operator clarified that the transport revision is opaque to DCM and the separate masking acknowledgement retains its existing contract.
+- Independent OpenAI review rounds 1 and 2 used envelope, regression, duplication, tests and security lenses. The operator explicitly released round 3 on 2026-11-30 after the post-closing delta was refused because round 2 used a full diff rather than an explicit patch. Round 3 used codex/gpt-6.1-terra (envelope, regression, tests, security) and codex/gpt-6-luna (duplication). Findings were sent to the configured fix worker; the remaining old-consumer fixture gap is recorded in `work-orders/carried.md`.
+- Backend scope: 2319 passed and 3 skipped on a tree that changed during the run; preliminary only. After the final fixes, `tests.py --repo django-core-micha --scope backend --wo DCM-CHAT-27 --select '-k ai_policy or operator_policy or independent_masking or enrollment or masking'` passed 44 tests. The scope ledger combines results from multiple trees.
+- Candidate release: 3.51.0. Wire contract: GET header `X-DCM-Operator-Route-Versions: 1`; versioned policy field `operator_route` contains `contract_version: 1` and `route` as null or `{source_id, provider, family}`. A versioned applied POST carries the exact opaque `revision` and `operator_contract_version: 1`, optionally `masking_revision`. `operator_chat_route()` returns the route, revision and contract version. Publication remains unverified until the release workflow succeeds.

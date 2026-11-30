@@ -14,6 +14,8 @@ class AIModelPolicy(models.Model):
     # Stable public choices are persisted separately from their private routes.
     families = models.JSONField(default=list, blank=True)
     verified_execution = models.JSONField(default=list, blank=True)
+    operator_route = models.JSONField(null=True, default=None, blank=True)
+    acknowledgement_binding = models.JSONField(null=True, default=None, blank=True)
     default_provider = models.CharField(max_length=16, blank=True, default="")
     default_family = models.CharField(max_length=16, blank=True, default="")
     applied_at = models.DateTimeField(auto_now=True)
