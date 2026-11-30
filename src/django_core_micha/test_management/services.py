@@ -22,7 +22,7 @@ def adapter():
 def discovery() -> dict[str, Any]:
     instance = ensure_instance()
     result = adapter().discovery()
-    return {"instance_id": str(instance.instance_id), **result}
+    return {**result, "instance_id": str(instance.instance_id)}
 
 
 def _run(instance, handle: str, *, allow_recoverable: bool = False, lock: bool = False) -> TestRun:
@@ -31,7 +31,7 @@ def _run(instance, handle: str, *, allow_recoverable: bool = False, lock: bool =
         run = query.get(instance=instance, handle=handle)
     except (TestRun.DoesNotExist, ValueError):
         raise TestManagementError("run_not_found", "The run handle is unknown to this instance.", 404)
-    if run.status == TestRun.Status.CLOSED:
+    if run.status in {TestRun.Status.CLOSED, TestRun.Status.PENDING_DISPOSAL}:
         raise TestManagementError("run_closed", "The run is closed.", 409)
     if run.status == TestRun.Status.RECOVERABLE and not allow_recoverable:
         raise TestManagementError("run_recovery_required", "The run requires recovery before use.", 409)
@@ -40,6 +40,16 @@ def _run(instance, handle: str, *, allow_recoverable: bool = False, lock: bool =
 
 def create_run(payload: dict[str, Any]) -> TestRun:
     instance = ensure_instance()
+    single_use = payload.get("mode", "ordinary") == "single_use"
+    if single_use:
+        app = adapter()
+        if (getattr(settings, "TEST_MANAGEMENT_SINGLE_USE_ENABLED", False) is not True or
+                getattr(app, "supports_single_use", False) is not True or
+                not callable(getattr(app, "revoke_single_use_run", None)) or
+                payload.get("instance_id") != instance.instance_id):
+            raise TestManagementError("single_use_unavailable", "Single-use mode is not authorized for this instance.", 403)
+    elif payload.get("instance_id") is not None:
+        raise TestManagementError("invalid_operation", "Instance binding is only supported for single-use mode.", 400)
     with transaction.atomic():
         # Lock the parent even when no run exists, so concurrent first creates
         # cannot both pass the empty active-run query.
@@ -50,14 +60,18 @@ def create_run(payload: dict[str, Any]) -> TestRun:
         ).first()
         existing = TestRun.objects.filter(instance=instance, idempotency_key=payload["idempotency_key"]).first()
         if existing:
-            if existing.status == TestRun.Status.CLOSED:
+            if existing.single_use != single_use:
+                raise TestManagementError("idempotency_conflict", "The idempotency key was used with a different mode.", 409)
+            if existing.status in {TestRun.Status.CLOSED, TestRun.Status.PENDING_DISPOSAL}:
                 raise TestManagementError("run_closed", "The original run is closed.", 409)
             if existing.baseline != payload.get("baseline", {}):
                 raise TestManagementError("idempotency_conflict", "The idempotency key was used with different data.", 409)
             return existing
+        if (single_use and TestRun.objects.filter(instance=instance).exists()) or TestRun.objects.filter(instance=instance, single_use=True).exists():
+            raise TestManagementError("single_use_conflict", "The instance cannot start another run.", 409)
         if active:
             raise TestManagementError("active_run_conflict", "Another run already owns this instance.", 409)
-        run = TestRun.objects.create(instance=instance, baseline=payload.get("baseline", {}), idempotency_key=payload["idempotency_key"])
+        run = TestRun.objects.create(instance=instance, baseline=payload.get("baseline", {}), idempotency_key=payload["idempotency_key"], single_use=single_use)
         run._created_now = True
         try:
             starter = getattr(adapter(), "start_run", None)
@@ -154,6 +168,8 @@ def delete_account(instance, run_handle: str, account_handle: str) -> None:
     failure = None
     with transaction.atomic():
         run = _run(instance, run_handle, lock=True)
+        if run.single_use:
+            raise TestManagementError("single_use_operation_refused", "Single-use accounts are retained until disposal.", 409)
         try:
             account = TestAccount.objects.get(run=run, handle=account_handle, status__in=[TestAccount.Status.ACTIVE, TestAccount.Status.CLEANUP_FAILED])
         except (TestAccount.DoesNotExist, ValueError):
@@ -203,10 +219,13 @@ def _finish_run(instance, handle: str, operation: str) -> TestRun:
     if operation not in {"reset", "close"}:
         raise TestManagementError("invalid_operation", "The requested operation is not supported.", 400)
     failure = None
-    # Persist the cleanup intent before touching files; a process crash cannot
-    # make a partially completed cleanup look like a healthy active run.
-    with transaction.atomic():
+    # A single-use close must commit its intent before invoking the adapter.
+    # A surrounding transaction is rejected rather than making that promise false.
+    single_use = _run(instance, handle, allow_recoverable=True).single_use
+    with transaction.atomic(durable=single_use):
         run = _run(instance, handle, allow_recoverable=True, lock=True)
+        if run.single_use and operation != "close":
+            raise TestManagementError("single_use_operation_refused", "Single-use runs cannot be reset.", 409)
         TestMailMessage.objects.filter(run=run).update(link="", status=TestMailMessage.Status.DISCARDED)
         run.status = TestRun.Status.RECOVERABLE
         run.recovery_reason = "cleanup"
@@ -215,7 +234,12 @@ def _finish_run(instance, handle: str, operation: str) -> TestRun:
         run = _run(instance, handle, allow_recoverable=True, lock=True)
         try:
             with transaction.atomic():
-                result = getattr(adapter(), f"{operation}_run")(run=run)
+                if run.single_use:
+                    result = adapter().revoke_single_use_run(run=run)
+                    if not isinstance(result, dict) or set(result) != {"revoked"} or result["revoked"] is not True:
+                        raise ValueError("Revocation was not confirmed")
+                else:
+                    result = getattr(adapter(), f"{operation}_run")(run=run)
         except Exception as exc:
             failure = exc
         if failure:
@@ -223,11 +247,12 @@ def _finish_run(instance, handle: str, operation: str) -> TestRun:
             run.save(update_fields=["status", "updated_at"])
         else:
             run.adapter_state = {**(run.adapter_state or {}), "last_cleanup": result or {}}
-            run.status = TestRun.Status.CLOSED if operation == "close" else TestRun.Status.RESET
+            run.status = (TestRun.Status.PENDING_DISPOSAL if run.single_use else
+                          TestRun.Status.CLOSED if operation == "close" else TestRun.Status.RESET)
             run.recovery_reason = ""
             run.save(update_fields=["adapter_state", "status", "recovery_reason", "updated_at"])
-            TestAccount.objects.filter(run=run, status__in=[TestAccount.Status.ACTIVE, TestAccount.Status.CLEANUP_FAILED]).update(status=TestAccount.Status.DELETED)
-            TestFixture.objects.filter(run=run, status__in=[TestFixture.Status.ACTIVE, TestFixture.Status.CLEANUP_FAILED]).update(status=TestFixture.Status.DELETED)
+            TestAccount.objects.filter(run=run, status__in=[TestAccount.Status.ACTIVE, TestAccount.Status.CLEANUP_FAILED]).update(status=TestAccount.Status.REVOKED if run.single_use else TestAccount.Status.DELETED)
+            TestFixture.objects.filter(run=run, status__in=[TestFixture.Status.ACTIVE, TestFixture.Status.CLEANUP_FAILED]).update(status=TestFixture.Status.REVOKED if run.single_use else TestFixture.Status.DELETED)
     if failure:
         raise TestManagementError("cleanup_failed", "Run cleanup failed and is recoverable.", 500) from failure
     return run

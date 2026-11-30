@@ -28,3 +28,10 @@ class TestManagementAdapter(Protocol):
     def close_run(self, *, run: Any) -> dict[str, Any]: ...
 
     def recover_run(self, *, run: Any) -> dict[str, Any]: ...
+
+
+class SingleUseAdapter(Protocol):
+    # Opt-in is deliberately separate from the ordinary adapter protocol.
+    supports_single_use: bool
+
+    def revoke_single_use_run(self, *, run: Any) -> dict[str, bool]: ...

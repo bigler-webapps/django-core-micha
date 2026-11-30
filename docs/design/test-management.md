@@ -214,3 +214,12 @@ deletion and run recovery after restart. In an enabled test center, capture
 failure leaves the ordinary non-enumerating reset response unchanged and never
 falls back to logging the URL. With test management disabled or absent, ordinary
 local behavior is unchanged.
+
+
+### Single-use runs pending disposal
+
+This mode requires verified isolated activation, `TEST_MANAGEMENT_SINGLE_USE_ENABLED = True`, and an adapter explicitly declaring `supports_single_use = True` and implementing `revoke_single_use_run`. POST a run with `mode: "single_use"` and `instance_id` equal to the verified discovery UUID. Record the returned run handle and instance UUID durably before browser proof. The instance must have no prior runs and cannot start another, reset or recover this run. Ordinary requests omit these fields and retain their existing behavior.
+
+The adapter must preserve product ownership and records, and atomically revoke every run-owned application user credential and persisted session, including Owner sessions, on the same database transaction. It must bound its work to that run and its accounts, refuse mismatched ownership, perform no external side effects, and be safe to retry after failure or interruption. It returns exactly `{ "revoked": true }` only after all revocation succeeds; errors or any other return roll back the transaction. Close persists intent first, disables management handles and captured links, and returns `pending_disposal` after successful revocation. Account and fixture rows are marked `revoked`, not deleted. A failed or interrupted close remains non-reusable and can only be retried or disposed. Adapter correctness and session revocation are application responsibilities.
+
+`pending_disposal` is not full cleanup. Separately retain the pre-proof run/instance association and verify official disposal completion for the exact same instance: the project is `<consumer>-tm-<instance UUID hex>`, and the official disposal journal plus its completion marker must match that project and checkout. Missing, interrupted, failed or mismatched evidence cannot establish removal. The completion marker does not contain a run handle; the durable pre-proof association supplies that binding.

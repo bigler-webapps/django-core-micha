@@ -22,6 +22,8 @@ class JsonObjectField(serializers.JSONField):
 class RunCreateSerializer(StrictSerializer):
     idempotency_key = serializers.CharField(max_length=200)
     baseline = JsonObjectField(required=False, default=dict)
+    mode = serializers.ChoiceField(choices=["ordinary", "single_use"], required=False, default="ordinary")
+    instance_id = serializers.UUIDField(required=False)
 
 
 class AccountCreateSerializer(StrictSerializer):

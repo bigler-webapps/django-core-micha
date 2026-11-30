@@ -22,11 +22,13 @@ class TestRun(models.Model):
         RECOVERABLE = "recoverable", "Recoverable"
         RESET = "reset", "Reset"
         CLOSED = "closed", "Closed"
+        PENDING_DISPOSAL = "pending_disposal", "Pending disposal"
 
     handle = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     instance = models.ForeignKey(TestInstance, on_delete=models.CASCADE, related_name="runs")
     idempotency_key = models.CharField(max_length=200)
     baseline = models.JSONField(default=dict)
+    single_use = models.BooleanField(default=False)
     adapter_state = models.JSONField(default=dict)
     recovery_reason = models.CharField(max_length=32, blank=True)
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.ACTIVE)
@@ -47,6 +49,7 @@ class TestAccount(models.Model):
         ACTIVE = "active", "Active"
         DELETED = "deleted", "Deleted"
         CLEANUP_FAILED = "cleanup_failed", "Cleanup failed"
+        REVOKED = "revoked", "Revoked; retained until disposal"
 
     handle = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     run = models.ForeignKey(TestRun, on_delete=models.CASCADE, related_name="accounts")
@@ -76,6 +79,7 @@ class TestFixture(models.Model):
         ACTIVE = "active", "Active"
         DELETED = "deleted", "Deleted"
         CLEANUP_FAILED = "cleanup_failed", "Cleanup failed"
+        REVOKED = "revoked", "Revoked; retained until disposal"
 
     handle = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     run = models.ForeignKey(TestRun, on_delete=models.CASCADE, related_name="fixtures")

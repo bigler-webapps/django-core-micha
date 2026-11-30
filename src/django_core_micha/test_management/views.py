@@ -93,7 +93,7 @@ class RecoverView(RunActionView):
             from .services import _run, adapter
             with transaction.atomic():
                 obj = _run(request.test_management_instance, run, allow_recoverable=True, lock=True)
-                if obj.status != obj.Status.RECOVERABLE or obj.recovery_reason != "restart":
+                if obj.single_use or obj.status != obj.Status.RECOVERABLE or obj.recovery_reason != "restart":
                     raise TestManagementError("recovery_not_available", "Only an interrupted run can be recovered; failed cleanup must be retried.", 409)
                 from .models import TestMailMessage
                 TestMailMessage.objects.filter(run=obj).update(link="", status=TestMailMessage.Status.DISCARDED)
