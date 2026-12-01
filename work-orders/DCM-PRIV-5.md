@@ -100,3 +100,7 @@ Raw submitted text appears in more than one provider representation. Protecting 
 > instance described below; do NOT launch or dispatch another implementer.
 
 Use the Tier 3 backend and independent security review flow. Check overlap with DCM-CHAT-27 before dispatch, especially in the assistant turn and history path. Run the affected assistant, disclosure and permission checks. Record the published DCM version and contract link for JG-AI-11.
+
+## Gate record
+
+Gate #1 approved by the operator 2026-12-01 (explicitly requested Gate #1 for DCM-PRIV-5 and the handover text in this chat).
