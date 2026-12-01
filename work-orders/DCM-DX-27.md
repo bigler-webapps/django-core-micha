@@ -116,3 +116,12 @@ Register row, completion with the measured durations, single-line commit, push t
 ## Gate record
 
 Gate #1 approved by the operator 2026-12-01 (chat: "Ja, nach PRIV-5" on implementing the test hasher, then "Aber wichtig: Zuerst die Test-Beschleunigung").
+## Completion
+
+- Change: `PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]` in `tests/settings.py` (one line). Implemented by codex/gpt-6.1-terra effort medium (configured level-medium chain; the operator's stated preference was Luna).
+- Gate: `tests.py --repo django-core-micha --scope backend --wo DCM-DX-27`, run with `.venv-test\Scripts` first on PATH: 2446 tests, 0 failures, 0 errors, 3 skipped, wall-clock 1258 s (about 21 min), tree bc3b35f+8ecbf204 (includes the uncommitted DCM-PRIV-5 files, which changed during the run).
+- Baseline `tests-django-core-micha-20261201-215023` (PRIV-5, PBKDF2): started 21:50, ended 22:58 without a result (results null, log cut at about 23% of the tests), so it never completed. Over 68 min covered about a quarter of the suite; a full run extrapolates to roughly 4 h or more. Measured gain: about 68 min for 23% before, 21 min for 100% after.
+- Remaining cost is not hashing: the suite still takes about 21 min (database setup and per-test fixtures). xdist, Postgres tuning and reuse-db stay deferred as the WO's non-goals.
+- Environment note: `tests.py` resolves `pytest` from PATH. In Git Bash the venv is selected with a POSIX-form prefix, `PATH="/c/Users/.../django-core-micha/.venv-test/Scripts:$PATH"`; the mixed form `C:/...:$PATH` did not take effect and the run was BLOCKED with the global copy (conftest ImportError, same as run 214752).
+- Tier 1 self-check: diff does what Part A asks (one line, test settings only); nothing beyond scope; nothing required missing (no tests to write). No test depended on the hash format.
+- pre-existing red: none. Part B: accurate.
