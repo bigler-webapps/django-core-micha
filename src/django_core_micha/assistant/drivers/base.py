@@ -138,13 +138,21 @@ async def call_with_budget(*, user_id, model, prompt_bytes, operation):
         raise
 
 
-async def invoke_tool(tool, user, chat, arguments, trust_class, *, disclosure=None):
+async def invoke_tool(tool, user, chat, arguments, trust_class, *, disclosure=None,
+                      authorization_check=None, native_content=False):
     if not isinstance(arguments, dict):
         raise DriverError("invalid_output")
     try:
         handler = tool.handler
         from ..hooks import _hook
-        if _hook("GROUP_CATALOGUE") is not None:
+        if authorization_check is not None:
+            if inspect.iscoroutinefunction(authorization_check):
+                allowed = await authorization_check(chat, user, tool.name)
+            else:
+                allowed = await sync_to_async(authorization_check)(chat, user, tool.name)
+            if allowed is not True:
+                raise DriverError("access_lost")
+        elif _hook("GROUP_CATALOGUE") is not None:
             from ..group_grants import tool_authorization
             allowed, _ = await sync_to_async(tool_authorization)(getattr(chat, "pk", None), user, tool.name)
             if not allowed:
@@ -164,15 +172,22 @@ async def invoke_tool(tool, user, chat, arguments, trust_class, *, disclosure=No
                 raise DriverError("protected_content_unavailable")
             content = await prepare_provider_text(content, disclosure)
             sources = []
-        else:
+        elif not native_content:
             content = str(content)
         from ..limits import get_limit
-        if len(content.encode("utf-8")) > get_limit("max_prompt_bytes"):
+        if native_content and not isinstance(content, str):
+            import json
+            bounded_content = json.dumps(content, ensure_ascii=False, allow_nan=False)
+        else:
+            bounded_content = content
+        if len(bounded_content.encode("utf-8")) > get_limit("max_prompt_bytes"):
             raise DriverError("prompt_too_long")  # a tool result must not push a later provider call past the prompt bound
         return content, sources
     except DriverError:
         raise
     except Exception as exc:
+        if native_content:
+            raise DriverError("protected_content_unavailable") from None
         if disclosure is not None:
             raise DriverError("provider_error") from None
         raise DriverError("provider_error") from exc

@@ -76,3 +76,54 @@ class AssistantConfig(models.Model):
     disabled_entries = models.JSONField(default=list, blank=True)
     default_entry = models.CharField(max_length=192, blank=True, default="")
     updated_at = models.DateTimeField(auto_now=True)
+
+
+class MCPConnection(models.Model):
+    """A user's immutable, app-scoped grant to one registered MCP client."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
+                             related_name="dcm_mcp_connections")
+    app_id = models.CharField(max_length=128)
+    environment = models.CharField(max_length=128)
+    client_id = models.CharField(max_length=128)
+    project_id = models.CharField(max_length=255)
+    group_ids = models.JSONField(default=list)
+    actions = models.JSONField(default=dict)
+    created_at = models.DateTimeField(auto_now_add=True)
+    revoked_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        indexes = [models.Index(fields=("user", "revoked_at"), name="dcm_mcp_user_rev_idx")]
+
+
+class MCPAuthorizationCode(models.Model):
+    """Short-lived, one-time OAuth authorization code stored only as a digest."""
+
+    code_digest = models.CharField(max_length=64, unique=True)
+    connection = models.ForeignKey(MCPConnection, on_delete=models.CASCADE,
+                                   related_name="authorization_codes")
+    client_id = models.CharField(max_length=128)
+    redirect_uri = models.TextField()
+    code_challenge = models.CharField(max_length=128)
+    audience = models.TextField()
+    expires_at = models.DateTimeField()
+    redeemed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [models.Index(fields=("expires_at",), name="dcm_mcp_code_exp_idx")]
+
+
+class MCPAccessToken(models.Model):
+    """Opaque short-lived bearer token; only its digest is persisted."""
+
+    token_digest = models.CharField(max_length=64, unique=True)
+    connection = models.ForeignKey(MCPConnection, on_delete=models.CASCADE,
+                                   related_name="access_tokens")
+    audience = models.TextField()
+    expires_at = models.DateTimeField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [models.Index(fields=("expires_at",), name="dcm_mcp_token_exp_idx")]

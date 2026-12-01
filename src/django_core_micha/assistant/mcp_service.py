@@ -1,0 +1,129 @@
+"""Execution boundary and argument binding for externally granted MCP actions."""
+
+import json
+
+from asgiref.sync import sync_to_async
+from django.conf import settings
+
+from . import disclosure as disclosure_module
+from .disclosure import DisclosureSession, contains_protected
+from .drivers.base import DriverError, invoke_tool
+from .mcp_actions import _action_context, _connection_and_user, _current_action
+from .mcp_oauth import MAX_TOOL_ARGUMENT_BYTES, MAX_TOOL_CITATION_BYTES, MCPError
+
+
+def _validate_arguments(arguments, project_id, group_ids):
+    if not isinstance(arguments, dict):
+        raise MCPError("invalid_arguments")
+    try:
+        encoded = json.dumps(arguments, ensure_ascii=False, allow_nan=False,
+                             separators=(",", ":")).encode("utf-8")
+        if len(encoded) > MAX_TOOL_ARGUMENT_BYTES:
+            raise ValueError
+    except (TypeError, ValueError):
+        raise MCPError("invalid_arguments") from None
+    allowed_groups = set(group_ids)
+
+    def walk(value, depth=0):
+        if depth > 16:
+            raise MCPError("invalid_arguments")
+        if isinstance(value, dict):
+            for key, item in value.items():
+                if not isinstance(key, str):
+                    raise MCPError("invalid_arguments")
+                normalized = key.lower().replace("-", "_").replace(" ", "_")
+                compact = normalized.replace("_", "")
+                if compact in {"project", "projectid", "scope", "scopeid"} and item != project_id:
+                    raise MCPError("invalid_arguments")
+                if compact in {"group", "groupid"} and (
+                        not isinstance(item, str) or item not in allowed_groups):
+                    raise MCPError("invalid_arguments")
+                if compact in {"groupids", "groups"}:
+                    if (not isinstance(item, list)
+                            or any(not isinstance(group, str) or group not in allowed_groups
+                                   for group in item)):
+                        raise MCPError("invalid_arguments")
+                walk(item, depth + 1)
+        elif isinstance(value, list):
+            for item in value:
+                walk(item, depth + 1)
+
+    walk(arguments)
+    return arguments
+
+
+async def _mask_egress(value, disclosure):
+    """Apply each configured protection profile to all output, including citations."""
+    from .masking import mask_value
+    try:
+        value = await disclosure.prepare(value)
+        categories = getattr(settings, "DCM_ASSISTANT_PROTECTED_CATEGORIES", {})
+        if not isinstance(categories, dict) or not categories:
+            raise ValueError
+        for category in categories:
+            config, profile = await sync_to_async(disclosure_module._profile)(category)
+            value, _ = await mask_value(value, profile, fields=config.fields)
+        if disclosure.active:
+            await disclosure.recheck()
+        return value
+    except Exception:
+        raise DriverError("protected_content_unavailable") from None
+
+
+async def invoke_mcp_action(connection_id, user_id, name, arguments):
+    try:
+        connection, user = await sync_to_async(_connection_and_user)(connection_id, user_id)
+        action = await sync_to_async(_current_action)(connection, user, name)
+        if action is None:
+            raise MCPError("action_unavailable")
+        safe_arguments = _validate_arguments(arguments, connection.project_id, action["group_ids"])
+        context = _action_context(user, connection.project_id, connection.pk, connection.group_ids)
+        disclosure = DisclosureSession(user, context)
+
+        def current_authorization(_chat, _actor, tool_name):
+            try:
+                current_connection, current_user = _connection_and_user(connection_id, user_id)
+                current_action = _current_action(current_connection, current_user, tool_name)
+                if tool_name != name or current_action is None:
+                    return False
+                _validate_arguments(safe_arguments, current_connection.project_id,
+                                    current_action["group_ids"])
+                return True
+            except MCPError:
+                return False
+
+        content, sources = await invoke_tool(
+            action["tool"], user, context, safe_arguments, "cloud",
+            disclosure=disclosure, authorization_check=current_authorization, native_content=True,
+        )
+        if not isinstance(sources, list):
+            raise DriverError("execution_output_invalid")
+        content = await _mask_egress(content, disclosure)
+        sources = await _mask_egress(sources, disclosure)
+        if contains_protected([content, sources]):
+            raise DriverError("protected_content_unavailable")
+        if disclosure.active:
+            await disclosure.recheck()
+        try:
+            if not isinstance(content, str):
+                content = json.dumps(content, ensure_ascii=False, allow_nan=False)
+            source_bytes = json.dumps(sources, ensure_ascii=False, allow_nan=False,
+                                      separators=(",", ":")).encode("utf-8")
+        except Exception:
+            raise DriverError("protected_content_unavailable") from None
+        if len(source_bytes) > MAX_TOOL_CITATION_BYTES:
+            raise DriverError("execution_output_invalid")
+        current_connection, current_user = await sync_to_async(_connection_and_user)(connection_id, user_id)
+        current_action = await sync_to_async(_current_action)(current_connection, current_user, name)
+        if current_action is None:
+            raise DriverError("access_lost")
+        _validate_arguments(safe_arguments, current_connection.project_id, current_action["group_ids"])
+        if disclosure.active:
+            await disclosure.recheck()
+        return content, sources
+    except MCPError:
+        raise DriverError("access_lost") from None
+    except DriverError:
+        raise
+    except Exception:
+        raise DriverError("provider_error") from None

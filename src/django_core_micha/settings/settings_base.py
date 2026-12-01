@@ -371,6 +371,17 @@ REST_FRAMEWORK = {
     },
 }
 
+# Remote MCP is disabled for every consumer unless an app explicitly configures
+# its environment issuer, resource URL, registered clients, scope choices and
+# read-only action allowlist.
+DCM_ASSISTANT_MCP_ENABLED = False
+DCM_ASSISTANT_MCP_ISSUER = ""
+DCM_ASSISTANT_MCP_RESOURCE = ""
+DCM_ASSISTANT_MCP_CONSENT_URL = ""
+DCM_ASSISTANT_MCP_CLIENTS = {}
+DCM_ASSISTANT_MCP_SCOPE_CHOICES = None
+DCM_ASSISTANT_MCP_ACTIONS = ()
+
 SECURITY_LEVELS = ("anon", "recovery", "basic", "strong")
 
 # Per App konfigurierbar (in Projektsettings überschreibbar)

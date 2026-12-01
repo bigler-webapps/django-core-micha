@@ -1,4 +1,5 @@
 # django_core_micha/api_urls.py
+from django.apps import apps
 from django.urls import path, include
 from rest_framework.routers import DefaultRouter
 
@@ -79,3 +80,7 @@ urlpatterns = [
     path("activity/", include(activity_urls)),
     path("onboarding/", include(onboarding_urls)),
 ]
+
+# The assistant app is optional; its MCP routes exist only where it is installed.
+if apps.is_installed("django_core_micha.assistant"):
+    urlpatterns.append(path("mcp/", include("django_core_micha.assistant.mcp_urls")))

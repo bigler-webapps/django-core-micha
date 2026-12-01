@@ -1,0 +1,31 @@
+from django.urls import path, re_path
+
+from .mcp_protocol import MCPTransportView
+from .mcp_views import (
+    MCPAuthorizationView,
+    MCPDiscoveryView,
+    MCPConnectionsView,
+    MCPProtectedResourceDiscoveryView,
+    MCPRevokeConnectionView,
+    MCPTokenView,
+)
+
+
+urlpatterns = [
+    path("", MCPTransportView.as_view(), name="assistant-mcp"),
+    path("authorize/", MCPAuthorizationView.as_view(), name="assistant-mcp-authorize"),
+    path("token/", MCPTokenView.as_view(), name="assistant-mcp-token"),
+    path("connections/", MCPConnectionsView.as_view(), name="assistant-mcp-connections"),
+    path("connections/<uuid:connection_id>/revoke/", MCPRevokeConnectionView.as_view(),
+         name="assistant-mcp-revoke-connection"),
+]
+
+
+def well_known_urlpatterns():
+    """Include at the host root, alongside the app API URLconf."""
+    return [
+        re_path(r"^\.well-known/oauth-authorization-server(?P<metadata_path>/.*)?$",
+                MCPDiscoveryView.as_view(), name="assistant-mcp-oauth-discovery"),
+        re_path(r"^\.well-known/oauth-protected-resource(?P<metadata_path>/.*)?$",
+                MCPProtectedResourceDiscoveryView.as_view(), name="assistant-mcp-resource-discovery"),
+    ]

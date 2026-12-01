@@ -105,3 +105,15 @@ Use the Tier 3 backend review with an independent security lens. Establish scope
 ## Gate record
 
 Gate #1 approved by the operator 2026-12-01 (requested all three handover texts and explicitly asked to set Gate #1 in this chat).
+## Completion
+
+Implemented as 3.52.0: `mcp_*` modules, migration 0015, `docs/design/assistant-mcp.md` (app and browser contracts), tests in `assistant/tests/test_mcp_*.py`.
+
+- Tier 3, implementer codex/gpt-6-luna; two fix dispatches codex/gpt-6.1-terra. Review: codex/gpt-6.1-terra + gpt-6-luna, lenses envelope, regression, duplication, tests, sec_review, two rounds. 16 raised, 15 accepted, worst accepted blocker, carried 0. Round 2 fixes (typed-field masking, consent catalogue, code redemption against current client registration, three test gaps) got no further review, per the round limit.
+- Orchestrator pass: Part A met; no scope creep. Browser consent is a UCM page (`DCM_ASSISTANT_MCP_CONSENT_URL`); the JSON `/api/mcp/authorize/` is its contract; the form POST redirects straight to the client. Apps include `well_known_urlpatterns()` in their ROOT URLconf. Operator action for Cinevia: that include and the settings in the contract doc.
+- Tests: backend gate GREEN, 2414 listed, 2414 green (tests.py, tree 80142ce+d53f7cbe). DCM-MCP-01..04 covered by test_mcp_oauth, test_mcp_actions, test_mcp_disclosure, test_mcp_permissions and test_mcp_transport_contract. The test venv `.venv-test` did not exist and was created on the operator's request.
+- Found at the gate: `api_urls.py` included the MCP routes unconditionally and broke apps without the optional assistant app (test_optional_extras); now conditional on `apps.is_installed`.
+- pre-existing red: open, DCM-DX-26 (test-management-disposal-proof scope lacks its proof-handles file).
+- Part B: errors: it names `src/django_core_micha/urls.py`, which does not exist (found by the Orchestrator).
+- Hook canary unverified for both workers (command not recognised in their shell).
+- Staging activation, UCM-CHAT-25 browser surfaces and the Cinevia catalogue (CIN-UX-10) are separate WOs.

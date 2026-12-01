@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.52.0
+
+- Add an opt-in HTTPS MCP adapter with OAuth discovery, browser consent, scoped read-action grants and protected output masking. See `docs/design/assistant-mcp.md` for app and browser integration.
+
 ## 3.50.0
 
 - Apply versioned masking profiles before protected OpenAI and Anthropic assistant requests. Applications can bind structured or plain-text payloads to an existing release and display eligible names to currently authorised chat recipients.
