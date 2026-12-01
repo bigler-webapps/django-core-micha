@@ -22,7 +22,7 @@ from .credentials import resolve_credential
 from .drivers.base import DriverError
 from .hooks import (AfterTurnResult, availability_reason, build_system_prompt,
     build_turn_context, can_access_scope, process_after_turn, prompt_version,
-    tools_for_chat, turn_is_valid)
+    tools_for_chat, turn_is_valid, protected_input_spec)
 from .history import build_history, latest_summary
 from .limits import get_limit
 from .models import AssistantChat, AssistantSummary, AssistantTurn
@@ -162,7 +162,7 @@ def _create_turn(chat_id, user_id, message):
     except IntegrityError as exc:
         raise DriverError("turn_active") from exc
 
-def _finish(turn_id, text, state, error="", usage=None, trace=None, session_id=None, session_tokens=None, session_version=None, context_tokens=0, execution_results=None, usage_reported=None, protected_replay=None, protected_names=()):
+def _finish(turn_id, text, state, error="", usage=None, trace=None, session_id=None, session_tokens=None, session_version=None, context_tokens=0, execution_results=None, usage_reported=None, protected_replay=None, protected_names=(), protected_input=None):
     with transaction.atomic():
         turn = AssistantTurn.objects.select_for_update().select_related("chat").get(pk=turn_id)
         if turn.state != "generating": return False
@@ -189,6 +189,10 @@ def _finish(turn_id, text, state, error="", usage=None, trace=None, session_id=N
             turn.protected_replay = protected_replay
             turn.protected_names = encode_names(turn.pk, turn.chat_id, protected_names) if protected_names else ""
             protected_fields = ("protected_replay", "protected_names")
+        if protected_input is not None:
+            from .protected_input import encode_input
+            turn.protected_input = encode_input(turn, *protected_input)
+            protected_fields += ("protected_input",)
         turn.save(update_fields=("assistant_text", "state", "error_code", "finished_at", "usage", "usage_reported",
                                  "execution_results", "tool_trace", "cost_usd_micros", "context_tokens") + protected_fields)
         from django.apps import apps
@@ -415,6 +419,7 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
     access_ok = None
     disclosure = None
     protected = False
+    input_provenance = None
     async def finish_execution_session():
         if execution is None or driver is None:
             return
@@ -440,22 +445,36 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
             await sync_to_async(AssistantChat.objects.filter(pk=chat.pk).update)(
                 selected_driver=turn.driver, selected_model=turn.model, selected_effort=turn.effort,
                 selected_source_id=turn.source_id, selected_provider=turn.provider, selected_family=turn.family)
+        current = await sync_to_async(AssistantChat.objects.get)(pk=chat.pk)
+        # Fail closed even if the server hook itself fails.
+        try:
+            input_spec = await sync_to_async(protected_input_spec)(current, user, turn)
+        except DriverError:
+            protected = True
+            raise
+        if input_spec is not None:
+            protected = True
+            if turn.driver not in ("openai_api", "anthropic_api"):
+                raise DriverError("protected_content_unavailable")
         if not policy_enabled():
             credential, billing = resolve_credential(user, turn.driver)
             await sync_to_async(AssistantTurn.objects.filter(pk=turn.pk).update)(billing_source=billing)
             if turn.driver != "claude_cli" and not credential:
                 raise DriverError("not_configured")
-        current = await sync_to_async(AssistantChat.objects.get)(pk=chat.pk)
         prompt = await sync_to_async(build_system_prompt)(current)
         context_text = await sync_to_async(build_turn_context)(current, user, message, turn,
             **({"client_context": client_context} if client_context is not None else {}))
-        from .disclosure import DisclosureSession, contains_protected, Release
+        from .disclosure import DisclosureSession, contains_protected, Release, ProtectedPayload
         from dataclasses import asdict
         categories = bool(getattr(settings, "DCM_ASSISTANT_PROTECTED_CATEGORIES", {}))
         context_protected = contains_protected(context_text)
         tools = await sync_to_async(tools_for_chat)(current)
         history, history_replay, history_turns = await sync_to_async(build_history)(current, with_turns=True)
-        protected = context_protected or any(row is not None for row in history_replay)
+        protected = protected or context_protected or any(row is not None for row in history_replay)
+        if input_spec is None and any(old_turn.protected_input is not None for old_turn in history_turns):
+            protected = True
+            await emit({"type": "notice", "code": "protected_history_unverified"})
+            raise DriverError("protected_content_unavailable")
         declared_protected_tools = any(getattr(tool, "protected", False) for tool in tools)
         if declared_protected_tools and turn.driver not in ("openai_api", "anthropic_api"):
             raise DriverError("protected_content_unavailable")
@@ -465,8 +484,33 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
                 raise DriverError("protected_content_unavailable")
         if categories or protected:
             disclosure = DisclosureSession(user, current)
+        if input_spec is not None:
+            from .protected_input import verified_input
+            try:
+                if await sync_to_async(latest_summary)(current):
+                    raise ValueError
+                replay_check = DisclosureSession(user, current)
+                for index, old_turn in enumerate(history_turns):
+                    masked, release = verified_input(old_turn)
+                    if not isinstance(old_turn.protected_replay, list) or asdict(release) not in old_turn.protected_replay:
+                        raise ValueError
+                    replay_check.add_replay([release])
+                    history[index * 2]["content"] = masked
+                await replay_check.recheck()
+            except Exception:
+                await emit({"type": "notice", "code": "protected_history_unverified"})
+                raise DriverError("protected_content_unavailable") from None
+            message = await disclosure.prepare(ProtectedPayload(input_spec.category, input_spec.release_id,
+                                                                 input_spec.source_version, message))
+            input_provenance = (message, disclosure.releases[-1])
         if context_protected:
             context_text = await disclosure.prepare(context_text)
+            if not isinstance(context_text, str):
+                context_text = json.dumps(context_text, ensure_ascii=False)
+        if input_spec is not None and context_text:
+            # A trusted context hook can incorporate the submitted message too.
+            context_text = await disclosure.prepare(ProtectedPayload(input_spec.category, input_spec.release_id,
+                                                                      input_spec.source_version, context_text))
             if not isinstance(context_text, str):
                 context_text = json.dumps(context_text, ensure_ascii=False)
         new_summary = None if protected else await _summarize_if_needed(current, user, message, turn)
@@ -521,7 +565,8 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
                 for old_turn in history_turns[trimmed:] if rebuilding else ():
                     if old_turn.protected_replay is not None:
                         old_names = await sync_to_async(replay_names)(old_turn, current)
-                        included_text = old_turn.user_text + old_turn.assistant_text
+                        included_text = (old_turn.protected_input["text"] if input_spec is not None
+                                         else old_turn.user_text) + old_turn.assistant_text
                         disclosure.add_replay_names((receipt, {token: name for token, name in mapping.items() if token in included_text})
                                                     for receipt, mapping in old_names)
             except Exception:
@@ -746,8 +791,10 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
             from .protected_delivery import mask_known_names
 
             text, names = mask_known_names(text, disclosure.names)
+            if input_provenance is not None:
+                names = disclosure.names
         await _finish_and_hook(turn.pk, text, "completed", usage=usage, trace=[] if protected else trace, session_id=session_id,
-            protected_replay=receipts, protected_names=names,
+            protected_replay=receipts, protected_names=names, protected_input=input_provenance,
             session_tokens=session_tokens, session_version=configured_version or None, context_tokens=last_context_tokens,
             execution_results=execution_results, usage_reported=usage_reported)
     except asyncio.CancelledError as exc:

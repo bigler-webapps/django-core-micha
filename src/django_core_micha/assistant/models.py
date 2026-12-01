@@ -33,6 +33,7 @@ class AssistantTurn(models.Model):
     sequence = models.PositiveIntegerField()
     user_text = models.TextField()
     assistant_text = models.TextField(blank=True)
+    protected_input = models.JSONField(null=True, blank=True, default=None)
     protected_replay = models.JSONField(null=True, blank=True, default=None)
     protected_names = models.TextField(blank=True, default="")
     state = models.CharField(max_length=16, choices=STATES, default="generating")

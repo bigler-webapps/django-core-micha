@@ -17,6 +17,13 @@ from .drivers.base import DriverError
 
 
 @dataclass(frozen=True)
+class ProtectedInputSpec:
+    category: str
+    release_id: object = field(repr=False)
+    source_version: object = field(repr=False)
+
+
+@dataclass(frozen=True)
 class ProtectedPayload:
     category: str
     release_id: object = field(repr=False)

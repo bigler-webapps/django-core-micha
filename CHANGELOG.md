@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.53.0
+
+- Add server-required protected chat input with authenticated masked replay and fail-closed legacy history handling.
+
 ## 3.52.0
 
 - Add an opt-in HTTPS MCP adapter with OAuth discovery, browser consent, scoped read-action grants and protected output masking. See `docs/design/assistant-mcp.md` for app and browser integration.

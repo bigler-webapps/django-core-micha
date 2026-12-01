@@ -118,3 +118,17 @@ def prompt_version():
     # Unlike callable hooks, this setting is a literal version tag; a string is not a dotted path.
     value = getattr(settings, "DCM_ASSISTANT_PROMPT_VERSION", None)
     return "" if value is None else str(value)
+
+
+def protected_input_spec(chat, user, turn):
+    from .disclosure import ProtectedInputSpec
+    from .drivers.base import DriverError
+    try:
+        fn = _hook("PROTECTED_INPUT")
+        value = fn(chat, user, turn) if fn is not None else None
+        if value is not None and (type(value) is not ProtectedInputSpec
+                or value.category not in settings.DCM_ASSISTANT_PROTECTED_CATEGORIES):
+            raise ValueError
+        return value
+    except Exception:
+        raise DriverError("protected_content_unavailable") from None

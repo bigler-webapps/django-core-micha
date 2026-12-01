@@ -17,6 +17,10 @@ DCM validates and durably applies the set for the current enrollment before send
 
 ## Server integration
 
+For protected chat input, set `DCM_ASSISTANT_PROTECTED_INPUT` to a server callable `(chat, user, turn)` returning `None` for ordinary chats or `ProtectedInputSpec(category, release_id, source_version)` from `assistant.disclosure`. The category and release use the existing profile and authorization rules. The hook runs each turn; exceptions, invalid values and unsupported routes fail closed. Apply assistant migration 0016 before enabling it.
+
+For OpenAI API and Anthropic API, the submitted text is masked before prompt and message construction, including structured repair and tool continuation. Stored user text remains available to the application; a separate authenticated masked representation is used for provider replay and its release and profile are rechecked. Existing summaries or completed turns without valid input provenance refuse reuse with `protected_history_unverified`; start a fresh protected chat. Protected-input conversations never create summaries. Authorization is checked again at each provider dispatch.
+
 Configure the existing managed policy enrollment and apply the `dcm_ai_policy` and `dcm_assistant` migrations before enabling protected workloads. Run the existing `sync_ai_policy --watch` process to receive profile publications alongside model policy. Configure Context deployments with `DCM_ASSISTANT_MASKING_DETECTOR_URL` (private base URL), `DCM_ASSISTANT_MASKING_DETECTOR_CREDENTIAL` (dedicated service token) and, if needed, `DCM_ASSISTANT_MASKING_DETECTOR_TIMEOUT` (seconds, default 5).
 
 Register trusted categories in `DCM_ASSISTANT_PROTECTED_CATEGORIES`, a dictionary of names to `django_core_micha.assistant.disclosure.ProtectedCategory(profile, fields=None)`. `fields` maps tuples of exact JSON path components to semantic types. Use `"*"` for an array position. Assign `birth_date` to `("records", "*", "date")` when that field is a birth date. Assign `booking_date`, `value_date`, `amount` or `currency` explicitly when an ambiguous field carries an operational value.
