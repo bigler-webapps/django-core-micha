@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "wo": "DCM-PRIV-5",
+  "environment": {
+    "mode": "local-stack",
+    "base_url": "http://127.0.0.1:8000",
+    "scope": "backend"
+  },
+  "criteria": [
+    {
+      "id": "DCM-INPUT-01",
+      "type": "T",
+      "scope": "backend",
+      "select": "-k protected_chat_input_initial"
+    },
+    {
+      "id": "DCM-INPUT-02",
+      "type": "T",
+      "scope": "backend",
+      "select": "-k protected_chat_input_history_or_repair"
+    },
+    {
+      "id": "DCM-INPUT-03",
+      "type": "T",
+      "scope": "backend",
+      "select": "-k protected_chat_input_refusal_or_compatibility"
+    }
+  ]
+}
