@@ -101,3 +101,7 @@ A token issued for another app or environment, a stale grant, a project identifi
 > instance described below; do NOT launch or dispatch another implementer.
 
 Use the Tier 3 backend review with an independent security lens. Establish scoped assistant, OAuth, disclosure and permission inventory evidence before the shared release. Publish the versioned app and browser contracts for UCM and Cinevia.
+
+## Gate record
+
+Gate #1 approved by the operator 2026-12-01 (requested all three handover texts and explicitly asked to set Gate #1 in this chat).
