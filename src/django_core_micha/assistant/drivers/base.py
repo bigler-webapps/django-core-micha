@@ -139,7 +139,7 @@ async def call_with_budget(*, user_id, model, prompt_bytes, operation):
 
 
 async def invoke_tool(tool, user, chat, arguments, trust_class, *, disclosure=None,
-                      authorization_check=None, native_content=False):
+                      authorization_check=None, native_content=False, validity_references=None):
     if not isinstance(arguments, dict):
         raise DriverError("invalid_output")
     try:
@@ -163,7 +163,15 @@ async def invoke_tool(tool, user, chat, arguments, trust_class, *, disclosure=No
             result = await sync_to_async(handler)(user, chat, arguments, trust_class)
         if inspect.isawaitable(result):
             result = await result
-        content, sources = result
+        from ..hooks import ToolResult
+        if isinstance(result, ToolResult):
+            if not isinstance(result.validity_reference, str) or not result.validity_reference:
+                raise ValueError("invalid validity reference")
+            content, sources = result.content, result.sources
+            if validity_references is not None:
+                validity_references.append(result.validity_reference)
+        else:
+            content, sources = result
         if not isinstance(sources, list):
             raise ValueError
         from ..disclosure import contains_protected

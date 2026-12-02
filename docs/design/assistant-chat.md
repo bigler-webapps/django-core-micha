@@ -185,3 +185,30 @@ A private chat stores enabled group IDs, or null for all read groups. Unknown ID
 # Protected submitted input
 
 Apps can require masking with `DCM_ASSISTANT_PROTECTED_INPUT` and `ProtectedInputSpec`; see [assistant masking](assistant-masking.md#server-integration). OpenAI API and Anthropic API requests, replay and repairs use the masked representation. Unverified legacy turns and existing summaries refuse reuse with a `protected_history_unverified` notice; the app can start a fresh chat. App-side stored input and the existing display contract are retained.
+
+
+### Revalidating plain tool results
+
+A tool handler may return `ToolResult(content, sources, validity_reference)` from
+`django_core_micha.assistant.hooks` instead of its usual `(content, sources)` pair.
+The reference is a non-empty opaque string chosen by the app; it must contain no
+result text or secrets and must identify the authorization to recheck. Configure
+`DCM_ASSISTANT_TOOL_RESULT_VALIDITY` as a server-side callable `(chat, user,
+references) -> list[bool]`, with one boolean per reference in the same order.
+Missing hooks, exceptions, and malformed answers invalidate every reference.
+
+Before each Anthropic or OpenAI continuation, referenced results are checked.
+Invalid content is replaced with `This material is no longer released.`; the
+model may request the material again, subject to the tool's own authorization.
+Unreferenced results retain their existing behaviour. CLI sessions record only
+references with the completed turn. Before resuming, all references carried by
+the session are checked; any invalid reference rebuilds the session from stored
+text history, which does not replay tool results. During a CLI turn, the regular
+access watcher checks gathered references and cancels on invalidity. Previously
+generated assistant answers are not retroactively redacted, and text the model
+itself wrote earlier in the turn, including tool-call arguments that restate
+released material, is not replaced either. A referenced result on the CLI route
+is checked once more when the bridge returns it, so a reference that is already
+invalid never reaches the CLI. Structured repair
+and summaries retain their existing behaviour; neither replays tool results on
+the API routes.

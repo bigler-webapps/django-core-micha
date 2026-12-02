@@ -14,6 +14,14 @@ class ToolSpec:
     protected: bool = False
 
 @dataclass(frozen=True)
+class ToolResult:
+    """Tool output with an opaque, app-owned authorization reference."""
+    content: object
+    sources: list
+    validity_reference: str
+
+
+@dataclass(frozen=True)
 class AfterTurnResult:
     text: str | None = None
     frames: list = ()

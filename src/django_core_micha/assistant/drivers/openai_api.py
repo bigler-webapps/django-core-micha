@@ -168,6 +168,7 @@ class OpenAIDriver:
         disclosure, system, messages = await prepare_disclosure(
             kwargs.pop("disclosure", None), user, chat, system, list(messages), execution)
         input_rows = list(messages)
+        referenced_results = []
         if system:
             input_rows.insert(0, {"role": "system", "content": system})
         specs = [{"type": "function", "name": t["name"], "description": t["description"],
@@ -237,6 +238,8 @@ class OpenAIDriver:
                     "Use the hosted code interpreter only for bounded analysis. When returning generated data files, "
                     "write only CSV or JSON files as analysis outputs; do not create or return executable content.")})
             while True:
+                from ..tool_validity import redact_results
+                await redact_results(chat, user, referenced_results)
                 if cancel_event and cancel_event.is_set():
                     raise DriverError("cancelled")
                 prompt_bytes = len(json.dumps(input_rows, ensure_ascii=False).encode())
@@ -407,14 +410,17 @@ class OpenAIDriver:
                         raise DriverError("security_violation")
                     tool = tool_map[call["name"]]
                     yield {"type": "tool", "phase": "start", "name": tool.name, "label": tool.label}
+                    refs = []
                     content, sources = await invoke_tool(tool, user, chat, arguments_json(call["arguments"]),
-                        "cloud", disclosure=disclosure if execution is None else None)
+                        "cloud", disclosure=disclosure if execution is None else None, validity_references=refs)
                     yield {"type": "tool", "phase": "end", "name": tool.name, "label": tool.label, "sources": sources}
                     if execution is not None:
                         await _upload_refreshed_execution_inputs(
                             self.client, execution, container_id, authorize, refresh_execution, cancel_event)
                     input_rows.extend([{"type": "function_call", "call_id": call["id"], "name": call["name"],
                         "arguments": call["arguments"]}, {"type": "function_call_output", "call_id": call["id"], "output": content}])
+                    if refs:
+                        referenced_results.append((input_rows[-1], "output", refs[0]))
         except DriverError as exc:
             if execution_possible and not execution_reported:
                 exc.execution_cost_estimate = execution.reserved_usd_micros

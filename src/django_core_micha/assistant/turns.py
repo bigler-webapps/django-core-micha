@@ -162,7 +162,7 @@ def _create_turn(chat_id, user_id, message):
     except IntegrityError as exc:
         raise DriverError("turn_active") from exc
 
-def _finish(turn_id, text, state, error="", usage=None, trace=None, session_id=None, session_tokens=None, session_version=None, context_tokens=0, execution_results=None, usage_reported=None, protected_replay=None, protected_names=(), protected_input=None):
+def _finish(turn_id, text, state, error="", usage=None, trace=None, session_id=None, session_tokens=None, session_version=None, context_tokens=0, execution_results=None, usage_reported=None, protected_replay=None, protected_names=(), protected_input=None, tool_validity_references=None):
     with transaction.atomic():
         turn = AssistantTurn.objects.select_for_update().select_related("chat").get(pk=turn_id)
         if turn.state != "generating": return False
@@ -182,6 +182,7 @@ def _finish(turn_id, text, state, error="", usage=None, trace=None, session_id=N
         turn.finished_at, turn.usage, turn.tool_trace = timezone.now(), normalized, trace or []
         turn.usage_reported = usage_reported
         turn.execution_results = execution_results or []
+        turn.tool_validity_references = tool_validity_references or []
         turn.cost_usd_micros, turn.context_tokens = normalized["cost_usd_micros"], normalized["context_tokens"]
         protected_fields = ()
         if protected_replay is not None:
@@ -194,7 +195,7 @@ def _finish(turn_id, text, state, error="", usage=None, trace=None, session_id=N
             turn.protected_input = encode_input(turn, *protected_input)
             protected_fields += ("protected_input",)
         turn.save(update_fields=("assistant_text", "state", "error_code", "finished_at", "usage", "usage_reported",
-                                 "execution_results", "tool_trace", "cost_usd_micros", "context_tokens") + protected_fields)
+                                 "execution_results", "tool_trace", "cost_usd_micros", "context_tokens", "tool_validity_references") + protected_fields)
         from django.apps import apps
         if (turn.provider_started or usage_reported) and apps.is_installed("django_core_micha.billing"):
             try:
@@ -404,6 +405,7 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
         raise
     beat = asyncio.create_task(_heartbeat(turn.pk))
     chunks, trace, usage, session_id, execution_results = [], [], {}, None, []
+    tool_validity_references = []
     usage_reported = False
     usage_incomplete = False
     usage_rounds = 0
@@ -539,6 +541,13 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
                 session_file = resumed = False
             if configured_version and current.session_prompt_version != configured_version:
                 session_file = resumed = False
+        if session_file:
+            prior_refs = await sync_to_async(lambda: list(AssistantTurn.objects.filter(chat=current, sequence__lt=turn.sequence, driver="claude_cli", state="completed").order_by("-sequence").values_list("tool_validity_references", flat=True).first() or []))()
+            from .tool_validity import valid_references
+            if not all(await valid_references(current, user, prior_refs)):
+                session_file = resumed = False
+            else:
+                tool_validity_references.extend(prior_refs)
         rebuilding = turn.driver != "claude_cli" or not session_file
         history_rows = history if rebuilding else []
         def make_prompt(rows):
@@ -584,6 +593,8 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
             "session_id": current.session_reference if session_file else None,
             "max_tool_calls": get_limit("max_tool_calls"),
             "billing_reference": str(turn.pk), "billing_purpose": "chat", "source_id": turn.source_id}
+        if turn.driver == "claude_cli":
+            kwargs["validity_references"] = tool_validity_references
         if disclosure and turn.driver in ("openai_api", "anthropic_api"):
             kwargs["disclosure"] = disclosure
         async def access_ok():
@@ -591,6 +602,9 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
                 allowed = await sync_to_async(can_view_chat)(user, current)  # scope permission, and for a non-creator the shared-scope decision
                 valid = await sync_to_async(turn_is_valid)(current, user, turn)
                 session_ok = await authorize() if authorize else True
+                if turn.driver == "claude_cli":
+                    from .tool_validity import valid_references
+                    session_ok = session_ok and all(await valid_references(current, user, tool_validity_references))
             except Exception:
                 log.exception("Assistant live access check failed")
                 return False
@@ -796,7 +810,7 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
         await _finish_and_hook(turn.pk, text, "completed", usage=usage, trace=[] if protected else trace, session_id=session_id,
             protected_replay=receipts, protected_names=names, protected_input=input_provenance,
             session_tokens=session_tokens, session_version=configured_version or None, context_tokens=last_context_tokens,
-            execution_results=execution_results, usage_reported=usage_reported)
+            execution_results=execution_results, usage_reported=usage_reported, tool_validity_references=tool_validity_references)
     except asyncio.CancelledError as exc:
         await finish_execution_session()
         estimate = max(0, int(getattr(exc, "execution_cost_estimate", 0) or 0))
@@ -804,7 +818,7 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
             usage["execution_usd_micros"] = max(int(usage.get("execution_usd_micros", 0) or 0), estimate)
         if access_lost:
             execution_results.clear()
-        if getattr(exc, "before_init", False) and session_file:
+        if session_file and (getattr(exc, "before_init", False) or (turn.driver == "claude_cli" and tool_validity_references)):
             await sync_to_async(AssistantChat.objects.filter(pk=chat.pk).update)(session_driver="", session_reference="")
         await _finish_and_hook(turn.pk, "" if access_lost or protected or (disclosure and disclosure.active) else "".join(chunks), "cancelled", "cancelled", usage, [] if access_lost or protected else trace, context_tokens=last_context_tokens, execution_results=execution_results, usage_reported=usage_reported)
         if access_lost: raise AccessLost() from exc
@@ -821,12 +835,14 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
         await finish_execution_session()
         if access_ok is not None and not await access_ok():
             execution_results.clear()
+            if session_file and turn.driver == "claude_cli":
+                await sync_to_async(AssistantChat.objects.filter(pk=chat.pk).update)(session_driver="", session_reference="")
             await _finish_and_hook(turn.pk, "", "cancelled", "access_lost", usage, [], context_tokens=last_context_tokens, usage_reported=usage_reported)
             raise AccessLost() from exc
         estimate = max(0, int(getattr(exc, "execution_cost_estimate", 0) or 0))
         if estimate:
             usage["execution_usd_micros"] = max(int(usage.get("execution_usd_micros", 0) or 0), estimate)
-        if session_file and not saw_init:
+        if session_file and (not saw_init or (turn.driver == "claude_cli" and tool_validity_references)):
             await sync_to_async(AssistantChat.objects.filter(pk=chat.pk).update)(session_driver="", session_reference="")
         code = "protected_content_unavailable" if protected or (disclosure and disclosure.active) else "timeout"
         await _finish_and_hook(turn.pk, "" if protected or (disclosure and disclosure.active) else "".join(chunks), "failed", code, usage, [] if protected else trace, context_tokens=last_context_tokens, execution_results=execution_results, usage_reported=usage_reported)
@@ -847,7 +863,7 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
         if access_lost:
             execution_results.clear()
         code = "protected_content_unavailable" if protected or (disclosure and disclosure.active) else getattr(exc, "code", "provider_error")
-        if isinstance(exc, DriverError) and getattr(exc, "before_init", False) and session_file:
+        if session_file and ((isinstance(exc, DriverError) and getattr(exc, "before_init", False)) or (turn.driver == "claude_cli" and tool_validity_references)):
             await sync_to_async(AssistantChat.objects.filter(pk=chat.pk).update)(session_driver="", session_reference="")
         state = "cancelled" if access_lost else "failed"
         await _finish_and_hook(turn.pk, "" if access_lost or protected or (disclosure and disclosure.active) else "".join(chunks), state, code, usage, [] if access_lost or protected else trace, context_tokens=last_context_tokens, execution_results=execution_results, usage_reported=usage_reported)

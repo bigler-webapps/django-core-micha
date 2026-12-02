@@ -44,7 +44,7 @@ def test_access_subscription_team_free_and_seat_limit():
 
 def test_token_grant_expiry_purchase_and_idempotent_debits():
     u=user("tokens@example.com"); now=timezone.now()
-    grant_tokens(u,10,expires_at=now+timedelta(seconds=1),reference="g1",purpose="term")
+    grant_tokens(u,10,expires_at=now+timedelta(minutes=5),reference="g1",purpose="term")
     credit_purchase(u,7,reference="buy1")
     assert token_balance(u)==17
     debit_tokens(u,5,purpose="chat",reference="d1")

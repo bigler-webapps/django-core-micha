@@ -107,7 +107,15 @@ class ClaudeCliDriver:
                         tool_calls += 1
                         from .base import invoke_tool
                         tool_events.append({"type":"tool","phase":"start","name":found.name,"label":found.label})
-                        content, sources = await invoke_tool(found, kwargs.get("user"), chat, request.get("arguments", {}), "cloud")
+                        references = []
+                        content, sources = await invoke_tool(found, kwargs.get("user"), chat, request.get("arguments", {}), "cloud", validity_references=references)
+                        collector = kwargs.get("validity_references")
+                        if collector is not None:
+                            collector.extend(references)
+                        if references:
+                            from .. import tool_validity
+                            if not all(await tool_validity.valid_references(chat, kwargs.get("user"), references)):
+                                content = tool_validity.NOTICE
                         tool_events.append({"type":"tool","phase":"end","name":found.name,"label":found.label,"sources":sources})
                         answer = {"status":"ok","content":content}
                 writer.write((json.dumps(answer, ensure_ascii=False)+"\n").encode()); await writer.drain()

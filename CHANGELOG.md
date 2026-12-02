@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.54.0
+
+- Revalidate app-owned tool result references before provider replay and CLI session resume.
+
 ## 3.53.0
 
 - Add server-required protected chat input with authenticated masked replay and fail-closed legacy history handling.

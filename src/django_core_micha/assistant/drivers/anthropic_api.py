@@ -179,6 +179,7 @@ class AnthropicDriver:
         specs = [{"name": t["name"], "description": t["description"], "input_schema": t["parameters"]}
                  for t in tool_specs(tools)]
         tool_map = {t.name: t for t in tools}
+        referenced_results = []
         authorize = kwargs.pop("authorize", None)
         refresh_execution = kwargs.pop("refresh_execution", None)
         session = execution.session if execution is not None else None
@@ -226,6 +227,8 @@ class AnthropicDriver:
                         rows.append({"role": "user", "content": [{"type": "container_upload", "file_id": file_id} for file_id in attach_ids]})
             pauses = 0
             while True:
+                from ..tool_validity import redact_results
+                await redact_results(chat, user, referenced_results)
                 if cancel_event and cancel_event.is_set():
                     raise DriverError("cancelled")
                 def create(client):
@@ -439,8 +442,9 @@ class AnthropicDriver:
                         raise DriverError("security_violation")
                     tool = tool_map[name]
                     yield {"type": "tool", "phase": "start", "name": tool.name, "label": tool.label}
+                    refs = []
                     content, sources = await invoke_tool(tool, user, chat, arguments, "cloud",
-                        disclosure=disclosure if execution is None else None)
+                        disclosure=disclosure if execution is None else None, validity_references=refs)
                     yield {"type": "tool", "phase": "end", "name": tool.name, "label": tool.label, "sources": sources}
                     refreshed_ids = []
                     if execution is not None:
@@ -451,6 +455,8 @@ class AnthropicDriver:
                         if refreshed_ids:
                             execution_possible = True
                     result_blocks = [{"type": "tool_result", "tool_use_id": block_id, "content": content}]
+                    if refs:
+                        referenced_results.append((result_blocks[0], "content", refs[0]))
                     result_blocks.extend({"type": "container_upload", "file_id": file_id}
                         for file_id in refreshed_ids)
                     rows.append({"role": "user", "content": result_blocks})

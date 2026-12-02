@@ -51,6 +51,7 @@ class AssistantTurn(models.Model):
     cost_usd_micros = models.BigIntegerField(default=0)
     context_tokens = models.PositiveIntegerField(default=0)
     tool_trace = models.JSONField(default=list, blank=True)
+    tool_validity_references = models.JSONField(default=list, blank=True)
     error_code = models.CharField(max_length=64, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     finished_at = models.DateTimeField(null=True, blank=True)

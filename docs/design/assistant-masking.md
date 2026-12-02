@@ -52,3 +52,12 @@ The existing `assistant_text` field of a turn is the server-authorised display s
 Protected turns can stream masked `{"type":"delta","text":"..."}` frames. A terminal turn carries the complete display string, replacing any accumulated delta text. Restoration of eligible names happens at delivery and is evaluated separately for every recipient against the original release, its source version and current permission. Channel group frames and stored assistant history carry the masked form. DCM keeps the restoration map private to the release. A stopped protected request uses the existing failed-turn `error_code` and socket `{"type":"error","code":"protected_content_unavailable"}` treatment. Whole-chat access loss retains the existing socket close behavior.
 
 On reconnect, reload or an application authorization-change signal, refresh the affected turns from the server. A fresh protected turn replaces an earlier display of the same ID even when the new string is masked or empty. While refreshing after an authorization change, omit the earlier protected display. If chat access itself is lost, discard its protected display. No restoration map or raw value payload is delivered to the browser for reconstruction.
+
+
+### Plain tool result validity
+
+`ToolResult` references provide an app-owned recheck for plain tool results;
+they do not mask content or replace `ProtectedPayload`. Protected payloads
+continue to use their own disclosure receipts and rechecks, and protected
+content remains unavailable on the CLI route. See assistant-chat.md for the
+reference hook and route-specific behaviour.
