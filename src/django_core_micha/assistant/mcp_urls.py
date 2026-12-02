@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.urls import path, re_path
 
 from .mcp_protocol import MCPTransportView
@@ -23,6 +24,8 @@ urlpatterns = [
 
 def well_known_urlpatterns():
     """Include at the host root, alongside the app API URLconf."""
+    if getattr(settings, "DCM_ASSISTANT_MCP_ENABLED", False) is not True:
+        return []
     return [
         re_path(r"^\.well-known/oauth-authorization-server(?P<metadata_path>/.*)?$",
                 MCPDiscoveryView.as_view(), name="assistant-mcp-oauth-discovery"),

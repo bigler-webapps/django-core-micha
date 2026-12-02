@@ -16,6 +16,8 @@ Configure the following per deployment, keeping staging and production authoriti
 - `DCM_ASSISTANT_MCP_ACTIONS`: explicit list of registered tool names. Only available read-group actions in this allowlist are offered; writes remain excluded. Consent snapshots include action schemas and group membership, so additions or schema changes require new consent.
 - Configure at least one valid profile in `DCM_ASSISTANT_PROTECTED_CATEGORIES` and `DCM_ASSISTANT_PROTECTED_RELEASE_CHECK` for protected app data as described in `assistant-masking.md`. Protected payloads must carry release provenance; missing or revoked releases, invalid profiles and detector failures fail closed. MCP never restores masked names.
 
+The MCP and discovery routes exist only when `DCM_ASSISTANT_MCP_ENABLED` is `True`. The setting is read when the URLconf loads, so configure it before loading the URLconf. An app enabling MCP must list its anonymous MCP endpoints in its own permission inventory.
+
 Include `django_core_micha.api_urls` beneath `/api/` as usual. Include discovery patterns at the **host root**, matching the configured issuer and resource paths:
 
 ```python

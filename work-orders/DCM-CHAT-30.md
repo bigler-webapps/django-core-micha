@@ -125,3 +125,12 @@ Scope decision by the operator 2026-12-02 (coordination session): "Ja, DCM-Fix f
 Gate #1 approved by the operator 2026-12-02 (chat in the coordination session: "Freigeben, starten").
 
 ## Completion
+
+Released as 3.54.1. `api_urls` mounts `mcp/` only when the assistant is installed and `DCM_ASSISTANT_MCP_ENABLED is True`; `well_known_urlpatterns()` returns `[]` otherwise; docs and changelog updated; `mcp_oauth.py` runtime check untouched.
+
+- Implementer: codex/gpt-6.1-terra high (run-worker, no fallback). One fix dispatch: codex/gpt-6.1-terra medium (tests lens defect, absent-setting case).
+- Review round 1 (closing): envelope, regression, duplication, tests, sec_review. 1 raised (tests: disabled test never exercised an absent setting), 1 accepted, fixed, worst accepted: defect. No carried findings.
+- Orchestrator pass: diff matches Part A, no extra scope beyond the test-URLconf rebuild in mcp_test_support (needed because the setting is read at URLconf load); sec pass: exposure only shrinks, check is strict and equal to the runtime check, a late-set flag fails closed (404).
+- Tests: full backend gate 2491 green (tree b38144f+4bd4b260), changed test file rerun on the final tree 3 green.
+- Parent: Terra and the lenses were blocked once by a Codex quota window (reset 08:38Z); round 1 was started again after the reset.
+- Part B: accurate

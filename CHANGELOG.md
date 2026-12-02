@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.54.1
+
+- Mount MCP and discovery routes only when MCP is enabled.
+
 ## 3.54.0
 
 - Revalidate app-owned tool result references before provider replay and CLI session resume.

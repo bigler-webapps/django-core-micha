@@ -2,6 +2,8 @@
 
 import base64
 import hashlib
+import runpy
+from types import ModuleType
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 import pytest
@@ -14,9 +16,6 @@ from django_core_micha.assistant.models import MCPAccessToken, MCPConnection
 
 
 from django_core_micha.assistant.mcp_urls import well_known_urlpatterns
-
-urlpatterns = [*well_known_urlpatterns(), path("api/", include("django_core_micha.api_urls"))]
-
 
 ISSUER = "https://staging.example.test/api/"
 RESOURCE = "https://staging.example.test/api/mcp/"
@@ -71,7 +70,6 @@ def mcp_setup(settings, monkeypatch):
         calls.append(("write_record",))
         return "written", []
 
-    settings.ROOT_URLCONF = "django_core_micha.assistant.tests.mcp_test_support"
     original_post = APIClient.post
 
     def post(self, path, data=None, format=None, content_type=None, follow=False, **extra):
@@ -94,6 +92,10 @@ def mcp_setup(settings, monkeypatch):
     monkeypatch.setattr("django_core_micha.ai_policy.masking.get_masking_profile",
                         lambda _name: MaskingProfile("public", 1, 1, {}, False))
     settings.DCM_ASSISTANT_MCP_ENABLED = True
+    api_patterns = runpy.run_module("django_core_micha.api_urls")["urlpatterns"]
+    urlconf = ModuleType("mcp_enabled_test_urls")
+    urlconf.urlpatterns = [*well_known_urlpatterns(), path("api/", include(api_patterns))]
+    settings.ROOT_URLCONF = urlconf
     settings.DCM_ASSISTANT_MCP_ISSUER = ISSUER
     settings.DCM_ASSISTANT_MCP_RESOURCE = RESOURCE
     settings.DCM_ASSISTANT_MCP_CONSENT_URL = CONSENT_URL
