@@ -136,3 +136,5 @@ Register row, completion with review line and Part B accuracy, single-line commi
 Scope decisions by the operator 2026-12-01 (coordination session): routes "API und CLI", mechanism "Referenz + Prüf-Hook", invalid result "Platzhalter, weiter". The CLI running-turn cancellation follows from the CLI route and was presented with the Envelope.
 
 Gate #1 approved by the operator 2026-12-02 (chat in the coordination session: "Freigeben, starten").
+
+## Completion
