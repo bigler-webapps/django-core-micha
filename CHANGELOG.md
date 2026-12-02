@@ -15,6 +15,11 @@
 ## 3.52.0
 
 - Add an opt-in HTTPS MCP adapter with OAuth discovery, browser consent, scoped read-action grants and protected output masking. See `docs/design/assistant-mcp.md` for app and browser integration.
+- Close single-use isolated test-management instances: closing revokes adapter-owned access and reports the instance as pending disposal; disposal provides separate completion evidence.
+
+## 3.51.0
+
+- Apply versioned operator chat routes and acknowledge the exact applied route policy revision.
 
 ## 3.50.0
 
