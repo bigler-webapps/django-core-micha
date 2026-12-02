@@ -121,3 +121,5 @@ Register row, completion with review line and Part B accuracy, single-line commi
 ## Gate record
 
 Scope decision by the operator 2026-12-02 (coordination session): "Ja, DCM-Fix für den MCP-Mount als WO", choosing the DCM fix over per-app allowlist entries.
+
+Gate #1 approved by the operator 2026-12-02 (chat in the coordination session: "Freigeben, starten").
