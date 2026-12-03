@@ -8,3 +8,5 @@ class AssistantConfig(AppConfig):
 
     def ready(self):
         from . import audit_config  # noqa: F401
+        from .rotation_confirmation import start_confirmation
+        start_confirmation()

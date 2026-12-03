@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.55.0
+
+- Confirm detector credential rotations from serving processes using the optional runtime challenge.
+
 ## 3.54.1
 
 - Mount MCP and discovery routes only when MCP is enabled.
