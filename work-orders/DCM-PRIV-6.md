@@ -10,7 +10,7 @@ The central PII detector (WM-INF-190) rotates an app's bearer token with an over
 
 Expected outcome: after a rotation `start` and the app's sanctioned reload, a DCM app completes the challenge on its own within the rotation window without user traffic. WM-INF-191 part 2b can then prove the rotation live on Maana staging.
 
-### Delivery contract (the decision for Gate #1)
+### Delivery contract (decided at Gate #1, 2026-12-03: the recommended runtime-file contract)
 
 The detector issues the challenge at rotation `start`. Today the named apply only prints it to the operator. The running app needs it as data.
 
@@ -19,11 +19,9 @@ The detector issues the challenge at rotation `start`. Today the named apply onl
   - `finish` and `recover` remove that line.
   - DCM reads the setting. Each serving process that may call the detector sends one confirmation request after it starts.
   - The infra side of this contract is a webapp-management change and belongs to WM-INF-191 part 2b, not to this work order.
-- **Alternative:**
-  - DCM attaches the configured challenge only to the next ordinary detection request of each process.
-  - This needs no confirmation request. But the rotation then completes only if a real masked chat turn runs inside the 900-second window, so the operator has to trigger one.
+- **Alternative (not chosen):** DCM would attach the challenge only to the next ordinary detection request of each process. The rotation would then complete only if a real masked chat turn ran inside the 900-second window.
 
-### Scope (recommended contract)
+### Scope
 
 - An optional setting, `DCM_ASSISTANT_MASKING_DETECTOR_CHALLENGE`:
   - Absent or empty: the client behaves exactly as today.
@@ -136,3 +134,5 @@ The detector issues the challenge at rotation `start`. Today the named apply onl
 - Report back to: `local_5f03072b-01d2-4786-ae3f-608ba9beded0`.
 
 ## Gate record
+
+Gate #1 approved by the operator 2026-12-03 ("Runtime file (empfohlen)" in session local_5f03072b): the recommended delivery contract. Rotation `start` writes `DCM_ASSISTANT_MASKING_DETECTOR_CHALLENGE` into the protected runtime file, `finish` and `recover` remove it (infra side owned by WM-INF-191 part 2b), and DCM sends one confirmation request per serving process.
