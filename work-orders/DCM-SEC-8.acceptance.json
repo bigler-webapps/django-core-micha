@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "wo": "DCM-SEC-8",
+  "environment": {
+    "mode": "local-stack",
+    "base_url": "http://127.0.0.1:8000",
+    "scope": "backend"
+  },
+  "criteria": [
+    {
+      "id": "DCM-SHEET-01",
+      "type": "T",
+      "scope": "backend",
+      "select": "-k spreadsheet_safe"
+    }
+  ]
+}
