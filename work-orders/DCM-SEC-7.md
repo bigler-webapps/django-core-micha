@@ -121,4 +121,6 @@ Register row via `wo.py`; landing SHAs and the released version in Completion.
 
 ## Gate record
 
+Gate #1 approved by the operator 2026-12-05 (Security chat, button "Orchestrator starten").
+
 ## Completion
