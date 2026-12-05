@@ -125,3 +125,20 @@ Register row via `wo.py`; landing SHAs and the released version in Completion.
 Gate #1 approved by the operator 2026-12-05 (Security chat, button "Orchestrator starten").
 
 ## Completion
+
+Tier 3 · tests: new `spreadsheet_safe` tests plus full dcm backend scope. Implementer codex/gpt-6.1-terra (medium); Orchestrator read the diff against Part A: matches, no scope creep, nothing missing.
+
+- Delivered: `django_core_micha.spreadsheet_safety` with `csv_safe_value` and `write_safe_xlsx_cell` (no openpyxl import at module level), `tests/test_spreadsheet_safety.py` (20 tests), version 3.59.0, CHANGELOG entry. Released version: 3.59.0 (minor).
+- Orchestrator edit before review: moved the module-level `openpyxl` import in the test file into the XLSX test via `pytest.importorskip`, so the CSV and no-openpyxl tests also run on installs without the extra.
+- Tests: full `backend` scope GREEN (2612 listed, 2612 green, 3 skipped, tree 805bf5c+78975e56); `test_declared_dependencies` included. Acceptance DCM-SHEET-01 (T): pass. Note: the dcm `backend` scope needs `.venv-test/Scripts` first on PATH, otherwise the host site-packages dcm is imported (exit 2/4 BLOCKED).
+- pre-existing red: open, `test-management-disposal-proof` scope fails (`test_real_disposal_preserves_other_instance`); it needs the DCM-DX-19 proof-handles file and is unrelated to this diff; not part of the WO's test set.
+- Review round 1 (envelope, regression, duplication, tests, sec_review; terra for four lenses, luna for duplication): 2 raised, 0 accepted. Rejected: (1) envelope, openpyxl truncates strings over 32,767 characters and reads an empty string back as `None` -- both are Excel/openpyxl format properties, not fixable by the helper; (2) sec_review, leading line feed not in the trigger set -- the set is the fixed contract of Part A (four consumer WOs and their tests depend on it), no formula evaluation of a LF-led cell is evidenced; flagged to the Security chat as a possible later minor addition. No code change after the review, so no second round was needed.
+- Part B: accurate.
+
+<!-- acceptance:begin -->
+Acceptance (local-stack, ; derived cause: none)
+
+| ID | Type | Status | Run time | Evidence | Reason |
+|---|---|---|---|---|---|
+| DCM-SHEET-01 | T | pass | 2026-12-05 16:45 | .claude/scratch/acceptance-DCM-SEC-8 @805bf5c+78975e56; scope backend, 20 tests; wall 4.40s; reported test time 0.28s; files/classes: tests.test_spreadsheet_safety 0.28s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup |  |
+<!-- acceptance:end -->

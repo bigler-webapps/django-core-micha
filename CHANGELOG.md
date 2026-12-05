@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.59.0
+
+- Add shared spreadsheet-safe CSV values and literal XLSX cell writing.
+
 ## 3.58.0
 
 - Billing webhooks reject requests when the Stripe webhook secret is missing. Billing system checks require both Stripe secrets outside local and test environments, including when `ENV_TYPE` is unset.
