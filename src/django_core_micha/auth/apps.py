@@ -9,8 +9,12 @@ class CoreAuthConfig(AppConfig):
         import django_core_micha.auth.signals
         from django.apps import apps as django_apps
         from django_core_micha.auth.admin_login import secure_default_admin_site
+        from django_core_micha.auth.drf_throttle_identity import (
+            install_stock_throttle_identity,
+        )
 
         secure_default_admin_site()
+        install_stock_throttle_identity()
         if django_apps.is_installed("allauth.mfa"):
             from django_core_micha.auth.signals import connect_mfa_signals
             connect_mfa_signals()

@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.56.0
+
+- Behaviour change for consumers: DRF throttles that use the stock `BaseThrottle.get_ident` (`AnonRateThrottle`, `UserRateThrottle` for anonymous requests, `ScopedRateThrottle`, own `SimpleRateThrottle` subclasses) now identify the client by `resolve_client_ip` (`CF-Connecting-IP`, else `REMOTE_ADDR`) instead of the sender-controlled `X-Forwarded-For`. `CoreAuthConfig.ready()` applies this process-wide, so apps need only the pin bump: no settings, middleware or throttle-class edits. Throttles that override `get_ident` keep their own identity; rates and scopes are unchanged.
+
 ## 3.55.0
 
 - Confirm detector credential rotations from serving processes using the optional runtime challenge.

@@ -132,3 +132,18 @@ Row to `done` with the review line and landing SHAs; minor release (version bump
 Gate #1 approved by the operator 2026-12-05 (Security chat, button "Orchestrator starten").
 
 ## Completion
+
+Landed as 3.56.0. `CoreAuthConfig.ready()` calls `install_stock_throttle_identity()` (new `auth/drf_throttle_identity.py`): idempotent, skipped when `rest_framework` is not importable, replaces `BaseThrottle.get_ident` with `resolve_client_ip(request) or "unknown"` (the DCM-SEC-4 identity, unchanged). In DRF 3.18.3 `SimpleRateThrottle` does not define its own `get_ident`, so `AnonRateThrottle`, anonymous `UserRateThrottle`, `ScopedRateThrottle` and own `SimpleRateThrottle` subclasses inherit the patched method; a class defining `get_ident` (dcm `Core*` mixin, app overrides) keeps it. No settings, middleware or consumer edits.
+
+Implementer: codex/gpt-5.6-terra effort medium (RAN line from `run-worker.py`; banner confirmed), 3 tests written and run once. Release note and version bump by the Orchestrator.
+
+Tests (Orchestrator, `tests.py --scope backend`, repo `.venv-test` first on PATH): new `tests/test_drf_stock_throttle_identity.py` 3 passed; `tests/test_client_ip.py` 19 passed unchanged; full backend scope GREEN 2522/2522, 0 red, 3 skipped (full run because the hook is process-wide, not scoped).
+
+Envelope pass (Orchestrator): (1) the diff delivers Part A (stock classes bucket by `resolve_client_ip`, XFF rotation does not reset, `REMOTE_ADDR` fallback, own `get_ident` kept, CHANGELOG names the change and pin-bump-only); (2) nothing beyond Part A, rates, scopes, resolver rules, audit helper and allauth adapter untouched; (3) nothing missing. Security pass: the patch reaches only classes inheriting `BaseThrottle.get_ident`; key-, body- and user-keyed throttles that override `get_ident` or build their key elsewhere are unaffected; identity is exactly `resolve_client_ip`.
+
+Review round 1 (also the closing pass, no fixes followed): codex/gpt-5.6-terra envelope, regression, tests, sec_review; codex/gpt-6-luna duplication. 2 raised after dedup, 0 accepted, carried: 0.
+- envelope blocker + regression defect (same finding): "`SimpleRateThrottle` defines its own `get_ident`, so the `BaseThrottle` patch does not reach the stock classes". Rejected: false for the installed DRF 3.18.3 (`rest_framework/throttling.py` defines `get_ident` only at line 23 in `BaseThrottle`), and the new tests fail without the patch and pass with it. Risk noted: a future DRF that adds the override to `SimpleRateThrottle` would be caught by the same tests on that dependency bump.
+- sec_review defect: `CF-Connecting-IP` is trusted without proving the request came through Cloudflare. Rejected as out of scope: it is the DCM-SEC-4 resolver rule this WO must not change (non-goal, Operator decision 2), network exposure is WM-SEC-37 and the tailnet S260 (see Risks).
+- duplication, tests: no findings.
+
+pre-existing red: none. Part B: accurate.
