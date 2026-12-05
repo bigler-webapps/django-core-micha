@@ -479,11 +479,14 @@ def contract_withdraw(request,reference):
 @csrf_exempt
 @require_http_methods(["POST"])
 def webhook(request):
+    secret=getattr(settings,"STRIPE_WEBHOOK_SECRET","")
+    if not secret:
+        return HttpResponse(status=400)
     try:
         from .stripe_service import _stripe
         stripe=_stripe()
         event=stripe.Webhook.construct_event(request.body,request.headers.get("Stripe-Signature",""),
-            getattr(settings,"STRIPE_WEBHOOK_SECRET",""))
+            secret)
     except Exception:
         return HttpResponse(status=400)
     event_id=getattr(event,"id",None) or (event.get("id") if isinstance(event,dict) else None)

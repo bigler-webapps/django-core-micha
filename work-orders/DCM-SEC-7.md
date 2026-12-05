@@ -124,3 +124,19 @@ Register row via `wo.py`; landing SHAs and the released version in Completion.
 Gate #1 approved by the operator 2026-12-05 (Security chat, button "Orchestrator starten").
 
 ## Completion
+
+Tier 3 · tests: billing suite via full backend scope (`tests.py --scope backend`, 2592 tests green on the final tree; first full run 2591 green and 1 red, see below).
+
+Built as specified. `billing/views.py` `webhook` returns 400 with an empty body before `_stripe()` or signature verification when `STRIPE_WEBHOOK_SECRET` is empty or unset. `billing/apps.py` `billing_config_check` adds `dcm_billing.E003` (webhook secret) and `dcm_billing.E004` (`STRIPE_SECRET_KEY`) when `ENV_TYPE` is not `local`/`test` (unset counts as non-local). Release 3.58.0 (`pyproject.toml`, `CHANGELOG.md`). New tests: `billing/tests/test_stripe_secret_guards.py` (empty-key signature rejected without writes, both empty and unset; configured secret accepts a signed event; both checks over production/staging/unset/local/test, empty and unset; configured secrets raise no error).
+
+Implementer: codex/gpt-6.1-terra, level medium (RESULT: DONE, 22 tests passed in its sandbox). Fix dispatch: codex/gpt-6.1-terra medium, two tests-lens defects (configured-secret acceptance case, configured-secrets no-error case).
+
+Envelope self-pass: (1) the diff does what Part A asks; (2) nothing beyond it (no event handling, idempotency, checkout or consumer changes); (3) nothing missing: webhook test, system-check tests, CHANGELOG and version present.
+
+Review: round 1 and closing round 2, lenses envelope, regression, duplication, tests, sec_review (hosted OpenAI: envelope/regression/tests/sec_review gpt-6.1-terra, duplication gpt-6-luna). 3 raised (all tests lens), 2 accepted and fixed (round 1), 1 rejected (round 2: invalid-signature rejection with a configured secret is already covered by `test_stripe_chunk_b.py::test_webhook_rejects_bad_signature_and_replay_is_idempotent`). Carried: 0. No security, regression, envelope or duplication findings in either round.
+
+Pre-existing/related red: the existing `test_withdrawal_refund_event.py::test_replayed_webhook_event_id_completes_once` mocks signature verification and relied on the empty secret being accepted; it failed with 400 after the change. Fixed by setting `STRIPE_WEBHOOK_SECRET` in that test's `override_settings` (one line, test only, found by the full backend run after the closing review). Self-check of that edit: it only supplies the now-required setting, verification stays mocked, no assertion changed; the test and its two siblings pass on the final tree (rerun with `--select`, gate GREEN 2592/2592). It joins the landing without a further review round (WS-GOV-194).
+
+Operator-relevant note: maana and every other consumer with `django_core_micha.billing` installed need both Stripe secrets (or `ENV_TYPE` local/test) in every environment once they bump to 3.58.0; a consumer's own tests that post to the webhook with mocked verification must set `STRIPE_WEBHOOK_SECRET`.
+
+Part B: accurate.

@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.58.0
+
+- Billing webhooks reject requests when the Stripe webhook secret is missing. Billing system checks require both Stripe secrets outside local and test environments, including when `ENV_TYPE` is unset.
+
 ## 3.57.0
 
 - Additive: managed AI policy accepts operator route contract v2 next to v1. A v2 route is `{source_id, model_id, provider, family}` and may name a configured source that is not the ordinary row of that provider and family; the ordinary policy and default stay separate. The enrollment GET advertises `X-DCM-Operator-Route-Versions: 1,2`, a v2 revision is acknowledged with `operator_contract_version: 2` only after commit, and `operator_chat_route()` also returns `model_id`. v1 behaviour is unchanged. Recovery: to remove an active override, publish `route: null` and verify the disabled revision is applied in every replica before reintroducing consumers that only know v1.

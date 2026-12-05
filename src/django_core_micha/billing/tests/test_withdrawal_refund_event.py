@@ -239,7 +239,7 @@ def test_replayed_webhook_event_id_completes_once(monkeypatch, django_capture_on
         Subscription=SimpleNamespace(cancel=lambda sid: {"id": sid}))
     monkeypatch.setattr("django_core_micha.billing.stripe_service._stripe", lambda: stripe)
     request = RequestFactory().post("/stripe/webhook/", data=b"{}", content_type="application/json")
-    with override_settings(DCM_BILLING_APP="app"), django_capture_on_commit_callbacks(execute=True):
+    with override_settings(DCM_BILLING_APP="app", STRIPE_WEBHOOK_SECRET="whsec_test"), django_capture_on_commit_callbacks(execute=True):
         assert webhook(request).status_code == 200
         assert webhook(request).status_code == 200
     p.refresh_from_db()
