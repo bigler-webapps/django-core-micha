@@ -16,6 +16,7 @@ PROVIDER_FAMILIES = {
 DRIVER_PROVIDERS = {"openai_api": "openai", "anthropic_api": "claude", "claude_cli": "claude"}
 FAMILY_CAPABILITIES = {"chat", "completion", "extraction", "code_execution"}
 EFFORTS = {"low", "medium", "high", "max"}
+OPERATOR_CONTRACT_VERSIONS = {1, 2}
 
 
 class PolicyError(ValueError):
@@ -188,22 +189,33 @@ def validate_policy(value, *, expected_app_id=None, expected_environment=None):
         raise PolicyError("invalid_policy")
     families, default_provider, default_family = _validate_families(value, clean)
     # Wire contract: operator_route is absent for legacy revisions; otherwise it
-    # is {"contract_version": 1, "route": null | {"source_id", "provider", "family"}}.
+    # Version 2 adds a model_id and permits a separately configured source.
     operator_route = value.get("operator_route")
     if "operator_route" in value:
         if (not isinstance(operator_route, dict) or set(operator_route) != {"contract_version", "route"}
-                or type(operator_route["contract_version"]) is not int or operator_route["contract_version"] != 1):
+                or type(operator_route["contract_version"]) is not int or operator_route["contract_version"] not in OPERATOR_CONTRACT_VERSIONS):
             raise PolicyError("invalid_operator_contract")
+        version = operator_route["contract_version"]
         route = operator_route["route"]
         if route is not None:
-            if (not isinstance(route, dict) or set(route) != {"source_id", "provider", "family"}
+            keys = {"source_id", "provider", "family"} | ({"model_id"} if version == 2 else set())
+            if (not isinstance(route, dict) or set(route) != keys
                     or not all(isinstance(route[k], str) for k in route)
-                    or not any(row["source_id"] == route["source_id"] and row["provider"] == route["provider"]
+                    or not any((version == 2 or row["source_id"] == route["source_id"]) and row["provider"] == route["provider"]
                                and row["family"] == route["family"] and "chat" in row["capabilities"]
                                for row in families)):
                 raise PolicyError("invalid_operator_route")
+            if version == 2:
+                configured = getattr(settings, "DCM_AI_POLICY_SOURCES",
+                                     getattr(settings, "DCM_AI_POLICY_SOURCE_CREDENTIALS", {})) or {}
+                config = configured.get(route["source_id"]) if isinstance(configured, dict) else None
+                if (not route["source_id"].strip() or not route["model_id"].strip()
+                        or route["model_id"] not in clean.get(route["source_id"], ())
+                        or not isinstance(config, dict) or DRIVER_PROVIDERS.get(config.get("driver")) != route["provider"]
+                        or config.get("enabled", True) is False or config.get("eligible", True) is False):
+                    raise PolicyError("invalid_operator_route")
             route = dict(route)
-        operator_route = {"contract_version": 1, "route": route}
+        operator_route = {"contract_version": version, "route": route}
     verification = value.get("verified_execution", [])
     if not isinstance(verification, list):
         raise PolicyError("invalid_policy")

@@ -43,6 +43,7 @@ class AssistantTurn(models.Model):
     source_id = models.CharField(max_length=192, blank=True, default="")
     provider = models.CharField(max_length=16, blank=True, default="")
     family = models.CharField(max_length=16, blank=True, default="")
+    operator_route_required = models.BooleanField(default=False)
     provider_started = models.BooleanField(default=False)
     usage_reported = models.BooleanField(default=False)
     billing_source = models.CharField(max_length=24, default="deployment")

@@ -26,7 +26,7 @@ class CompletionResult:
 
 async def acomplete(user, *, prompt, system="", entry=None, source=None, driver=None, model=None,
                     provider=None, family=None, effort=None, purpose="completion", response_schema=None,
-                    reference=""):
+                    reference="", resolved=None):
     from .disclosure import DisclosureSession, contains_protected
     protected = contains_protected(prompt) or contains_protected(system)
     if not protected and (not isinstance(prompt, str) or not prompt.strip()): raise DriverError("invalid_output")
@@ -35,12 +35,13 @@ async def acomplete(user, *, prompt, system="", entry=None, source=None, driver=
     if response_schema is not None and not check_schema(response_schema): raise DriverError("invalid_schema")
     source_id = ""
     if policy_enabled():
-        try:
-            resolved = await sync_to_async(resolve_workload)(user, rows=entries(), entry=entry,
-                source=source, driver=driver, model=model, provider=provider, family=family,
-                effort=effort, workload="extraction" if purpose == "extraction" else "completion", eligible=entry_usable)
-        except ValueError as exc:
-            raise DriverError(getattr(exc, "code", str(exc))) from exc
+        if resolved is None:
+            try:
+                resolved = await sync_to_async(resolve_workload)(user, rows=entries(), entry=entry,
+                    source=source, driver=driver, model=model, provider=provider, family=family,
+                    effort=effort, workload="extraction" if purpose == "extraction" else "completion", eligible=entry_usable)
+            except ValueError as exc:
+                raise DriverError(getattr(exc, "code", str(exc))) from exc
         driver, model, effort = resolved.driver, resolved.model, resolved.effort
         source_id, credential = resolved.source_id, resolved.credential
     else:

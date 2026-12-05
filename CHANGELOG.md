@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.57.0
+
+- Additive: managed AI policy accepts operator route contract v2 next to v1. A v2 route is `{source_id, model_id, provider, family}` and may name a configured source that is not the ordinary row of that provider and family; the ordinary policy and default stay separate. The enrollment GET advertises `X-DCM-Operator-Route-Versions: 1,2`, a v2 revision is acknowledged with `operator_contract_version: 2` only after commit, and `operator_chat_route()` also returns `model_id`. v1 behaviour is unchanged. Recovery: to remove an active override, publish `route: null` and verify the disabled revision is applied in every replica before reintroducing consumers that only know v1.
+- Additive: opt-in shared Assistant dispatch hook `DCM_ASSISTANT_OPERATOR_ROUTE(chat, user)` returning `None` or `OperatorRouteGrant(revision, required=True)`. A granted turn runs on the applied operator route, is rechecked before each provider round, and a required route that is missing, stale, revoked or unavailable fails with `operator_route_unavailable` instead of using any other provider. Summaries of a routed chat run on the same route. Apps without the hook keep the existing behaviour. Migration `0018_operator_route_grant` adds one boolean to `AssistantTurn` and is backward compatible.
+
 ## 3.56.0
 
 - Behaviour change for consumers: DRF throttles that use the stock `BaseThrottle.get_ident` (`AnonRateThrottle`, `UserRateThrottle` for anonymous requests, `ScopedRateThrottle`, own `SimpleRateThrottle` subclasses) now identify the client by `resolve_client_ip` (`CF-Connecting-IP`, else `REMOTE_ADDR`) instead of the sender-controlled `X-Forwarded-For`. `CoreAuthConfig.ready()` applies this process-wide, so apps need only the pin bump: no settings, middleware or throttle-class edits. Throttles that override `get_ident` keep their own identity; rates and scopes are unchanged.

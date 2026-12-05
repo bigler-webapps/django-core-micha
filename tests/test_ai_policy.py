@@ -138,7 +138,7 @@ def test_operator_route_round_trip_and_validation(managed_settings):
         bad["operator_route"]["route"]["source_id"] = "acct-b"
         with pytest.raises(PolicyError, match="invalid_operator_route"):
             apply_policy(bad)
-        bad["operator_route"]["contract_version"] = 2
+        bad["operator_route"]["contract_version"] = 3
         with pytest.raises(PolicyError, match="invalid_operator_contract"):
             apply_policy(bad)
         with pytest.raises(PolicyError, match="policy_target_mismatch"):

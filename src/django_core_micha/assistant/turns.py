@@ -29,6 +29,7 @@ from .models import AssistantChat, AssistantSummary, AssistantTurn
 from django_core_micha.ai_policy.policy import current_policy, policy_enabled, refresh_policy
 from django_core_micha.ai_policy.resolver import (family_identity_for_route, resolve_workload,
     source_id as row_source_id)
+from .operator_route import (OperatorRouteUnavailable, operator_resolution, recheck_operator_turn)
 
 log = logging.getLogger(__name__)
 TITLE_DEFAULT = AssistantChat._meta.get_field("title").default
@@ -66,6 +67,12 @@ def _start(chat_id, user_id, message):
     return turn
 
 def _select_managed_turn(chat, user):
+    try:
+        resolved, grant = operator_resolution(chat, user, effort=chat.selected_effort)
+        if resolved is not None:
+            return resolved, grant
+    except OperatorRouteUnavailable as exc:
+        raise DriverError("operator_route_unavailable") from exc
     state = current_policy()
     if state and state.families:
         try:
@@ -73,15 +80,15 @@ def _select_managed_turn(chat, user):
                 if not any(item["provider"] == chat.selected_provider and item["family"] == chat.selected_family
                            for item in state.families):
                     return resolve_workload(user, rows=entries(), workload="chat", refresh=False,
-                                            eligible=entry_usable)
+                                            eligible=entry_usable), None
                 return resolve_workload(user, rows=entries(), provider=chat.selected_provider,
                     family=chat.selected_family, effort=chat.selected_effort, workload="chat", refresh=False,
-                    eligible=entry_usable)
+                    eligible=entry_usable), None
             if chat.selected_model or chat.selected_driver or chat.selected_source_id:
                 return resolve_workload(user, rows=entries(), source=chat.selected_source_id or None,
                     driver=chat.selected_driver or None, model=chat.selected_model,
-                    effort=chat.selected_effort, workload="chat", refresh=False, eligible=entry_usable)
-            return resolve_workload(user, rows=entries(), workload="chat", refresh=False, eligible=entry_usable)
+                    effort=chat.selected_effort, workload="chat", refresh=False, eligible=entry_usable), None
+            return resolve_workload(user, rows=entries(), workload="chat", refresh=False, eligible=entry_usable), None
         except ValueError as exc:
             raise DriverError("unavailable") from exc
     selector = {"source": chat.selected_source_id or None, "driver": chat.selected_driver or None,
@@ -89,16 +96,22 @@ def _select_managed_turn(chat, user):
     if any(selector.values()):
         try:
             return resolve_workload(user, rows=entries(), effort=chat.selected_effort, refresh=False,
-                                    eligible=entry_usable, **selector)
+                                    eligible=entry_usable, **selector), None
         except ValueError:
             pass
     try:
-        return resolve_workload(user, rows=entries(), refresh=False, eligible=entry_usable)
+        return resolve_workload(user, rows=entries(), refresh=False, eligible=entry_usable), None
     except ValueError as exc:
         raise DriverError("unavailable") from exc
 
 
 def _recheck_managed_turn(turn, user):
+    try:
+        operator = recheck_operator_turn(turn, user)
+        if operator is not None:
+            return operator
+    except OperatorRouteUnavailable as exc:
+        raise DriverError("operator_route_unavailable") from exc
     try:
         if turn.provider and turn.family:
             return resolve_workload(user, rows=entries(), provider=turn.provider, family=turn.family,
@@ -123,8 +136,9 @@ def _create_turn(chat_id, user_id, message):
             if not can_view_chat(user, chat): raise AccessLost()
 
             if chat.archived_at: raise DriverError("archived")
+            grant = None
             if policy_enabled():
-                resolved = _select_managed_turn(chat, user)
+                resolved, grant = _select_managed_turn(chat, user)
                 selection = resolved.driver, resolved.model, resolved.effort, resolved.source_id
                 previous = (chat.selected_driver, chat.selected_model, chat.selected_effort, chat.selected_source_id,
                             chat.selected_provider, chat.selected_family)
@@ -158,6 +172,7 @@ def _create_turn(chat_id, user_id, message):
                 source_id=chat.selected_source_id if policy_enabled() else "",
                 provider=chat.selected_provider if policy_enabled() else "",
                 family=chat.selected_family if policy_enabled() else "",
+                operator_route_required=bool(grant and grant.required),
                 heartbeat_at=timezone.now())
     except IntegrityError as exc:
         raise DriverError("turn_active") from exc
@@ -320,7 +335,16 @@ async def _summarize_if_needed(chat, user, message, turn=None):
     prompt = "<<<CONVERSATION DATA>>>\n" + "\n\n".join(transcript).replace("<<<", "<< <").replace(">>>", "> >>") + "\n<<<END CONVERSATION DATA>>>"
     entry = f"{chat.selected_source_id or chat.selected_driver}:{chat.selected_model}"
     family_choice = bool(policy_enabled() and (chat.selected_provider and chat.selected_family))
-    if family_choice:
+    operator = None
+    if turn is not None and policy_enabled():
+        try:
+            operator = await sync_to_async(recheck_operator_turn)(turn, user)
+        except OperatorRouteUnavailable:
+            return None
+    if operator is not None:
+        configured = operator
+        family_choice = True
+    elif family_choice:
         try:
             configured = await sync_to_async(resolve_workload)(user, rows=entries(),
                 provider=chat.selected_provider, family=chat.selected_family,
@@ -333,7 +357,8 @@ async def _summarize_if_needed(chat, user, message, turn=None):
     effort = "low" if "low" in configured_efforts else (configured_efforts or ["low"])[0]
     summary_reference = f"summary:{chat.pk}:{cutoff}"
     try:
-        call = {"provider":chat.selected_provider, "family":chat.selected_family} if family_choice else {"entry":entry}
+        call = ({"resolved": operator} if operator is not None else
+                {"provider":chat.selected_provider, "family":chat.selected_family} if family_choice else {"entry":entry})
         result = await acomplete(user, prompt=prompt, system=system_text, **call, effort=effort,
             purpose="summary", reference=summary_reference)
         from django_core_micha.ai_prices import price_usage
@@ -677,6 +702,11 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
         execution_deadline = asyncio.get_running_loop().time() + execution.max_execution_seconds if execution else None
         async def collect_round(call_kwargs):
             nonlocal usage, session_id, saw_init, last_context_tokens, usage_reported, usage_incomplete, usage_rounds
+            if usage_rounds and policy_enabled():
+                latest = await sync_to_async(_recheck_managed_turn)(turn, user)
+                if latest.driver != turn.driver or latest.source_id != turn.source_id or latest.model != turn.model:
+                    raise DriverError("operator_route_unavailable" if turn.operator_route_required else "unavailable")
+                call_kwargs["credential"] = latest.credential
             if usage_rounds and not usage_reported:
                 usage_incomplete = True
             usage_rounds += 1

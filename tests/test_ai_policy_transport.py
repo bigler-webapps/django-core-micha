@@ -48,6 +48,6 @@ def test_versioned_wire_fields_and_legacy_ack():
         transport.get()
         transport.applied(4294967299, operator_contract_version=1, masking_revision=3)
         transport.applied(4)
-    assert opener.requests[0].get_header("X-dcm-operator-route-versions") == "1"
+    assert opener.requests[0].get_header("X-dcm-operator-route-versions") == "1,2"
     assert json.loads(opener.requests[1].data) == {"revision": 4294967299, "operator_contract_version": 1, "masking_revision": 3}
     assert json.loads(opener.requests[2].data) == {"revision": 4}

@@ -1,6 +1,6 @@
 """Small, bounded enrollment transport with an injectable test seam.
 
-The authenticated GET advertises ``X-DCM-Operator-Route-Versions: 1``.
+The authenticated GET advertises ``X-DCM-Operator-Route-Versions: 1,2``.
 Versioned policies carry ``operator_route`` as documented in policy.py.  Their
 applied POST contains the opaque integer ``revision`` and integer
 ``operator_contract_version``; optional ``masking_revision`` is independent.
@@ -34,7 +34,7 @@ class EnrollmentTransport:
         request = urllib.request.Request(self._url(path), data=data, method=method,
             headers={"Authorization": f"Bearer {credential}", "Accept": "application/json",
                      "User-Agent": "django-core-micha/ai-policy",
-                     "X-DCM-Operator-Route-Versions": "1",
+                     "X-DCM-Operator-Route-Versions": "1,2",
                      **({"Content-Type": "application/json"} if data is not None else {})})
         try:
             with self.opener.open(request, timeout=self.timeout) as response:
