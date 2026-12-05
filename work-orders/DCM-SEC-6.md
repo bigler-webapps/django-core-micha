@@ -129,4 +129,6 @@ Row to `done` with the review line and landing SHAs; minor release (version bump
 
 ## Gate record
 
+Gate #1 approved by the operator 2026-12-05 (Security chat, button "Orchestrator starten").
+
 ## Completion
