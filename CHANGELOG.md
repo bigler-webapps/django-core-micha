@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.60.0
+
+- Additive: in-stack scheduler, started as its own service with `python -m django_core_micha.scheduler` (no `INSTALLED_APPS` entry, no migration, inert until a stack runs it). It runs only the commands the app lists in its Django setting `SCHEDULED_COMMANDS`, e.g. `["send_digest", "poll_mailbox@15m"]` (`name` daily at 04:00 UTC, `name@<N>m` every N minutes, N at least 5 and dividing 1440); a malformed setting runs nothing and reports `config_invalid`. One PostgreSQL advisory lock per `SCHEDULER_APP_NAME` keeps replicas and overlapping redeploys from running a command twice, and a slot is recorded as started before its command runs, so a slot runs at most once even if the holder dies mid-run (the heartbeat then stays failed until the next slot succeeds). After an outage only the current slot runs, once, late; a new command waits for its next slot. It writes one heartbeat `scheduled-<app>.json` (result_version 1) to `SCHEDULER_STATE_DIR`, worst latest result over the commands, refreshed every 30 seconds.
+
 ## 3.59.0
 
 - Add shared spreadsheet-safe CSV values and literal XLSX cell writing.
