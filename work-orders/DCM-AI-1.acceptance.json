@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "wo": "DCM-AI-1",
+  "environment": {
+    "mode": "local-stack",
+    "base_url": "http://127.0.0.1:8000",
+    "scope": "backend"
+  },
+  "actors": {},
+  "criteria": [
+    {
+      "id": "DCM-AI-1-T1",
+      "type": "T",
+      "scope": "backend",
+      "select": "tests/test_extraction.py"
+    },
+    {
+      "id": "DCM-AI-1-T2",
+      "type": "T",
+      "scope": "backend",
+      "select": "tests/test_extraction.py"
+    }
+  ]
+}

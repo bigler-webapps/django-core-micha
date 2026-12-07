@@ -16,7 +16,7 @@ older work is in `git log`.
 | `DX-*` | Developer/test environment ergonomics (test-DB isolation, local run patterns). **Repo-local:** `ui-core-micha` has its own unrelated `DX-*` series (dev harness), so always qualify the repo when referencing a `DX-n` across repos. |
 | `ACT-*` | Shared user-activity domain (generic scope, ping/query endpoints, `ActivityPolicy` hook) — `ui-core-micha` CHART-2 and jg-ferien's own `ACT-*` series consume this. |
 | `BILL-*` | Shared subscriptions and AI tokens (Stripe Managed Payments, `billing.yaml`, token ledger, AI cost records); `ui-core-micha` `BILL-*` rows are its UI side |
-| `AI-*` | Shared LLM document-extraction capability (spend cap, input preparation, payload salvage, schema contract, provider drivers). `reimbursements` is the first consumer and `jg-ferien` the second; `survey_app`'s CLI assistant is deliberately **not** a consumer. |
+| `DCM-AI-*` (legacy `AI-*`) | Shared LLM document-extraction capability (spend cap, input preparation, payload salvage, schema contract, provider drivers). `reimbursements` is the first consumer and `jg-ferien` the second; `survey_app`'s CLI assistant is deliberately **not** a consumer. |
 | `RCPT-*` | Shared receipt recognition on top of `extraction` (schema, normalisers, consent, accounts hook, REST reading). Consumers: reimbursements, spesix, bigler-consult. |
 | `CHAT-*` | Shared AI chat core: persistent chats with a language model, model drivers, read-only tools, transport contract. maana is the template, `cockpit` the first consumer. Distinct from `AI-*` (one-shot document extraction) and `MSG-*` (human-to-human messaging). |
 | `DEPS-*` | Third-party dependency compatibility (Django/runtime version pins and the settings-level fallout of moving them). |
