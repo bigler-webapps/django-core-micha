@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "wo": "DCM-BILL-17",
+  "environment": {
+    "mode": "local-stack",
+    "base_url": "http://127.0.0.1:8000",
+    "scope": "backend"
+  },
+  "criteria": [
+    {
+      "id": "DCM-BILL-17-T01",
+      "type": "T",
+      "scope": "backend",
+      "select": "src/django_core_micha/billing/tests/test_stripe_secret_guards.py"
+    }
+  ]
+}
