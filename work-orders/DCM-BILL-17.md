@@ -119,4 +119,6 @@ Register row via `wo.py`; landing SHAs and the released version in Completion.
 
 ## Gate record
 
+Gate #1 approved by the operator 2026-12-08 (chat reply "Übergeben" to the handover question in the jg Expertenchat; covers the config-derived condition, the patch release and the accepted risk).
+
 ## Completion
