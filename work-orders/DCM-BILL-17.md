@@ -122,3 +122,20 @@ Register row via `wo.py`; landing SHAs and the released version in Completion.
 Gate #1 approved by the operator 2026-12-08 (chat reply "Übergeben" to the handover question in the jg Expertenchat; covers the config-derived condition, the patch release and the accepted risk).
 
 ## Completion
+
+- Implemented by codex/gpt-6.1-terra (medium); `billing_config_check` requires E003/E004 outside local/test only when the config loads and has an available plan, or when it cannot load. Patch 3.60.1, CHANGELOG entry. Webhook, E001/E002, `billing.yaml` validation untouched.
+- Own diff pass (Part A): does what asked; nothing beyond; nothing missing. Note: a `continuation` plan cannot carry `available` and counts as available, so a config with a continuation plan keeps secrets mandatory (fail-closed).
+- Review: round 1 and closing round 2 (envelope, regression, duplication, tests, sec_review). Raised 3, accepted 2 (both `tests` defects: mixed available/unavailable plan test and exact E003/E004 set assertion, fixed by the Orchestrator directly, test-only, covered by round 2). Rejected: regression finding (all plans unavailable while subscriptions exist drops the check) is the risk Part A records and the operator accepted; the webhook still rejects an empty secret. Carried: 0.
+- Tests: scoped guard file 48 passed; full backend scope GREEN 2695/2695 (tree c79750b+9957943f). Acceptance DCM-BILL-17-T01: pass.
+- Note for the run: tests need the repo `.venv-test/Scripts` first on PATH; without it the global dcm shadows the checkout and 21 tests fail spuriously.
+- Pre-existing red: none. Part B: accurate.
+- Release: published from `main` by the normal dcm patch flow after landing; version 3.60.1 (recorded below when confirmed).
+
+
+<!-- acceptance:begin -->
+Acceptance (local-stack, ; derived cause: none)
+
+| ID | Type | Status | Run time | Evidence | Reason |
+|---|---|---|---|---|---|
+| DCM-BILL-17-T01 | T | pass | 2026-12-08 09:54 | .claude/scratch/acceptance-DCM-BILL-17 @c79750b+9957943f; scope backend, 48 tests; wall 8.64s; reported test time 6.53s; files/classes: src.django_core_micha.billing.tests.test_stripe_secret_guards 6.53s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup |  |
+<!-- acceptance:end -->
