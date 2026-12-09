@@ -95,6 +95,10 @@ def test_anthropic_modality_content_has_no_cache_directive(mode):
 @pytest.mark.parametrize("usage,expected_cost,expected_cents", [
     ({"input_tokens": 200, "output_tokens": 200, "cache_read_input_tokens": 800}, 3840, 1),
     ({"input_tokens": 200, "output_tokens": 200, "cache_creation_input_tokens": 800}, 6600, 1),
+    # Large cache volumes: the cache-specific rates (0.03 / 0.375 cents per 1K) differ from the
+    # default input-rate fallback (0.3), so a missing provider_cache_rates changes the cents.
+    ({"input_tokens": 200, "output_tokens": 200, "cache_read_input_tokens": 100000}, 33600, 4),
+    ({"input_tokens": 200, "output_tokens": 200, "cache_creation_input_tokens": 100000}, 378600, 38),
     (None, None, 0),
 ])
 @override_settings(AI_COST_LIMIT_ENABLED=True, AI_DAILY_COST_LIMIT_CENTS=100,

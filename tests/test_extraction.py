@@ -721,6 +721,21 @@ def test_openai_driver_falls_back_to_second_purpose_on_upload_rejection():
     assert client.files.create_calls == ["user_data", "assistants"]
 
 
+def test_openai_prefix_survives_upload_purpose_fallback():
+    prefix = "Caller supplied stable context"
+    client = _openai_client(files=_RecordingFiles(purpose_sequence={"user_data"}))
+    request = replace(_request(upload_mime="application/pdf"), cacheable_prefix=prefix)
+    result = openai_driver.extract(request, api_key="key", model="model", client=client)
+    call = client.responses.calls[0]
+    content = call["input"][0]["content"]
+    assert client.files.create_calls == ["user_data", "assistants"]
+    assert content[0]["text"] == prefix
+    assert any(block.get("file_id") == client.files.file_id for block in content[1:])
+    assert call["text"]["format"]["schema"] == request.schema
+    assert json.loads(result.raw_text)["name"] == "Ada"
+    assert len(client.responses.calls) == 1
+
+
 def test_anthropic_driver_uploads_pdf_as_document_block_via_beta_messages():
     client = _anthropic_client()
     anthropic_driver.extract(
