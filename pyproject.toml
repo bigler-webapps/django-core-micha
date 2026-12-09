@@ -20,7 +20,7 @@ dependencies = [
     "djangorestframework",
     "channels",
     "channels_redis",
-    "cryptography>=42.0.8",
+    "cryptography>=51.0.0",
     "django-allauth[mfa,socialaccount]",
     "redis",
     "whitenoise",
