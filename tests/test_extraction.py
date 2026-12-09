@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import threading
 import time
+from dataclasses import replace
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from types import SimpleNamespace
@@ -20,6 +21,7 @@ from django_core_micha.extraction.cost_guard import (
     _cache_key,
     _cache_key_for_day,
     _read_counter,
+    _reservation_estimate,
     _reservation_buckets,
     _reservation_key,
     _today_key,
@@ -292,6 +294,14 @@ def test_estimate_claude_model_uses_own_list_price():
     assert estimate_cost_cents(
         model="claude-sonnet-5", input_tokens=1000, output_tokens=1000
     ) == 2
+    assert estimate_cost_cents(
+        model="claude-sonnet-5", input_tokens=0, output_tokens=0,
+        cache_read_tokens=10_000, provider_cache_rates=True,
+    ) == 1
+    assert estimate_cost_cents(
+        model="claude-sonnet-5", input_tokens=0, output_tokens=0,
+        cache_write_tokens=10_000, provider_cache_rates=True,
+    ) == 4
 
 
 def test_estimate_gpt_6_luna_uses_table_rates():
@@ -499,6 +509,101 @@ def test_anthropic_driver_maps_normalized_request_fields_and_explicit_thinking()
             "data": image["source"]["data"],
         },
     }
+
+
+@pytest.mark.parametrize("prefix", ["", "  ", 42])
+def test_prefix_requires_nonempty_text(prefix):
+    with pytest.raises(ValueError, match="cacheable_prefix"):
+        replace(_request(), cacheable_prefix=prefix)
+
+
+@pytest.mark.parametrize("provider", ["openai", "anthropic"])
+@pytest.mark.parametrize("mode", ["text", "image", "upload"])
+def test_prefix_precedes_dynamic_content_and_preserves_schema(provider, mode):
+    prefix = f"Caller supplied stable context for {provider}"
+    request = replace(_request(image=mode == "image", upload_mime="application/pdf" if mode == "upload" else None),
+                      cacheable_prefix=prefix)
+    client = _openai_client() if provider == "openai" else _anthropic_client()
+    driver = openai_driver if provider == "openai" else anthropic_driver
+    result = driver.extract(request, api_key="key", model="model", client=client)
+    endpoint = client.responses if provider == "openai" else (client.beta.messages if mode == "upload" else client.messages)
+    call = endpoint.calls[0]
+    content = call["input"][0]["content"] if provider == "openai" else call["messages"][0]["content"]
+    assert content[0]["text"] == prefix
+    assert any("Read this document." in block.get("text", "") for block in content[1:])
+    if provider == "anthropic":
+        if mode == "text":
+            assert content[0].get("cache_control") == {"type": "ephemeral"}
+        else:
+            assert "cache_control" not in content[0]
+        assert call["output_config"]["format"]["schema"] == request.schema
+    else:
+        assert call["text"]["format"]["schema"] == request.schema
+    assert json.loads(result.raw_text)["name"] == "Ada"
+    assert len(endpoint.calls) == 1
+
+
+@pytest.mark.parametrize("provider,option", [("openai", "prompt_cache_retention"), ("anthropic", "cache_control")])
+@pytest.mark.parametrize("has_prefix", [True, False])
+def test_prefix_scopes_retention_override_before_provider_call(provider, option, has_prefix):
+    client = _openai_client() if provider == "openai" else _anthropic_client()
+    driver = openai_driver if provider == "openai" else anthropic_driver
+    endpoint = client.responses if provider == "openai" else client.messages
+    request = replace(_request(), cacheable_prefix="Caller supplied stable context" if has_prefix else None)
+    if has_prefix:
+        with pytest.raises(DocumentExtractionError) as error:
+            driver.extract(request, api_key="key", model="model", client=client, **{option: "extended"})
+        assert error.value.code == REQUEST_FAILED
+        assert error.value.status_code == 400
+        assert endpoint.calls == []
+    else:
+        driver.extract(request, api_key="key", model="model", client=client, **{option: "extended"})
+        assert endpoint.calls[0][option] == "extended"
+
+
+@pytest.mark.parametrize("provider,usage,expected", [
+    ("openai", {"input_tokens": 100, "output_tokens": 10, "input_tokens_details": {"cached_tokens": 80}}, (20, 80, 0, 110)),
+    ("openai", {"input_tokens": 100, "output_tokens": 10, "input_tokens_details": {"cached_tokens": 0}}, (100, 0, 0, 110)),
+    ("anthropic", {"input_tokens": 20, "output_tokens": 10, "cache_read_input_tokens": 80, "cache_creation_input_tokens": 0}, (20, 80, 0, 110)),
+    ("anthropic", {"input_tokens": 20, "output_tokens": 10, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 80}, (20, 0, 80, 110)),
+])
+def test_prefix_usage_normalization_and_single_completed_call(provider, usage, expected):
+    prefix = f"Caller supplied stable context for {provider}"
+    client = _openai_client() if provider == "openai" else _anthropic_client()
+    endpoint = client.responses if provider == "openai" else client.messages
+    endpoint.response.usage = usage
+    result = extract_document(replace(_request(), cacheable_prefix=prefix), provider=provider,
+                              api_key="key", model="model", user_id=None, client=client)
+    call = endpoint.calls[0]
+    content = call["input"][0]["content"] if provider == "openai" else call["messages"][0]["content"]
+    assert content[0]["text"] == prefix
+    assert (result.usage.input_tokens, result.usage.cache_read_tokens,
+            result.usage.cache_write_tokens, result.usage.total_tokens) == expected
+    assert len(endpoint.calls) == 1
+
+
+@pytest.mark.parametrize("mode", ["text", "image", "upload"])
+@override_settings(AI_MODEL_COST_TABLE_CENTS_PER_1K={"model": {"input": 1, "output": 2, "cache_write": 4}})
+def test_reservation_prices_only_supported_prefix_as_cache_write(mode):
+    prefix = "stable context " * 1000
+    request = replace(
+        _request(image=mode == "image", upload_mime="application/pdf" if mode == "upload" else None),
+        system_prompt="system context " * 1000,
+        user_prompt="dynamic target " * 2000,
+        cacheable_prefix=prefix,
+    )
+    text = f"{request.system_prompt}\n{request.cacheable_prefix}\n{request.user_prompt}\n{request.schema!r}\n{request.pdf_text or ''}"
+    input_tokens = max(1, (len(text) + 1) // 2)
+    payload = request.image_bytes if request.image_bytes is not None else request.upload_bytes
+    if payload:
+        input_tokens += min(40_000, (len(payload) + 2) // 3)
+    prefix_tokens = max(1, (len(request.system_prompt) + len(prefix) + 1) // 2) if mode == "text" else 0
+    assert _reservation_estimate(request, "model") == estimate_cost_cents(
+        model="model",
+        input_tokens=input_tokens - prefix_tokens,
+        output_tokens=request.max_output_tokens,
+        cache_write_tokens=prefix_tokens,
+    )
 
 
 @pytest.mark.parametrize(

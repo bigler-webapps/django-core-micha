@@ -20,8 +20,11 @@ class ExtractionRequest:
     upload_bytes: bytes | None = None
     upload_mime_type: str | None = None
     upload_filename: str | None = None
+    cacheable_prefix: str | None = None
 
     def __post_init__(self) -> None:
+        if self.cacheable_prefix is not None and (not isinstance(self.cacheable_prefix, str) or not self.cacheable_prefix.strip()):
+            raise ValueError("cacheable_prefix must be a non-empty string when supplied")
         if self.thinking is None:
             raise ValueError("thinking must be supplied explicitly")
         if self.image_bytes is not None and not self.image_mime_type:

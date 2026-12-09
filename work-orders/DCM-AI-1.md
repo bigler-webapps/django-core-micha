@@ -126,4 +126,17 @@ Gate #1 approved by the operator 2026-12-07 (operator request in this Codex chat
 
 ## Completion
 
-Application acceptance pending.
+
+<!-- acceptance:begin -->
+Acceptance (local-stack, ; derived cause: none)
+
+| ID | Type | Status | Run time | Evidence | Reason |
+|---|---|---|---|---|---|
+| DCM-AI-1-T1 | T | pass | 2026-12-08 00:14 | .claude/scratch/acceptance-DCM-AI-1 @07b2343+17a9df90; scope backend, 98 tests; wall 6.55s; reported test time 0.88s; files/classes: tests.test_extraction 0.88s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup |  |
+| DCM-AI-1-T2 | T | pass | 2026-12-08 00:14 | .claude/scratch/acceptance-DCM-AI-1 @07b2343+17a9df90; scope backend, 98 tests; wall 6.55s; reported test time 0.88s; files/classes: tests.test_extraction 0.88s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup |  |
+<!-- acceptance:end -->
+Application acceptance: approved by the operator on 2026-12-09 in this chat. Technical review and test gates remain independently tracked.
+
+Operator decision 2026-12-09: application accepted; remaining independent reviews waived and the incomplete test gate accepted for landing, as explicitly stated in this chat. The gate contains a stale collection-error entry; acceptance T1 and T2 passed.
+
+Part B: accurate. The 3.60.1 changelog and pypdf dependency update were retained when fast-forwarding to the current main.

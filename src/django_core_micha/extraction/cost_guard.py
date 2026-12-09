@@ -74,11 +74,14 @@ def get_cost_table():
 
 
 def estimate_cost_cents(*, model: str, input_tokens: int, output_tokens: int,
-                        cache_read_tokens: int = 0, cache_write_tokens: int = 0) -> int:
+                        cache_read_tokens: int = 0, cache_write_tokens: int = 0,
+                        provider_cache_rates: bool = False) -> int:
     """Estimate cost in integer cents, rounded up with a one-cent floor."""
     table = _get_cost_table()
     if isinstance(table, dict) and model in table:
         entry = table[model]
+        if provider_cache_rates and model == "claude-sonnet-5" and not hasattr(settings, "AI_MODEL_COST_TABLE_CENTS_PER_1K"):
+            entry = {**entry, "cache_read": 0.03, "cache_write": 0.375}
         cost_in = (input_tokens / 1000.0) * float(entry.get("input", _FALLBACK_COST_PER_1K_INPUT))
         cost_out = (output_tokens / 1000.0) * float(entry.get("output", _FALLBACK_COST_PER_1K_OUTPUT))
         cost_read = (cache_read_tokens / 1000.0) * float(entry.get("cache_read", entry.get("input", _FALLBACK_COST_PER_1K_INPUT)))
@@ -139,7 +142,9 @@ def _read_counter(key: str) -> int:
 
 def _reservation_estimate(request, model: str) -> int:
     """Estimate prompt and bounded input bytes without reserving the whole cap."""
-    text = f"{request.system_prompt}\n{request.user_prompt}\n{request.schema!r}\n{request.pdf_text or ''}"
+    cacheable_prefix = getattr(request, "cacheable_prefix", None)
+    prefix_text = f"{cacheable_prefix}\n" if cacheable_prefix else ""
+    text = f"{request.system_prompt}\n{prefix_text}{request.user_prompt}\n{request.schema!r}\n{request.pdf_text or ''}"
     # ~2 characters per token is deliberately pessimistic for Latin text and still
     # an approximation for dense scripts (CJK); the residual under-count is bounded
     # by the output cap and settles against the real usage afterwards.
@@ -150,7 +155,27 @@ def _reservation_estimate(request, model: str) -> int:
         # byte heuristic so large uploads do not reserve an unbounded amount.
         input_tokens += min(40_000, (len(payload) + 2) // 3)
     output_tokens = max(1, int(request.max_output_tokens))
-    return estimate_cost_cents(model=model, input_tokens=input_tokens, output_tokens=output_tokens)
+    # A cache breakpoint is emitted only for text-only prefix requests. Modality
+    # content remains complete, uncached context on the unsupported routes.
+    cache_write_tokens = 0
+    if (
+        isinstance(cacheable_prefix, str)
+        and cacheable_prefix
+        and getattr(request, "image_bytes", None) is None
+        and getattr(request, "upload_bytes", None) is None
+    ):
+        cache_write_tokens = max(1, (len(request.system_prompt) + len(cacheable_prefix) + 1) // 2)
+    write_estimate = estimate_cost_cents(
+        model=model,
+        input_tokens=max(0, input_tokens - cache_write_tokens),
+        output_tokens=output_tokens,
+        cache_write_tokens=cache_write_tokens, provider_cache_rates=bool(cacheable_prefix),
+    )
+    conservative_estimate = estimate_cost_cents(
+        model=model, input_tokens=input_tokens + (cache_write_tokens + 3) // 4,
+        output_tokens=output_tokens,
+    )
+    return max(write_estimate, conservative_estimate)
 
 
 def reserve_user_budget(*, user_id: int | None, cents: int) -> _Reservation | None:
@@ -215,7 +240,7 @@ def reserve_for_extraction(*, user_id: int | None, request, model: str) -> _Rese
     return reserve_user_budget(user_id=user_id, cents=cents)
 
 
-def _response_cost_cents(*, response, model: str) -> int:
+def _response_cost_cents(*, response, model: str, provider_cache_rates: bool = False) -> int:
     from .drivers._common import usage_from_response
     usage = usage_from_response(response)
     if not usage.reported:
@@ -224,7 +249,8 @@ def _response_cost_cents(*, response, model: str) -> int:
             return None
         return estimate_cost_cents(model=model, input_tokens=1000, output_tokens=1000)
     return estimate_cost_cents(model=model, input_tokens=usage.input_tokens, output_tokens=usage.output_tokens,
-        cache_read_tokens=usage.cache_read_tokens, cache_write_tokens=usage.cache_write_tokens)
+        cache_read_tokens=usage.cache_read_tokens, cache_write_tokens=usage.cache_write_tokens,
+        provider_cache_rates=provider_cache_rates)
 
 
 def _increment_day_counter(user_id: int, day: str, cents: int) -> int:
@@ -241,7 +267,7 @@ def _increment_day_counter(user_id: int, day: str, cents: int) -> int:
         return int(cache.incr(key, cents))
 
 
-def settle_reservation(*, reservation: _Reservation | None, response, model: str) -> int:
+def settle_reservation(*, reservation: _Reservation | None, response, model: str, provider_cache_rates: bool = False) -> int:
     """Record actual usage on admission day, release reservation, never cap-raise.
 
     Only atomic cache calls are used (no admission lock): the settled counter is
@@ -251,7 +277,7 @@ def settle_reservation(*, reservation: _Reservation | None, response, model: str
     if reservation is None:
         return 0
     try:
-        actual = _response_cost_cents(response=response, model=model)
+        actual = _response_cost_cents(response=response, model=model, provider_cache_rates=provider_cache_rates)
         if actual is None:
             return 0  # keep the bounded reservation for later reconciliation
         total = _increment_day_counter(reservation.user_id, reservation.day, actual)
@@ -323,9 +349,9 @@ def charge_user(user_id: int | None, cents: int) -> int:
     return int(new_total)
 
 
-def charge_user_for_response(*, user_id: int | None, response, model: str) -> int:
+def charge_user_for_response(*, user_id: int | None, response, model: str, provider_cache_rates: bool = False) -> int:
     """Charge from a normalized or provider response's token usage."""
-    cents = _response_cost_cents(response=response, model=model)
+    cents = _response_cost_cents(response=response, model=model, provider_cache_rates=provider_cache_rates)
     return 0 if cents is None else charge_user(user_id, cents)
 
 

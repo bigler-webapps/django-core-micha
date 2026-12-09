@@ -22,26 +22,33 @@ def get_price_table():
     return getattr(settings, "AI_MODEL_PRICES_USD_PER_MILLION", _DEFAULT_PRICES)
 
 
-def _legacy_rates(model):
+def _legacy_rates(model, *, provider_cache_rates=False):
     from django_core_micha.extraction.cost_guard import (
         _FALLBACK_COST_PER_1K_INPUT, _FALLBACK_COST_PER_1K_OUTPUT, get_cost_table,
     )
     cents = get_cost_table()
     if isinstance(cents, dict) and model in cents:
         row = cents[model]
+        if provider_cache_rates and model == "claude-sonnet-5" and not hasattr(settings, "AI_MODEL_COST_TABLE_CENTS_PER_1K"):
+            row = {**row, "cache_read": 0.03, "cache_write": 0.375}
         # cents / 1K tokens -> USD / 1M tokens
-        return {"input": Decimal(str(row.get("input", _FALLBACK_COST_PER_1K_INPUT))) * 10,
-                "output": Decimal(str(row.get("output", _FALLBACK_COST_PER_1K_OUTPUT))) * 10}
+        rates = {"input": Decimal(str(row.get("input", _FALLBACK_COST_PER_1K_INPUT))) * 10,
+                 "output": Decimal(str(row.get("output", _FALLBACK_COST_PER_1K_OUTPUT))) * 10}
+        if provider_cache_rates:
+            for key in ("cache_read", "cache_write"):
+                if row.get(key) is not None:
+                    rates[key] = Decimal(str(row[key])) * 10
+        return rates
     return {"input": Decimal(str(_FALLBACK_COST_PER_1K_INPUT)) * 10,
             "output": Decimal(str(_FALLBACK_COST_PER_1K_OUTPUT)) * 10}
 
 
-def price_usage(model, *, input_tokens, output_tokens, cache_read_tokens=0, cache_write_tokens=0):
+def price_usage(model, *, input_tokens, output_tokens, cache_read_tokens=0, cache_write_tokens=0, provider_cache_rates=False):
     """Price normalized usage and return rounded integer micro-USD."""
     table = get_price_table()
     row = table.get(model) if isinstance(table, dict) else None
     if not isinstance(row, dict):
-        rates = _legacy_rates(model)
+        rates = _legacy_rates(model, provider_cache_rates=provider_cache_rates)
     else:
         rates = dict(row)
         prompt = int(input_tokens or 0) + int(cache_read_tokens or 0) + int(cache_write_tokens or 0)
@@ -49,7 +56,7 @@ def price_usage(model, *, input_tokens, output_tokens, cache_read_tokens=0, cach
             if prompt > int(tier.get("above_prompt_tokens", 0)):
                 rates.update(tier)
     if rates.get("input") is None or rates.get("output") is None:
-        legacy = _legacy_rates(model)  # an incomplete row never silently prices at 0
+        legacy = _legacy_rates(model, provider_cache_rates=provider_cache_rates)  # an incomplete row never silently prices at 0
         rates.setdefault("input", legacy["input"]); rates.setdefault("output", legacy["output"])
         if rates["input"] is None: rates["input"] = legacy["input"]
         if rates["output"] is None: rates["output"] = legacy["output"]

@@ -23,7 +23,7 @@ def _definitively_unbilled(exc: DocumentExtractionError) -> bool:
     return 400 <= status < 500 and status not in {408, 409, 429}
 
 
-def _record_usage(*, response, provider, model, user_id, purpose, reference, source_id):
+def _record_usage(*, response, provider, model, user_id, purpose, reference, source_id, provider_cache_rates=False):
     from django.apps import apps
     if not apps.is_installed("django_core_micha.billing"):
         return
@@ -35,7 +35,7 @@ def _record_usage(*, response, provider, model, user_id, purpose, reference, sou
     record_ai_call(user=user, provider=provider, model=model, input_tokens=usage.input_tokens,
         output_tokens=usage.output_tokens, cache_read_tokens=usage.cache_read_tokens,
         cache_write_tokens=usage.cache_write_tokens, purpose=purpose, reference=reference,
-        source_id=source_id, usage_reported=usage.reported)
+        source_id=source_id, usage_reported=usage.reported, provider_cache_rates=provider_cache_rates)
 
 
 def extract_document(
@@ -72,6 +72,7 @@ def extract_document(
         except ValueError as exc:
             raise DocumentExtractionError(REQUEST_FAILED, "AI accounting is unavailable.", 503) from exc
 
+    provider_cache_rates = request.cacheable_prefix is not None
     reservation = reserve_for_extraction(user_id=user_id, request=request, model=model)
     reference = str(reference or f"extraction:{uuid.uuid4()}")
     try:
@@ -84,10 +85,11 @@ def extract_document(
         )
     except DocumentExtractionError as exc:
         if exc.response is not None:
-            settle_reservation(reservation=reservation, response=exc.response, model=model)
+            settle_reservation(reservation=reservation, response=exc.response, model=model, provider_cache_rates=provider_cache_rates)
             try:
                 _record_usage(response=exc.response, provider=provider, model=model, user_id=user_id,
-                              purpose="extraction", reference=reference, source_id=source_id)
+                              purpose="extraction", reference=reference, source_id=source_id,
+                          provider_cache_rates=provider_cache_rates)
             except Exception:
                 import logging
                 logging.getLogger(__name__).error("Extraction billing cost hook failed (%s)", __import__("sys").exc_info()[0].__name__)
@@ -96,7 +98,8 @@ def extract_document(
         elif exc.provider_request_started:
             try:
                 _record_usage(response=None, provider=provider, model=model, user_id=user_id,
-                              purpose="extraction", reference=reference, source_id=source_id)
+                              purpose="extraction", reference=reference, source_id=source_id,
+                          provider_cache_rates=provider_cache_rates)
             except Exception:
                 import logging
                 logging.getLogger(__name__).error("Extraction billing cost hook failed (%s)", __import__("sys").exc_info()[0].__name__)
@@ -107,7 +110,8 @@ def extract_document(
         # once the provider adapter has been entered; do not synthesize tokens.
         try:
             _record_usage(response=None, provider=provider, model=model, user_id=user_id,
-                          purpose="extraction", reference=reference, source_id=source_id)
+                          purpose="extraction", reference=reference, source_id=source_id,
+                          provider_cache_rates=provider_cache_rates)
         except Exception:
             import logging
             logging.getLogger(__name__).error("Extraction billing cost hook failed (%s)", __import__("sys").exc_info()[0].__name__)
@@ -118,12 +122,13 @@ def extract_document(
     if reservation is None:
         # Disabled/local and anonymous calls preserve their old post-response
         # accounting semantics (which are no-ops when accounting is disabled).
-        charge_user_for_response(user_id=user_id, response=result, model=model)
+        charge_user_for_response(user_id=user_id, response=result, model=model, provider_cache_rates=provider_cache_rates)
     else:
-        settle_reservation(reservation=reservation, response=result, model=model)
+        settle_reservation(reservation=reservation, response=result, model=model, provider_cache_rates=provider_cache_rates)
     try:
         _record_usage(response=result, provider=provider, model=model, user_id=user_id,
-                      purpose="extraction", reference=reference, source_id=source_id)
+                      purpose="extraction", reference=reference, source_id=source_id,
+                      provider_cache_rates=provider_cache_rates)
     except Exception:
         import logging
         logging.getLogger(__name__).error("Extraction billing cost hook failed (%s)", __import__("sys").exc_info()[0].__name__)

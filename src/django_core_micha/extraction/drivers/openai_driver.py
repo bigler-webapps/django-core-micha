@@ -33,6 +33,8 @@ def extract(
         raise DocumentExtractionError(MISSING_CREDENTIAL, "AI provider credential is missing.", 500)
     if not model:
         raise DocumentExtractionError(MISSING_MODEL, "AI provider model is missing.", 500)
+    if request.cacheable_prefix is not None and ("prompt_cache_retention" in extra or "extra_body" in extra):
+        raise DocumentExtractionError(REQUEST_FAILED, "Cache retention cannot be overridden for a prefix request.", 400)
     if client is None:
         try:
             from openai import OpenAI
@@ -47,6 +49,8 @@ def extract(
     upload = None
     try:
         content: list[dict[str, Any]] = []
+        if request.cacheable_prefix is not None:
+            content.append({"type": "input_text", "text": request.cacheable_prefix})
         text = request.user_prompt
         if request.pdf_text:
             text = f"{text}\n\nExtracted PDF text:\n{request.pdf_text}"

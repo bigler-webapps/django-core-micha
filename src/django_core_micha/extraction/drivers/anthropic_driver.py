@@ -35,6 +35,8 @@ def extract(
         raise DocumentExtractionError(MISSING_CREDENTIAL, "AI provider credential is missing.", 500)
     if not model:
         raise DocumentExtractionError(MISSING_MODEL, "AI provider model is missing.", 500)
+    if request.cacheable_prefix is not None and ("cache_control" in extra or "extra_body" in extra):
+        raise DocumentExtractionError(REQUEST_FAILED, "Cache control cannot be overridden for a prefix request.", 400)
     if client is None:
         try:
             from anthropic import Anthropic
@@ -50,6 +52,11 @@ def extract(
     try:
         content: list[dict[str, Any]] = []
         using_upload = request.upload_bytes is not None
+        if request.cacheable_prefix is not None:
+            prefix = {"type": "text", "text": request.cacheable_prefix}
+            if request.image_bytes is None and not using_upload:
+                prefix["cache_control"] = {"type": "ephemeral"}
+            content.append(prefix)
         if request.image_bytes is not None:
             encoded, mime_type = encode_image_base64(
                 request.image_bytes,

@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.61.0
+
+- Add an optional reusable text prefix to structured extraction requests, with provider cache usage accounting and conservative budget reservations. Existing calls remain compatible; see docs/design/structured-extraction.md.
+
 ## 3.60.1
 
 - Require Stripe secrets outside local and test only when billing has an available plan or its configuration cannot be loaded.

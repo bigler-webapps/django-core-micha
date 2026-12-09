@@ -192,7 +192,7 @@ def settle_ai_usage(record_id):
         row.save(update_fields=("settlement_status",))
     return True
 
-def record_ai_call(*,user,provider,model,input_tokens=0,output_tokens=0,cache_tokens=0,cache_read_tokens=0,cache_write_tokens=0,purpose,reference="",extra_cost_usd_micros=0,source_id="",usage_reported=True):
+def record_ai_call(*,user,provider,model,input_tokens=0,output_tokens=0,cache_tokens=0,cache_read_tokens=0,cache_write_tokens=0,purpose,reference="",extra_cost_usd_micros=0,source_id="",usage_reported=True,provider_cache_rates=False):
     try:
         read_tokens = int(cache_read_tokens or 0) + (int(cache_tokens or 0) if not cache_read_tokens and not cache_write_tokens else 0)
         write_tokens = int(cache_write_tokens or 0)
@@ -206,7 +206,8 @@ def record_ai_call(*,user,provider,model,input_tokens=0,output_tokens=0,cache_to
         if usage_reported:
             from django_core_micha.ai_prices import price_usage
             micros = price_usage(model, input_tokens=normalized_input, output_tokens=normalized_output,
-                                 cache_read_tokens=read_tokens, cache_write_tokens=write_tokens) + extra_micros
+                                 cache_read_tokens=read_tokens, cache_write_tokens=write_tokens,
+                                 provider_cache_rates=provider_cache_rates) + extra_micros
             if source_id:
                 from django_core_micha.ai_policy.resolver import source_config
                 if (source_config(source_id) or {}).get("billing_source") == "subscription":
