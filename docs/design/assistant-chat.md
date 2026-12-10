@@ -212,3 +212,12 @@ is checked once more when the bridge returns it, so a reference that is already
 invalid never reaches the CLI. Structured repair
 and summaries retain their existing behaviour; neither replays tool results on
 the API routes.
+
+
+### Object scopes
+
+A group catalogue may return `{"groups": [...], "object_scopes": [...]}`. Each scope has an `id`, `label`, and current `objects` with `id` and `label`; read groups may reference one scope by `object_scope`. Catalogues allow at most 10 scopes and 500 objects per scope. Object changes do not alter the catalogue revision.
+
+When scopes exist, group-grants GET includes `object_scopes` with each scope, its objects, and its stored `selection`. PUT accepts `object_selection`, mapping scope IDs to `"all"` or lists of current object IDs, alongside the group IDs and revision. Unknown IDs are rejected. Omitted scopes select no objects after a save. An unset selection grants no objects until a selection is saved. `all` includes objects added later; explicit selections are intersected with current objects. Missing or malformed stored selections resolve to no objects.
+
+For scoped catalogues, the turn-context hook receives `allowed_objects` and tool handlers receive `chat.allowed_objects`, mapping scope IDs to frozensets of effective object IDs. A scope has no effective objects when no referencing group has an enabled, available member. Hooks that cannot accept `allowed_objects` are suppressed. Apps must enforce these selections when reading their objects.

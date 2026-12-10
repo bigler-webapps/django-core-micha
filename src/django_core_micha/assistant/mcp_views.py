@@ -1,5 +1,7 @@
 """OAuth discovery, browser consent and user-owned connection management."""
 
+import json
+
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from django.conf import settings
@@ -15,6 +17,7 @@ from rest_framework.views import APIView
 
 from .mcp_actions import (
     display_groups,
+    display_object_scopes,
     issue_authorization_code,
     redeem_authorization_code,
     scope_choices,
@@ -144,6 +147,9 @@ class MCPAuthorizationView(MCPBaseView):
                 if choice is None:
                     raise MCPError("invalid_request")
                 selected = {**choice, "groups": display_groups(request.user, selected_project)}
+                scopes = display_object_scopes(request.user, selected_project)
+                if scopes:
+                    selected["object_scopes"] = scopes
             return _no_store(Response({
                 "client": {"client_id": params["client_id"], "name": client["name"]},
                 "scope_choices": choices,
@@ -157,7 +163,7 @@ class MCPAuthorizationView(MCPBaseView):
             return _problem("consent_unavailable", status.HTTP_503_SERVICE_UNAVAILABLE)
 
     def post(self, request):
-        allowed = self._oauth_fields | {"project_id", "group_ids", "approved", "csrfmiddlewaretoken"}
+        allowed = self._oauth_fields | {"project_id", "group_ids", "object_selection", "approved", "csrfmiddlewaretoken"}
         try:
             params = _post_data(request, allowed, repeated=("group_ids",))
             if request.content_type == "application/x-www-form-urlencoded":
@@ -165,10 +171,17 @@ class MCPAuthorizationView(MCPBaseView):
                 if approved_value not in ("true", "false"):
                     raise MCPError("invalid_request")
                 params["approved"] = approved_value == "true"
+                if "object_selection" in params and params["approved"]:
+                    try:
+                        params["object_selection"] = json.loads(params["object_selection"])
+                    except (ValueError, TypeError):
+                        raise MCPError("invalid_request") from None
             params.pop("csrfmiddlewaretoken", None)
             client = validate_oauth_parameters(params)
             approved = params.get("approved")
             groups = params.get("group_ids", [])
+            if approved and "object_selection" in params and not isinstance(params["object_selection"], dict):
+                raise MCPError("invalid_request")
             if (type(approved) is not bool or not isinstance(groups, list)
                     or any(not isinstance(group, str) for group in groups)
                     or ("project_id" in params and not isinstance(params["project_id"], str))):
@@ -186,6 +199,7 @@ class MCPAuthorizationView(MCPBaseView):
                 params["code_challenge"],
                 params["project_id"],
                 params.get("group_ids", []),
+                params.get("object_selection"),
             )
             response = _oauth_redirect(params["redirect_uri"], code=raw_code,
                                        state=params["state"])
@@ -263,6 +277,8 @@ class MCPConnectionsView(MCPBaseView):
                 "client_name": clients.get(row.client_id, {}).get("name", "Unregistered client"),
                 "project_id": row.project_id,
                 "group_ids": row.group_ids if isinstance(row.group_ids, list) else [],
+                **({"object_selection": row.object_grants}
+                   if isinstance(row.object_grants, dict) and row.object_grants else {}),
                 "created_at": row.created_at.isoformat(),
             } for row in rows]
             return _no_store(Response({"connections": connections}))

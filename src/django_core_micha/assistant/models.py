@@ -10,6 +10,7 @@ class AssistantChat(models.Model):
     title_source = models.CharField(max_length=12, choices=(("automatic", "automatic"), ("user", "user")), default="automatic")
     archived_at = models.DateTimeField(null=True, blank=True)
     group_grants = models.JSONField(null=True, blank=True, default=None)
+    object_grants = models.JSONField(null=True, blank=True, default=None)
     grant_revision = models.PositiveBigIntegerField(default=0)
     selected_driver = models.CharField(max_length=32, blank=True, default="")
     selected_model = models.CharField(max_length=128, blank=True, default="")
@@ -93,6 +94,7 @@ class MCPConnection(models.Model):
     project_id = models.CharField(max_length=255)
     group_ids = models.JSONField(default=list)
     actions = models.JSONField(default=dict)
+    object_grants = models.JSONField(default=dict)
     created_at = models.DateTimeField(auto_now_add=True)
     revoked_at = models.DateTimeField(null=True, blank=True)
 

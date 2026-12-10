@@ -88,12 +88,13 @@ def can_access_scope(user, scope):
 def build_turn_context(chat, user, message, turn, client_context=None):
     fn = _hook("TURN_CONTEXT")
     if not fn: return None
-    from .group_grants import allowed_selectors, authorized_chat
+    from .group_grants import allowed_objects, allowed_selectors, authorized_chat
     if _hook("GROUP_CATALOGUE") is not None:
         # The live chat decides, never the caller's copy of its scope.
         chat = authorized_chat(getattr(chat, "pk", None), user)
         user = chat._authorized_actor
     selectors = allowed_selectors(chat, user)
+    objects = allowed_objects(chat, user)
     try:
         params = inspect.signature(fn).parameters.values()
         names = {p.name for p in params}
@@ -103,7 +104,11 @@ def build_turn_context(chat, user, message, turn, client_context=None):
     # Legacy hooks cannot demonstrate that their data respects a private chat grant.
     if selectors is not None and "allowed_selectors" not in names:
         return None
+    if objects and "allowed_objects" not in names and not variadic:
+        return None
     kwargs = {}
+    if objects:
+        kwargs["allowed_objects"] = objects
     if "client_context" in names or variadic:
         kwargs["client_context"] = client_context
     if selectors is not None:

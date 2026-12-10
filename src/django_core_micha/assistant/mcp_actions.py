@@ -5,7 +5,7 @@ import hashlib
 import hmac
 import json
 import secrets
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import timedelta
 
 from django.conf import settings
@@ -33,6 +33,7 @@ class MCPActionContext:
     scope: str
     owner: object
     group_grants: list
+    allowed_objects: dict = field(default_factory=dict)
     grant_revision: int = 0
     archived_at: object = None
 
@@ -85,13 +86,30 @@ def _scope_is_eligible(user, project_id):
         return False
 
 
-def _action_context(user, project_id, connection_id=None, group_ids=None):
-    return MCPActionContext(
+def _action_context(user, project_id, connection_id=None, group_ids=None, object_selection=None):
+    context = MCPActionContext(
         pk=connection_id,
         scope=project_id,
         owner=user,
         group_grants=list(group_ids or []),
     )
+    if object_selection is not None:
+        from .group_grants import catalogue_with_scopes, effective_objects
+        try:
+            result = catalogue_with_scopes(context, user)
+            if result is None:
+                raise ValueError
+            groups, scopes = result
+            active = {g.get("object_scope") for g in groups
+                      if g["kind"] == "read" and g["id"] in context.group_grants
+                      and any(m["available"] for m in g["members"])}
+            context.allowed_objects = {
+                key: value if key in active else frozenset()
+                for key, value in effective_objects(object_selection, scopes).items()
+            }
+        except Exception:
+            raise MCPError("catalogue_unavailable") from None
+    return context
 
 
 def group_catalogue(user, project_id, connection_id=None, group_ids=None):
@@ -104,6 +122,25 @@ def group_catalogue(user, project_id, connection_id=None, group_ids=None):
     if groups is None:
         raise MCPError("catalogue_unavailable")
     return context, groups
+
+
+def catalogue_scopes(user, project_id):
+    from .group_grants import catalogue_with_scopes
+    try:
+        result = catalogue_with_scopes(_action_context(user, project_id), user)
+        if result is None:
+            raise ValueError
+        return result[1]
+    except Exception:
+        raise MCPError("catalogue_unavailable") from None
+
+
+def display_object_scopes(user, project_id):
+    _, groups, actions = action_catalogue(user, project_id)
+    exposed = {gid for action in actions.values() for gid in action["group_ids"]}
+    referenced = {group.get("object_scope") for group in groups
+                  if group["kind"] == "read" and group["id"] in exposed}
+    return [scope for scope in catalogue_scopes(user, project_id) if scope["id"] in referenced]
 
 
 def display_groups(user, project_id):
@@ -210,6 +247,21 @@ def consent_snapshot(user, project_id, requested_group_ids):
     return selected, snapshots
 
 
+def consent_object_selection(user, project_id, selected_group_ids, raw):
+    from .group_grants import normalize_object_selection
+    _, groups, _ = action_catalogue(user, project_id, group_ids=selected_group_ids)
+    selected = set(selected_group_ids)
+    referenced = {group.get("object_scope") for group in groups
+                  if group["kind"] == "read" and group["id"] in selected}
+    scopes = [scope for scope in catalogue_scopes(user, project_id)
+              if scope["id"] in referenced]
+    try:
+        normalized = normalize_object_selection({} if raw is None else raw, scopes)
+    except (ValueError, TypeError):
+        raise MCPError("invalid_request") from None
+    return {scope["id"]: normalized.get(scope["id"], []) for scope in scopes}
+
+
 def _connection_and_user(connection_id, expected_user_id=None):
     from .hooks import can_access_scope
     try:
@@ -256,12 +308,13 @@ def validate_access_token(raw_token):
         raise MCPError("invalid_token") from None
 
 
-def issue_authorization_code(user, client_id, redirect_uri, challenge, project_id, group_ids):
+def issue_authorization_code(user, client_id, redirect_uri, challenge, project_id, group_ids, object_selection=None):
     config = configuration()
     client = config["clients"].get(client_id)
     if client is None or redirect_uri not in client["redirect_uris"] or not _CODE_CHALLENGE.fullmatch(challenge or ""):
         raise MCPError("invalid_request")
     selected, actions = consent_snapshot(user, project_id, group_ids)
+    selection = consent_object_selection(user, project_id, selected, object_selection)
     raw_code = secrets.token_urlsafe(32)
     with transaction.atomic():
         connection = MCPConnection.objects.create(
@@ -271,6 +324,7 @@ def issue_authorization_code(user, client_id, redirect_uri, challenge, project_i
             client_id=client_id,
             project_id=project_id,
             group_ids=selected,
+            object_grants=selection,
             actions=actions,
         )
         MCPAuthorizationCode.objects.create(

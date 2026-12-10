@@ -77,7 +77,10 @@ async def invoke_mcp_action(connection_id, user_id, name, arguments):
         if action is None:
             raise MCPError("action_unavailable")
         safe_arguments = _validate_arguments(arguments, connection.project_id, action["group_ids"])
-        context = _action_context(user, connection.project_id, connection.pk, connection.group_ids)
+        context = await sync_to_async(_action_context)(
+            user, connection.project_id, connection.pk, connection.group_ids,
+            connection.object_grants if connection.object_grants is not None else {},
+        )
         disclosure = DisclosureSession(user, context)
 
         def current_authorization(_chat, _actor, tool_name):

@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.62.0
+
+- Additive: object scopes for assistant group grants. A group catalogue may declare app-owned object scopes (up to 10, each with up to 500 objects) and reference one from a read group; chats and MCP connections store per scope `all` or an explicit object list. Chat tools, the turn context (`allowed_objects`) and MCP actions receive the effective selection, resolved fail-closed. Adds migrations `0019` and `0020`; catalogues without scopes behave as before. See docs/design/assistant-chat.md and assistant-mcp.md.
+
 ## 3.61.0
 
 - Add an optional reusable text prefix to structured extraction requests, with provider cache usage accounting and conservative budget reservations. Existing calls remain compatible; see docs/design/structured-extraction.md.

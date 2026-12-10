@@ -6,7 +6,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .access import can_view_chat, is_creator
-from .group_grants import catalogue, projection, save_selection
+from .group_grants import catalogue_with_scopes, projection, save_selection
 from .hooks import _hook, is_shared_scope
 from .models import AssistantChat
 
@@ -17,8 +17,12 @@ class GrantSelectionSerializer(serializers.Serializer):
     catalogue_revision = serializers.CharField(max_length=64)
     reauthorize_group_ids = serializers.ListField(child=serializers.RegexField(r"\A[A-Za-z0-9_-]{1,64}\Z"), max_length=100, required=False, default=list)
 
+    object_selection = serializers.DictField(required=False)
+
     def validate(self, attrs):
-        if set(self.initial_data) - {"group_ids", "grant_revision", "catalogue_revision", "reauthorize_group_ids"}:
+        if set(self.initial_data) - {"group_ids", "grant_revision", "catalogue_revision", "reauthorize_group_ids", "object_selection"}:
+            raise serializers.ValidationError("invalid_request")
+        if len(attrs.get("object_selection", {})) > 10:
             raise serializers.ValidationError("invalid_request")
         if len(set(attrs["group_ids"])) != len(attrs["group_ids"]):
             raise serializers.ValidationError("invalid_request")
@@ -45,17 +49,18 @@ class ChatGroupGrantsView(APIView):
         chat = private_chat(request.user, chat_id)
         if chat.archived_at:
             return problem("archived", 409)
-        groups = catalogue(chat, request.user)
-        return Response({"supported": False} if groups is None else projection(chat, groups))
+        result = catalogue_with_scopes(chat, request.user)
+        return Response({"supported": False} if result is None else projection(chat, *result))
 
     @transaction.atomic
     def put(self, request, chat_id):
         chat = private_chat(request.user, chat_id, lock=True)
         if chat.archived_at:
             return problem("archived", 409)
-        groups = catalogue(chat, request.user)
-        if groups is None:
+        result = catalogue_with_scopes(chat, request.user)
+        if result is None:
             return problem("not_configured", 404)
+        groups, scopes = result
         serializer = GrantSelectionSerializer(data=request.data)
         if not serializer.is_valid():
             return problem("invalid_request", 400)
@@ -63,7 +68,8 @@ class ChatGroupGrantsView(APIView):
         if data["grant_revision"] != str(chat.grant_revision):
             return problem("stale_grants", 409)
         try:
-            save_selection(chat, groups, data["group_ids"], data["reauthorize_group_ids"])
+            save_selection(chat, groups, data["group_ids"], data["reauthorize_group_ids"],
+                           data.get("object_selection"), scopes)
         except ValueError:
             return problem("invalid_selection", 400)
-        return Response(projection(chat, groups))
+        return Response(projection(chat, groups, scopes))

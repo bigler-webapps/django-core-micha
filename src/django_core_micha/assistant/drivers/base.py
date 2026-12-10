@@ -153,10 +153,15 @@ async def invoke_tool(tool, user, chat, arguments, trust_class, *, disclosure=No
             if allowed is not True:
                 raise DriverError("access_lost")
         elif _hook("GROUP_CATALOGUE") is not None:
-            from ..group_grants import tool_authorization
+            from ..group_grants import tool_authorization, tool_object_scopes
             allowed, _ = await sync_to_async(tool_authorization)(getattr(chat, "pk", None), user, tool.name)
             if not allowed:
                 raise DriverError("access_lost")
+            objects = await sync_to_async(tool_object_scopes)(getattr(chat, "pk", None), user)
+            if objects:
+                chat.allowed_objects = objects
+            elif hasattr(chat, "allowed_objects"):
+                del chat.allowed_objects
         if inspect.iscoroutinefunction(handler):
             result = await handler(user, chat, arguments, trust_class)
         else:

@@ -9,8 +9,48 @@ _ID = re.compile(r"[A-Za-z0-9_-]{1,64}\Z")
 _POLICIES = {"direct", "confirmation_required"}
 
 def catalogue(chat, user):
+    result = catalogue_with_scopes(chat, user)
+    return None if result is None else result[0]
+
+def catalogue_with_scopes(chat, user):
     provider = _hook("GROUP_CATALOGUE")
-    return None if provider is None else validate_catalogue(provider(chat, user))
+    return None if provider is None else validate_catalogue_with_scopes(provider(chat, user))
+
+def validate_catalogue_with_scopes(raw):
+    if isinstance(raw, list):
+        groups, scopes = raw, []
+    elif isinstance(raw, dict):
+        groups, scopes = raw.get("groups"), raw.get("object_scopes", [])
+    else:
+        raise ValueError("invalid_group_catalogue")
+    if not isinstance(scopes, list) or len(scopes) > 10:
+        raise ValueError("invalid_group_catalogue")
+    result, ids = [], set()
+    for scope in scopes:
+        if not isinstance(scope, dict):
+            raise ValueError("invalid_group_catalogue")
+        sid, objects = scope.get("id"), scope.get("objects")
+        if (not isinstance(sid, str) or not _ID.fullmatch(sid) or sid in ids
+                or not isinstance(scope.get("label"), str) or not isinstance(objects, list)
+                or len(objects) > 500):
+            raise ValueError("invalid_group_catalogue")
+        ids.add(sid)
+        projected, object_ids = [], set()
+        for obj in objects:
+            if not isinstance(obj, dict):
+                raise ValueError("invalid_group_catalogue")
+            oid = obj.get("id")
+            if (not isinstance(oid, str) or not _ID.fullmatch(oid) or oid in object_ids
+                    or not isinstance(obj.get("label"), str)):
+                raise ValueError("invalid_group_catalogue")
+            object_ids.add(oid)
+            projected.append({"id": oid, "label": obj["label"]})
+        result.append({"id": sid, "label": scope["label"], "objects": projected})
+    validated = validate_catalogue(groups)
+    for group in validated:
+        if "object_scope" in group and (group["kind"] != "read" or group["object_scope"] not in ids):
+            raise ValueError("invalid_group_catalogue")
+    return validated, result
 
 def validate_catalogue(groups):
     if not isinstance(groups, list) or len(groups) > 100:
@@ -47,12 +87,18 @@ def validate_catalogue(groups):
             projected.append({"id": mid, "label": member["label"], "available": available,
                               "unavailable_reason": member.get("unavailable_reason") if not available else None,
                               "confirmation": policy, "tools": tools, "selectors": selectors})
-        result.append({"id": gid, "label": group["label"], "kind": kind, "members": projected})
+        entry = {"id": gid, "label": group["label"], "kind": kind, "members": projected}
+        if "object_scope" in group:
+            scope_id = group["object_scope"]
+            if not isinstance(scope_id, str) or not _ID.fullmatch(scope_id) or kind != "read":
+                raise ValueError("invalid_group_catalogue")
+            entry["object_scope"] = scope_id
+        result.append(entry)
     return result
 
 
 def catalogue_revision(groups):
-    security = sorted((g["id"], g["kind"], sorted((m["id"], m["available"], m["confirmation"] or "", sorted(m["tools"]), sorted(m["selectors"])) for m in g["members"])) for g in groups)
+    security = sorted((g["id"], g["kind"], sorted((m["id"], m["available"], m["confirmation"] or "", sorted(m["tools"]), sorted(m["selectors"])) for m in g["members"])) + ((g["object_scope"],) if "object_scope" in g else ()) for g in groups)
     return hashlib.sha256(json.dumps(security, separators=(",", ":")).encode()).hexdigest()
 
 
@@ -67,23 +113,74 @@ def effective_ids(chat, groups):
     return {m["id"] for g in groups if g["id"] in enabled for m in g["members"] if m["available"]}
 
 
-def projection(chat, groups):
+def normalize_object_selection(raw, scopes):
+    if not isinstance(raw, dict):
+        raise ValueError("invalid_selection")
+    known = {scope["id"]: {obj["id"] for obj in scope["objects"]} for scope in scopes}
+    result = {}
+    for key, value in raw.items():
+        if key not in known:
+            raise ValueError("invalid_selection")
+        if value == "all":
+            result[key] = "all"
+        elif (isinstance(value, list) and all(isinstance(item, str) for item in value)
+              and len(value) == len(set(value)) and set(value) <= known[key]):
+            result[key] = list(value)
+        else:
+            raise ValueError("invalid_selection")
+    return result
+
+def effective_objects(stored, scopes):
+    result = {}
+    for scope in scopes:
+        current = {obj["id"] for obj in scope["objects"]}
+        value = stored.get(scope["id"]) if isinstance(stored, dict) else None
+        if value == "all":
+            result[scope["id"]] = frozenset(current)
+        elif (isinstance(value, list) and all(isinstance(item, str) for item in value)
+              and len(value) == len(set(value))):
+            result[scope["id"]] = frozenset(current.intersection(value))
+        else:
+            result[scope["id"]] = frozenset()
+    return result
+
+def object_projection(stored, scopes):
+    effective = effective_objects(stored, scopes)
+    result = []
+    for scope in scopes:
+        value = stored.get(scope["id"]) if isinstance(stored, dict) else None
+        selection = "all" if value == "all" else [obj["id"] for obj in scope["objects"] if obj["id"] in effective[scope["id"]]]
+        result.append({**scope, "selection": selection})
+    return result
+
+def _chat_object_grants(chat, scopes):
+    return chat.object_grants
+
+def projection(chat, groups, scopes=()):
     enabled = enabled_ids(chat, groups)
     effective = effective_ids(chat, groups)
-    return {"supported": True, "grant_revision": str(chat.grant_revision),
+    result = {"supported": True, "grant_revision": str(chat.grant_revision),
             "catalogue_revision": catalogue_revision(groups),
             "groups": [{**g, "enabled": g["id"] in enabled,
                         "editable": any(m["available"] for m in g["members"]),
                         "members": [{**{k: v for k, v in m.items() if k not in {"tools", "selectors"}},
                                      "effective": m["id"] in effective} for m in g["members"]]} for g in groups]}
+    if scopes:
+        result["object_scopes"] = object_projection(_chat_object_grants(chat, scopes), scopes)
+    return result
 
 
-def save_selection(chat, groups, selected, reauthorize=()):
+def save_selection(chat, groups, selected, reauthorize=(), object_selection=None, scopes=()):
     # Unknown IDs are dropped, so a later-added group is never pre-enabled by a stale or forged selection.
     known = {group["id"] for group in groups}
+    if scopes:
+        chat.object_grants = normalize_object_selection({} if object_selection is None else object_selection, scopes)
     chat.group_grants = [gid for gid in selected if gid in known]
     chat.grant_revision += 1
-    chat.save(update_fields=["group_grants", "grant_revision"])
+    fields = ["group_grants", "grant_revision"]
+    if scopes:
+        fields.append("object_grants")
+    chat.save(update_fields=fields)
 
 def authorized_chat(chat_id, user):
     """Resolve the live chat and actor boundary before using catalogue state."""
@@ -139,3 +236,21 @@ def tool_authorization(chat_id, user, name):
         return name in allowed and any(tool.name == name for tool in tools_for_chat(chat)), None
     except PermissionDenied:
         return False, None
+
+
+def allowed_objects(chat, user):
+    from .hooks import is_shared_scope
+    if _hook("GROUP_CATALOGUE") is None:
+        return None
+    chat = authorized_chat(getattr(chat, "pk", None), user)
+    if is_shared_scope(chat.scope):
+        return None
+    groups, scopes = catalogue_with_scopes(chat, chat._authorized_actor)
+    objects = effective_objects(_chat_object_grants(chat, scopes), scopes)
+    effective = effective_ids(chat, groups)
+    active = {g.get("object_scope") for g in groups if any(m["id"] in effective for m in g["members"])}
+    return {key: value if key in active else frozenset() for key, value in objects.items()}
+
+def tool_object_scopes(chat_id, user):
+    chat = authorized_chat(chat_id, user)
+    return allowed_objects(chat, chat._authorized_actor)
