@@ -124,4 +124,6 @@ Land on `main` with a minor version bump (additive contract) and publish; record
 
 ## Gate record
 
+Gate #1 approved by the operator 2026-12-10 ("Freigegeben, starte DCM-CHAT-33"; covers DCM-CHAT-33, UCM-CHAT-28, MAANA-CHAT-27, MAANA-MCP-3 in this order).
+
 ## Completion
