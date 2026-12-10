@@ -144,5 +144,7 @@ Land on `main` with a minor version bump (additive) and publish; record the rele
 
 ## Gate record
 
+Gate #1 approved by the operator 2026-12-10 ("ja, ich gebe das frei"; covers DCM-CHAT-34 and MAANA-MCP-4 in this order; static clients plus ChatGPT pattern, DCR deferred).
+
 ## Completion
 
