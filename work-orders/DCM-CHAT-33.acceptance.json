@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "wo": "DCM-CHAT-33",
+  "environment": {
+    "mode": "local-stack",
+    "base_url": "http://127.0.0.1:8000",
+    "scope": "backend"
+  },
+  "actors": {},
+  "criteria": [
+    {"id": "DCM-CHAT-33-T1", "type": "T", "scope": "backend", "select": "src/django_core_micha/assistant/tests/test_object_grants.py"},
+    {"id": "DCM-CHAT-33-T2", "type": "T", "scope": "backend", "select": "src/django_core_micha/assistant/tests/test_mcp_object_grants.py"},
+    {"id": "DCM-CHAT-33-T3", "type": "T", "scope": "backend", "select": [
+      "src/django_core_micha/assistant/tests/test_group_catalogue_validation.py",
+      "src/django_core_micha/assistant/tests/test_group_context_filtering.py",
+      "src/django_core_micha/assistant/tests/test_live_group_boundaries.py",
+      "src/django_core_micha/assistant/tests/test_live_group_intersection.py",
+      "src/django_core_micha/assistant/tests/test_live_group_migration.py",
+      "src/django_core_micha/assistant/tests/test_actor_chat_authorization.py",
+      "src/django_core_micha/assistant/tests/test_mcp_actions.py",
+      "src/django_core_micha/assistant/tests/test_mcp_oauth.py",
+      "src/django_core_micha/assistant/tests/test_mcp_disclosure.py",
+      "src/django_core_micha/assistant/tests/test_mcp_transport_contract.py",
+      "src/django_core_micha/assistant/tests/test_mcp_permissions.py"
+    ]}
+  ]
+}
