@@ -13,6 +13,7 @@ from rest_framework.exceptions import APIException, NotFound, ParseError
 from rest_framework.parsers import FormParser, JSONParser
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
+from rest_framework.renderers import JSONRenderer
 from rest_framework.views import APIView
 
 from .mcp_actions import (
@@ -37,6 +38,8 @@ from .models import MCPConnection
 
 class MCPBaseView(APIView):
     """Keep the entire external adapter HTTPS-only and opt-in."""
+
+    renderer_classes = [JSONRenderer]
 
     def initial(self, request, *args, **kwargs):
         if not request.is_secure():
@@ -103,9 +106,14 @@ class MCPDiscoveryView(MCPBaseView):
     authentication_classes = []
     permission_classes = [AllowAny]
 
-    def get(self, request, metadata_path=None):
+    def get(self, request, metadata_path=None, issuer_prefix=None):
         try:
-            if (metadata_path or "") != urlsplit(configuration()["issuer"]).path:
+            issuer_path = urlsplit(configuration()["issuer"]).path
+            if issuer_prefix is not None:
+                valid = "/" + issuer_prefix + "/" == issuer_path
+            else:
+                valid = (metadata_path or "") in ("", issuer_path, issuer_path.rstrip("/"))
+            if not valid:
                 raise NotFound()
             return _no_store(Response(authorization_metadata()))
         except MCPError:
@@ -118,7 +126,8 @@ class MCPProtectedResourceDiscoveryView(MCPBaseView):
 
     def get(self, request, metadata_path=None):
         try:
-            if (metadata_path or "") != urlsplit(configuration()["resource"]).path:
+            resource_path = urlsplit(configuration()["resource"]).path
+            if (metadata_path or "") not in ("", resource_path, resource_path.rstrip("/")):
                 raise NotFound()
             return _no_store(Response(resource_metadata()))
         except MCPError:

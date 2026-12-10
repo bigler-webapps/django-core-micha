@@ -22,6 +22,8 @@ from .mcp_oauth import (
     _CODE_CHALLENGE,
     _CODE_VERIFIER,
     configuration,
+    redirect_allowed,
+    resource_matches,
 )
 
 
@@ -311,7 +313,7 @@ def validate_access_token(raw_token):
 def issue_authorization_code(user, client_id, redirect_uri, challenge, project_id, group_ids, object_selection=None):
     config = configuration()
     client = config["clients"].get(client_id)
-    if client is None or redirect_uri not in client["redirect_uris"] or not _CODE_CHALLENGE.fullmatch(challenge or ""):
+    if client is None or not redirect_allowed(client, redirect_uri) or not _CODE_CHALLENGE.fullmatch(challenge or ""):
         raise MCPError("invalid_request")
     selected, actions = consent_snapshot(user, project_id, group_ids)
     selection = consent_object_selection(user, project_id, selected, object_selection)
@@ -353,10 +355,10 @@ def redeem_authorization_code(*, raw_code, client_id, redirect_uri, verifier, re
         code.redeemed_at = timezone.now()
         code.save(update_fields=("redeemed_at",))
         client = config["clients"].get(client_id)
-        if (client is None or redirect_uri not in client["redirect_uris"]
+        if (client is None or not redirect_allowed(client, redirect_uri)
                 or not _CODE_VERIFIER.fullmatch(verifier or "") or code.expires_at <= timezone.now()
                 or client_id != code.client_id or redirect_uri != code.redirect_uri
-                or resource != config["resource"] or code.audience != config["resource"]):
+                or not resource_matches(resource, config["resource"]) or code.audience != config["resource"]):
             return None
         challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode("ascii")).digest())
         challenge = challenge.decode("ascii").rstrip("=")

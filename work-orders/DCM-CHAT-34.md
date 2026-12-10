@@ -148,3 +148,20 @@ Gate #1 approved by the operator 2026-12-10 ("ja, ich gebe das frei"; covers DCM
 
 ## Completion
 
+- Release: django-core-micha 3.63.0 (additive, no migrations). MAANA-MCP-4 pins this version.
+- Routing: codex/gpt-6.1-terra (medium) implemented; review round 1 by codex terra (envelope, regression, tests, sec_review) and luna (duplication).
+- Findings (4 raised, 1 accepted): envelope "version not bumped" rejected (bump made after the review snapshot; pyproject 3.63.0 and CHANGELOG are in the landing); regression "406 for Accept text/html only" rejected (WO requires a JSON error, browsers send */* and are served); tests "cross-spelling resource" accepted and fixed (authorize and redeem with each spelling, 8 cases); duplication and sec_review none.
+- Own diff pass: matches Part A; no scope creep; pattern grammar (https prefix, single segment, no `%`, `?`, `#`, userinfo) boundary covered by tests; transport alias uses the same view and bearer authentication.
+- Tests: affected set 97 of 97 green (`tests.py --scope backend`, venv on PATH); acceptance T1, T2 pass.
+- Pre-existing red: none seen. Part B: accurate
+
+
+
+<!-- acceptance:begin -->
+Acceptance (local-stack, ; derived cause: none)
+
+| ID | Type | Status | Run time | Evidence | Reason |
+|---|---|---|---|---|---|
+| DCM-CHAT-34-T1 | T | pass | 2026-12-10 22:38 | .claude/scratch/acceptance-DCM-CHAT-34 @971270b+9a30d762; scope backend, 27 tests, batched x2; shared batch wall 26.41s; reported test time 23.86s; files/classes: src.django_core_micha.assistant.tests.test_mcp_actions 3.52s, src.django_core_micha.assistant.tests.test_mcp_client_compatibility 6.11s, src.django_core_micha.assistant.tests.test_mcp_disclosure 5.29s, src.django_core_micha.assistant.tests.test_mcp_oauth 0.40s, src.django_core_micha.assistant.tests.test_mcp_object_grants 4.17s, src.django_core_micha.assistant.tests.test_mcp_permissions 0.01s, src.django_core_micha.assistant.tests.test_mcp_route_availability 0.40s, src.django_core_micha.assistant.tests.test_mcp_transport_contract 3.95s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup |  |
+| DCM-CHAT-34-T2 | T | pass | 2026-12-10 22:38 | .claude/scratch/acceptance-DCM-CHAT-34 @971270b+9a30d762; scope backend, 66 tests, batched x2; shared batch wall 26.41s; reported test time 23.86s; files/classes: src.django_core_micha.assistant.tests.test_mcp_actions 3.52s, src.django_core_micha.assistant.tests.test_mcp_client_compatibility 6.11s, src.django_core_micha.assistant.tests.test_mcp_disclosure 5.29s, src.django_core_micha.assistant.tests.test_mcp_oauth 0.40s, src.django_core_micha.assistant.tests.test_mcp_object_grants 4.17s, src.django_core_micha.assistant.tests.test_mcp_permissions 0.01s, src.django_core_micha.assistant.tests.test_mcp_route_availability 0.40s, src.django_core_micha.assistant.tests.test_mcp_transport_contract 3.95s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup |  |
+<!-- acceptance:end -->

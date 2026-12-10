@@ -11,7 +11,7 @@ Configure the following per deployment, keeping staging and production authoriti
 - `DCM_ASSISTANT_MCP_RESOURCE`: HTTPS MCP URL under that issuer path, for example `https://example.org/api/mcp/`.
 - `DCM_ASSISTANT_MCP_CONSENT_URL`: HTTPS browser page URL, with the issuer's scheme, host and port, for example `https://example.org/mcp/consent/`.
 - `DCM_AI_POLICY_APP_ID` and `DCM_AI_POLICY_ENVIRONMENT`: nonempty deployment identifiers.
-- `DCM_ASSISTANT_MCP_CLIENTS`: static mapping of client IDs to `{ "name": "Verified display name", "redirect_uris": ["https://client.example/callback"] }`. Redirects are matched exactly; HTTP is accepted only for loopback callbacks. No dynamic client registration is provided.
+- `DCM_ASSISTANT_MCP_CLIENTS`: static mapping of client IDs to `{ "name": "Verified display name", "redirect_uris": ["https://client.example/callback"], "redirect_uri_patterns": ["https://chatgpt.com/connector/oauth/"] }`. Exact redirects are matched exactly; HTTP is accepted only for loopback callbacks. The optional patterns list has at most ten HTTPS origin and path prefixes ending in `/`; each permits exactly one following segment of 1–128 ASCII letters, digits, `_` or `-`, without a query or fragment. The code remains bound to the exact callback used. No dynamic client registration is provided.
 - `DCM_ASSISTANT_MCP_SCOPE_CHOICES`: callback returning eligible `{id, label}` project choices. Existing scope permission and group catalogue hooks must also authorize each project and action.
 - `DCM_ASSISTANT_MCP_ACTIONS`: explicit list of registered tool names. Only available read-group actions in this allowlist are offered; writes remain excluded. Consent snapshots include action schemas and group membership, so additions or schema changes require new consent.
 - Configure at least one valid profile in `DCM_ASSISTANT_PROTECTED_CATEGORIES` and `DCM_ASSISTANT_PROTECTED_RELEASE_CHECK` for protected app data as described in `assistant-masking.md`. Protected payloads must carry release provenance; missing or revoked releases, invalid profiles and detector failures fail closed. MCP never restores masked names.
@@ -30,7 +30,7 @@ urlpatterns = [
 ]
 ```
 
-For the examples above the metadata endpoints are `/.well-known/oauth-authorization-server/api/` and `/.well-known/oauth-protected-resource/api/mcp/`. The bearer challenge points to the resource metadata. Configuration errors prevent discovery and use; all adapter endpoints reject HTTP with status 426.
+For the examples above the metadata endpoints include `/.well-known/oauth-authorization-server/api/` and `/.well-known/oauth-protected-resource/api/mcp/`, with or without the final slash, and their respective root well-known paths. Authorization metadata is also available at `/api/.well-known/oauth-authorization-server`. The transport accepts `/api/mcp` and `/api/mcp/`; OAuth resource parameters accept either spelling and the token audience uses the canonical trailing-slash URL. The bearer challenge points to the resource metadata. Configuration errors prevent discovery and use; all adapter endpoints reject HTTP with status 426.
 
 ## Browser contract for UCM
 

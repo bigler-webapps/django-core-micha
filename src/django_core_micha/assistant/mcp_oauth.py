@@ -64,6 +64,29 @@ def _redirect_uri(value):
         return False
 
 
+def _redirect_pattern(value):
+    try:
+        parsed = _https_url(value)
+        return (value == parsed.geturl() and not any(c.isspace() for c in value)
+                and parsed.path.startswith("/") and parsed.path.endswith("/")
+                and not any(c in value for c in ("?", "#", "%", "\\")))
+    except MCPError:
+        return False
+
+
+def redirect_allowed(client, uri):
+    if uri in client["redirect_uris"]:
+        return True
+    if not isinstance(uri, str):
+        return False
+    return any(uri.startswith(prefix) and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", uri[len(prefix):])
+               for prefix in client["redirect_uri_patterns"])
+
+
+def resource_matches(value, canonical):
+    return isinstance(value, str) and value in (canonical, canonical.rstrip("/"))
+
+
 def registered_clients():
     raw = getattr(settings, "DCM_ASSISTANT_MCP_CLIENTS", {})
     if not isinstance(raw, dict) or len(raw) > 20:
@@ -71,15 +94,21 @@ def registered_clients():
     result = {}
     for client_id, item in raw.items():
         if (not isinstance(client_id, str) or not _CLIENT_ID.fullmatch(client_id)
-                or not isinstance(item, dict) or set(item) != {"name", "redirect_uris"}):
+                or not isinstance(item, dict) or not {"name", "redirect_uris"} <= set(item)
+                or set(item) - {"name", "redirect_uris", "redirect_uri_patterns"}):
             raise MCPError("configuration_error")
         name, redirects = item["name"], item["redirect_uris"]
+        patterns = item.get("redirect_uri_patterns", [])
         if (not isinstance(name, str) or not name.strip() or len(name) > 80
                 or not isinstance(redirects, (list, tuple)) or not 1 <= len(redirects) <= 10
                 or any(not _redirect_uri(uri) for uri in redirects)
-                or len(set(redirects)) != len(redirects)):
+                or len(set(redirects)) != len(redirects)
+                or not isinstance(patterns, (list, tuple)) or len(patterns) > 10
+                or any(not _redirect_pattern(pattern) for pattern in patterns)
+                or len(set(patterns)) != len(patterns)):
             raise MCPError("configuration_error")
-        result[client_id] = {"name": name.strip(), "redirect_uris": tuple(redirects)}
+        result[client_id] = {"name": name.strip(), "redirect_uris": tuple(redirects),
+                             "redirect_uri_patterns": tuple(patterns)}
     return result
 
 
@@ -155,9 +184,9 @@ def validate_oauth_parameters(params):
             or not isinstance(challenge, str) or not _CODE_CHALLENGE.fullmatch(challenge)):
         raise MCPError("invalid_request")
     client = client_for(params.get("client_id"))
-    if params.get("redirect_uri") not in client["redirect_uris"]:
+    if not redirect_allowed(client, params.get("redirect_uri")):
         raise MCPError("invalid_request")
-    if params.get("resource") != configuration()["resource"]:
+    if not resource_matches(params.get("resource"), configuration()["resource"]):
         raise MCPError("invalid_request")
     return client
 

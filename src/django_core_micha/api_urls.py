@@ -84,4 +84,6 @@ urlpatterns = [
 
 # The optional MCP routes are selected when this URLconf is loaded.
 if apps.is_installed("django_core_micha.assistant") and getattr(settings, "DCM_ASSISTANT_MCP_ENABLED", False) is True:
+    from django_core_micha.assistant.mcp_protocol import MCPTransportView
+    urlpatterns.append(path("mcp", MCPTransportView.as_view()))
     urlpatterns.append(path("mcp/", include("django_core_micha.assistant.mcp_urls")))

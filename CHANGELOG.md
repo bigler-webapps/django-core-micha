@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.63.0
+
+- Additive: MCP client compatibility. The transport answers with and without the trailing slash; protected-resource and authorization-server metadata are served at the root, resource/issuer-suffixed and issuer-relative well-known paths (other well-known paths stay 404); the `resource` parameter is accepted with or without the slash and the token audience stays canonical; static clients may declare `redirect_uri_patterns` (https origin and `/`-terminated prefix plus exactly one `[A-Za-z0-9_-]{1,128}` segment, at most 10) for per-connector callbacks such as ChatGPT's, and the code stays bound to the exact callback; MCP views answer JSON only. No migrations. See docs/design/assistant-mcp.md.
+
 ## 3.62.0
 
 - Additive: object scopes for assistant group grants. A group catalogue may declare app-owned object scopes (up to 10, each with up to 500 objects) and reference one from a read group; chats and MCP connections store per scope `all` or an explicit object list. Chat tools, the turn context (`allowed_objects`) and MCP actions receive the effective selection, resolved fail-closed. Adds migrations `0019` and `0020`; catalogues without scopes behave as before. See docs/design/assistant-chat.md and assistant-mcp.md.
