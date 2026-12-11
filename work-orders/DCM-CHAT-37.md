@@ -121,3 +121,9 @@ Land on `main` with a patch version bump and publish; record the version in Comp
 Gate #1 approved by the operator 2026-12-11 ("Gibst du mir die Übergabetexte?" on the summary of DCM-CHAT-37, UCM-CHAT-31, the MAANA-MCP-6 follow-up and MAANA-TRN-15; covers DCM-CHAT-37, UCM-CHAT-31 and the MAANA-MCP-6 follow-up in this order).
 
 ## Completion
+
+- Released as 3.66.1 (patch). Implementer: codex/gpt-6.1-terra (RESULT: DONE; its own test run stalled, the Orchestrator ran the gate).
+- Gate: 67 affected tests green (test_mcp_object_grants, test_mcp_oauth, test_mcp_actions, test_mcp_disclosure, test_mcp_permissions, test_object_grants).
+- Beyond the literal map: `display_object_scopes` no longer filters by exposed actions, so every scope referenced by a returned read group is listed (Expected outcome bullet 2).
+- Review round 1: no findings from any lens. Part B: accurate.
+- Version for MAANA-MCP-6: django-core-micha 3.66.1.

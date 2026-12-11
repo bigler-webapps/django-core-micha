@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.66.1
+
+- The MCP consent payload carries each read group's `object_scope`, so the consent page can place scoped groups under their scope. No migrations.
+
 ## 3.66.0
 
 - Add app-declared static text and bounded overlapping detector requests for long protected strings. No migrations.

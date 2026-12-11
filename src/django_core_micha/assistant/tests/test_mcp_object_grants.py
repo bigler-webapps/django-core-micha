@@ -52,6 +52,11 @@ def approve(client, selection=None, *, form=False, groups=None, approved=True):
 def test_consent_projection_storage_and_list(scoped, signed_in_client):
     page = signed_in_client.get("/api/mcp/authorize/", oauth_request(project_id="project-a"), secure=True)
     assert page.status_code == 200
+    selected_scope = page.json()["selected_scope"]
+    assert {group["id"]: group["object_scope"] for group in selected_scope["groups"]} == {
+        "records": "records_scope", "restricted": "other_scope"}
+    assert {group["object_scope"] for group in selected_scope["groups"] if "object_scope" in group} <= {
+        scope["id"] for scope in selected_scope["object_scopes"]}
     assert page.json()["selected_scope"]["object_scopes"][0] == {
         "id": "records_scope", "label": "Records", "objects": scoped[0]}
     assert approve(signed_in_client, {"records_scope": ["one"]}).status_code == 302
@@ -105,6 +110,7 @@ def test_missing_selection_and_denial(scoped, signed_in_client):
 def test_no_scopes_preserves_consent_projection(mcp_setup, signed_in_client):
     page = signed_in_client.get("/api/mcp/authorize/", oauth_request(project_id="project-a"), secure=True)
     assert "object_scopes" not in page.json()["selected_scope"]
+    assert all("object_scope" not in group for group in page.json()["selected_scope"]["groups"])
     assert approve(signed_in_client).status_code == 302
     assert MCPConnection.objects.get().object_grants == {}
     listing = signed_in_client.get("/api/mcp/connections/", secure=True)

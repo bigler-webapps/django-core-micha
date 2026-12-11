@@ -139,10 +139,9 @@ def catalogue_scopes(user, project_id):
 
 
 def display_object_scopes(user, project_id):
-    _, groups, actions = action_catalogue(user, project_id)
-    exposed = {gid for action in actions.values() for gid in action["group_ids"]}
+    _, groups, _ = action_catalogue(user, project_id)
     referenced = {group.get("object_scope") for group in groups
-                  if group["kind"] == "read" and group["id"] in exposed}
+                  if group["kind"] == "read"}
     return [scope for scope in catalogue_scopes(user, project_id) if scope["id"] in referenced]
 
 
@@ -160,8 +159,11 @@ def display_groups(user, project_id):
             )
         ]
         # Empty read groups remain selectable under consent_snapshot's contract.
-        result.append({"id": group["id"], "label": group["label"],
-                       "kind": "read", "members": members})
+        entry = {"id": group["id"], "label": group["label"],
+                 "kind": "read", "members": members}
+        if "object_scope" in group:
+            entry["object_scope"] = group["object_scope"]
+        result.append(entry)
     return result
 
 def _registered_tools(context):
