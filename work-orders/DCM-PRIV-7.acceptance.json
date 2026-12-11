@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "wo": "DCM-PRIV-7",
+  "environment": {
+    "mode": "local-stack",
+    "base_url": "http://127.0.0.1:8000",
+    "scope": "backend"
+  },
+  "actors": {},
+  "criteria": [
+    {"id": "DCM-PRIV-7-T1", "type": "T", "scope": "backend", "select": "tests/test_masking_chunked_detection.py"},
+    {"id": "DCM-PRIV-7-T2", "type": "T", "scope": "backend", "select": [
+      "tests/test_masking_static_text.py",
+      "tests/test_assistant_masking.py",
+      "tests/test_policy_independent_masking.py"
+    ]}
+  ]
+}
