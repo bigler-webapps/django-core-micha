@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.65.0
+
+- Additive: retain ops delivery result lines containing the rendered commit identifier, while continuing to accept the previous format. No migrations.
+
 ## 3.63.0
 
 - Additive: MCP client compatibility. The transport answers with and without the trailing slash; protected-resource and authorization-server metadata are served at the root, resource/issuer-suffixed and issuer-relative well-known paths (other well-known paths stay 404); the `resource` parameter is accepted with or without the slash and the token audience stays canonical; static clients may declare `redirect_uri_patterns` (https origin and `/`-terminated prefix plus exactly one `[A-Za-z0-9_-]{1,128}` segment, at most 10) for per-connector callbacks such as ChatGPT's, and the code stays bound to the exact callback; MCP views answer JSON only. No migrations. See docs/design/assistant-mcp.md.

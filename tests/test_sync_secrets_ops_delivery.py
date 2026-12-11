@@ -228,6 +228,13 @@ def test_deliver_runs_the_cli_once_with_ordered_environments_and_prints_only_fix
     calls = []
     stdout = (
         "deliver demo/staging -> staging: delivered (changed=1)\n"
+        "deliver demo/staging -> staging commit=012345abcdef: delivered (changed=1)\n"
+        "deliver demo/production -> main-prod commit=012345abcdef: FAILED (delivery_failed)\n"
+        "deliver demo/staging -> staging commit=fedcba987654: unchanged\n"
+        "deliver demo/staging -> staging commit=012345abcde: unchanged\n"
+        "deliver demo/staging -> staging commit=012345abcdef0: unchanged\n"
+        "deliver demo/staging -> staging commit=012345abcdeF: unchanged\n"
+        "deliver demo/staging -> staging commit=012345abcdeg: unchanged\n"
         "hunter2 DJANGO_SECRET_KEY=abc\n"
         "PLAY RECAP staging : ok=3\n"
         "deliver demo/production -> main-prod: FAILED (task: Write each declared credential file)\n"
@@ -244,6 +251,9 @@ def test_deliver_runs_the_cli_once_with_ordered_environments_and_prints_only_fix
     assert calls == [[sys.executable, str(cli), "deliver", "--app", "demo", "--env", "staging", "--env", "production"]]
     assert out.getvalue().splitlines() == [
         "deliver demo/staging -> staging: delivered (changed=1)",
+        "deliver demo/staging -> staging commit=012345abcdef: delivered (changed=1)",
+        "deliver demo/production -> main-prod commit=012345abcdef: FAILED (delivery_failed)",
+        "deliver demo/staging -> staging commit=fedcba987654: unchanged",
         "deliver demo/production -> main-prod: FAILED (task: Write each declared credential file)"]
     assert "hunter2" not in out.getvalue() and "secret stderr" not in out.getvalue()
 

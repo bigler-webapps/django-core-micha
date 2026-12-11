@@ -29,7 +29,7 @@ _MANAGED_LINE = re.compile(r"^managed (staging|production) ([A-Za-z0-9][A-Za-z0-
 _ERROR_LINE = re.compile(r"^error: ([a-z_]{1,40})$", re.M)
 # The characters of a failed task name that the CLI lets through (deliver_secrets._TASK_NAME) plus its fixed reason codes.
 _RESULT_LINE = re.compile(
-    r"^deliver [A-Za-z0-9][A-Za-z0-9._-]{0,62}/(?:staging|production) -> [A-Za-z0-9][A-Za-z0-9._-]{0,62}: "
+    r"^deliver [A-Za-z0-9][A-Za-z0-9._-]{0,62}/(?:staging|production) -> [A-Za-z0-9][A-Za-z0-9._-]{0,62}(?: commit=[0-9a-f]{12})?: "
     r"(?:delivered \(changed=\d{1,4}\)|unchanged|FAILED \([A-Za-z0-9 ,.:()/_-]{1,120}\))$")
 _ERROR_OUT = re.compile(r"^error: [a-z_]{1,40}$")
 
