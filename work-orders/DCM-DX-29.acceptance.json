@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "wo": "DCM-DX-29",
+  "criteria": [
+    {
+      "id": "DCM-DX-29-T1",
+      "type": "T",
+      "scope": "backend"
+    }
+  ]
+}
