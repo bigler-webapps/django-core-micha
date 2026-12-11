@@ -157,4 +157,6 @@ Land on `main` with a minor version bump (additive migration) and publish; recor
 
 ## Gate record
 
+Gate #1 approved by the operator 2026-12-11 ("Ja, ich gebe alles frei"; refresh tokens 30 days rotating, access token 1 h; cause proven by failing tests first, no separate manual check; MAANA-MCP-5 adopts the release).
+
 ## Completion
