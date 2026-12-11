@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "wo": "DCM-CHAT-35",
+  "environment": {
+    "mode": "local-stack",
+    "base_url": "http://127.0.0.1:8000",
+    "scope": "backend"
+  },
+  "actors": {},
+  "criteria": [
+    {"id": "DCM-CHAT-35-T1", "type": "T", "scope": "backend", "select": "src/django_core_micha/assistant/tests/test_mcp_request_tolerance.py"},
+    {"id": "DCM-CHAT-35-T2", "type": "T", "scope": "backend", "select": "src/django_core_micha/assistant/tests/test_mcp_refresh_tokens.py"},
+    {"id": "DCM-CHAT-35-T3", "type": "T", "scope": "backend", "select": "src/django_core_micha/assistant/tests/test_mcp_object_grants.py"},
+    {"id": "DCM-CHAT-35-T4", "type": "T", "scope": "backend", "select": [
+      "src/django_core_micha/assistant/tests/test_mcp_oauth.py",
+      "src/django_core_micha/assistant/tests/test_mcp_client_compatibility.py",
+      "src/django_core_micha/assistant/tests/test_mcp_route_availability.py",
+      "src/django_core_micha/assistant/tests/test_mcp_transport_contract.py",
+      "src/django_core_micha/assistant/tests/test_mcp_permissions.py",
+      "src/django_core_micha/assistant/tests/test_mcp_actions.py",
+      "src/django_core_micha/assistant/tests/test_mcp_disclosure.py"
+    ]}
+  ]
+}
