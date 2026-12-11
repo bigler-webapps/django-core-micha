@@ -20,7 +20,7 @@ Expected outcome:
   - Browser input and provider output never set it. Only the app's settings declare it, as for every other field type.
 - Chunking of the detector step for strings longer than `DCM_ASSISTANT_MASKING_DETECTOR_CHUNK_CHARS`.
   - The setting defaults to 1200 and must lie between 200 and 4000; any other value is `masking_unavailable`.
-  - The overlap between neighbouring chunks is fixed at 200 characters. Cuts fall on whitespace; a chunk without whitespace inside its limit is cut hard at the limit.
+  - The overlap between neighbouring chunks is fixed at 100 characters (about 16 words, the same overlap the detector uses between its own windows). Cuts fall on whitespace; a chunk without whitespace inside its limit is cut hard at the limit.
   - Chunks are sent one after another, each under the existing per-request timeout and bounds.
   - Spans are validated per chunk with the existing rules, shifted to the original offsets and merged with the pattern spans by the existing merge, so over-masking at an overlap is allowed.
   - Any chunk failure, malformed response or exhausted total budget fails the whole string closed with `masking_unavailable`; no partial result is used.
@@ -48,7 +48,7 @@ Expected outcome:
 
 - An app can declare personal text as static and bypass masking. The declaration is reviewed app code, like the operational types. The docs state that `static_text` is only for text the app itself authors.
 - A wrong offset shift would mask the wrong characters or leak a span. Tests cover offsets, Unicode and both chunk edges.
-- An entity longer than the 200-character overlap that straddles a cut may be split across two chunks, and each part is masked on its own. That over-masks or masks only partially. The docs state the overlap as the guaranteed entity length.
+- An entity longer than the 100-character overlap that straddles a cut may be split across two chunks, and each part is masked on its own. That over-masks or masks only partially. The docs state the overlap as the guaranteed entity length.
 - Total latency grows with the number of chunks. The total budget bounds it, and the disclosure cache prevents repeats for the same content.
 
 ### Required tests to write
@@ -56,7 +56,7 @@ Expected outcome:
 - `static_text`: a declared string is returned unchanged with no detector call and no pattern masking, even if it contains an email address. Non-string values and undeclared paths are unaffected; array paths with `"*"` work.
 - Chunking with a fake detector:
   - a string at the chunk size makes one call with today's body;
-  - a 2825-character string makes the expected number of calls, with cuts on whitespace and the 200-character overlap;
+  - a 2825-character string makes the expected number of calls, with cuts on whitespace and the 100-character overlap;
   - spans map back to the correct original offsets, including non-ASCII text;
   - an entity straddling a cut is masked completely through the overlap;
   - overlapping duplicate spans merge;
@@ -136,5 +136,6 @@ Expected outcome:
 ## Gate record
 
 Direction decided by the operator 2026-12-11 (chat reply "dcm-Fähigkeit (b)" to the JG Expertenchat, recorded in jg-ferien JG-AI-11 Gate record a64cecdc).
+Gate #1 approved by the operator 2026-12-11 (click in session local_1e5f212a-77db-4423-a507-983adf826bc4, "Freigeben, Übergabetext"), after the operator's change of the chunk overlap from 200 to 100 characters.
 
 ## Completion
