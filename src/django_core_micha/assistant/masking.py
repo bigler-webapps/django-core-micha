@@ -2,6 +2,10 @@
 import re
 import math
 import secrets
+import asyncio
+from time import monotonic
+
+from django.conf import settings
 
 from .masking_detector import MaskingDetector, MaskingError
 
@@ -75,7 +79,7 @@ async def mask_value(value, profile, *, fields=None, detector=None):
     fields = {} if fields is None else fields
     if not isinstance(fields, dict) or any(not isinstance(k, tuple) or any(not isinstance(x, str) for x in k) or not isinstance(v, str) for k, v in fields.items()):
         raise MaskingError("invalid_masking_input")
-    if not _safe_value(value) or any(v not in OPERATIONS and v not in ALIASES.values() for v in fields.values()):
+    if not _safe_value(value) or any(v not in OPERATIONS and v != "static_text" and v not in ALIASES.values() for v in fields.values()):
         raise MaskingError("invalid_masking_input")
     mapping = {}
     client = detector or MaskingDetector()
@@ -89,6 +93,10 @@ async def mask_value(value, profile, *, fields=None, detector=None):
 
     async def walk(item, path=(), kind=None):
         kind = fields.get(path, kind)
+        if kind == "static_text":
+            if not isinstance(item, str):
+                raise MaskingError("invalid_masking_input")
+            return item
         if kind in OPERATIONS:
             if not _safe_value(item) or isinstance(item, (dict, list)):
                 raise MaskingError("invalid_masking_input")
@@ -130,8 +138,7 @@ async def mask_value(value, profile, *, fields=None, detector=None):
             if not types:
                 raise MaskingError("invalid_masking_input")
             try:
-                response = await client.detect(item, types)
-                spans.extend(_validate_spans(response, item, types))
+                spans.extend(await _detect_spans(client, item, types))
             except Exception:
                 raise MaskingError() from None
         merged = []
@@ -155,3 +162,39 @@ async def mask_value(value, profile, *, fields=None, detector=None):
         raise
     except Exception:
         raise MaskingError("invalid_masking_input") from None
+
+
+async def _detect_spans(client, text, types):
+    size = getattr(settings, "DCM_ASSISTANT_MASKING_DETECTOR_CHUNK_CHARS", 1200)
+    budget = getattr(settings, "DCM_ASSISTANT_MASKING_DETECTOR_TOTAL_TIMEOUT", 30)
+    if (type(size) is not int or not 200 <= size <= 4000 or
+            type(budget) not in (int, float) or not math.isfinite(budget) or not 1 <= budget <= 120):
+        raise MaskingError()
+    if len(text) <= size:
+        return _validate_spans(await client.detect(text, types), text, types)
+
+    deadline = monotonic() + budget
+    result = []
+    seen = set()
+    start = 0
+    while start < len(text):
+        end = min(start + size, len(text))
+        if end < len(text):
+            # Keep exactly 100 characters of overlap while guaranteeing progress.
+            cut = next((i + 1 for i in range(end - 1, start + 99, -1) if text[i].isspace()), None)
+            if cut is not None:
+                end = cut
+        chunk = text[start:end]
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            raise MaskingError()
+        response = await asyncio.wait_for(client.detect(chunk, types), timeout=remaining)
+        for a, b, kind in _validate_spans(response, chunk, types):
+            span = (a + start, b + start, kind)
+            if span not in seen:
+                seen.add(span)
+                result.append(span)
+        if end == len(text):
+            break
+        start = end - 100
+    return result

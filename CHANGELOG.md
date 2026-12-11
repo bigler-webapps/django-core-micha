@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.66.0
+
+- Add app-declared static text and bounded overlapping detector requests for long protected strings. No migrations.
+
 ## 3.65.0
 
 - Additive: retain ops delivery result lines containing the rendered commit identifier, while continuing to accept the previous format. No migrations.

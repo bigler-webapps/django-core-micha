@@ -139,3 +139,21 @@ Direction decided by the operator 2026-12-11 (chat reply "dcm-Fähigkeit (b)" to
 Gate #1 approved by the operator 2026-12-11 (click in session local_1e5f212a-77db-4423-a507-983adf826bc4, "Freigeben, Übergabetext"), after the operator's change of the chunk overlap from 200 to 100 characters.
 
 ## Completion
+
+Implemented by codex/gpt-6.1-terra (high); one fix dispatch (codex, fix_defect) for round-1 findings. Orchestrator pass: diff does what Part A asked, nothing beyond it; only `masking.py` changed in source (the detector client is untouched).
+
+Review: round 1 and closing round 2, lenses envelope, regression, duplication, tests, sec_review. Round 1: 6 distinct raised; fixed: overlap duplicate spans (name placeholder lost), whitespace-cut test too weak, total-timeout test too weak. Round 2 (closing): no blocker. Carried (work-orders/carried.md): total-budget cancellation leaves the client worker thread to run to its per-request timeout; partial plus full name span from adjacent chunks merges to `[MASKED]` (over-masking); single-request test does not pin the HTTP body. Rejected as by design: first-100-character whitespace is ignored when choosing a cut (needed for the fixed overlap and progress); entities longer than the 100-character overlap may be split (named residual risk in Part A, stated in the docs).
+
+Tests: affected set 42 green (new and neighbouring masking tests) plus 134 green in the seven caller test files (disclosure, protected input/turn flow, MCP). Note for operators: `tests.py` must run with the repo `.venv-test` Scripts first on PATH (POSIX form), otherwise the global pytest imports the installed 3.65.0 package.
+
+Part B: accurate. Pre-existing red: none seen.
+
+
+<!-- acceptance:begin -->
+Acceptance (local-stack, ; derived cause: none)
+
+| ID | Type | Status | Run time | Evidence | Reason |
+|---|---|---|---|---|---|
+| DCM-PRIV-7-T1 | T | pass | 2026-12-11 15:30 | .claude/scratch/acceptance-DCM-PRIV-7 @11444e0+3b85dd1b; scope backend, 17 tests, batched x2; shared batch wall 41.61s; reported test time 34.56s; files/classes: tests.test_assistant_masking 0.94s, tests.test_masking_chunked_detection 1.21s, tests.test_masking_static_text 0.05s, tests.test_policy_independent_masking 32.36s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup |  |
+| DCM-PRIV-7-T2 | T | pass | 2026-12-11 15:30 | .claude/scratch/acceptance-DCM-PRIV-7 @11444e0+3b85dd1b; scope backend, 22 tests, batched x2; shared batch wall 41.61s; reported test time 34.56s; files/classes: tests.test_assistant_masking 0.94s, tests.test_masking_chunked_detection 1.21s, tests.test_masking_static_text 0.05s, tests.test_policy_independent_masking 32.36s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup |  |
+<!-- acceptance:end -->
