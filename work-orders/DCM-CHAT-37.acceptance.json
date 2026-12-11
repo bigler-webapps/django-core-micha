@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "wo": "DCM-CHAT-37",
+  "environment": {
+    "mode": "local-stack",
+    "base_url": "http://127.0.0.1:8000",
+    "scope": "backend"
+  },
+  "actors": {},
+  "criteria": [
+    {"id": "DCM-CHAT-37-T1", "type": "T", "scope": "backend", "select": "src/django_core_micha/assistant/tests/test_mcp_object_grants.py"},
+    {"id": "DCM-CHAT-37-T2", "type": "T", "scope": "backend", "select": [
+      "src/django_core_micha/assistant/tests/test_mcp_oauth.py",
+      "src/django_core_micha/assistant/tests/test_mcp_actions.py",
+      "src/django_core_micha/assistant/tests/test_mcp_disclosure.py",
+      "src/django_core_micha/assistant/tests/test_mcp_permissions.py",
+      "src/django_core_micha/assistant/tests/test_object_grants.py"
+    ]}
+  ]
+}
