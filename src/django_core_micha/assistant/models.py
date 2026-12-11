@@ -132,3 +132,14 @@ class MCPAccessToken(models.Model):
 
     class Meta:
         indexes = [models.Index(fields=("expires_at",), name="dcm_mcp_token_exp_idx")]
+
+
+class MCPRefreshToken(models.Model):
+    """Rotating opaque refresh credential stored only as a digest."""
+
+    token_digest = models.CharField(max_length=64, unique=True)
+    connection = models.ForeignKey(MCPConnection, on_delete=models.CASCADE, related_name="refresh_tokens")
+    audience = models.TextField()
+    expires_at = models.DateTimeField()
+    consumed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)

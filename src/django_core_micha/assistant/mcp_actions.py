@@ -13,10 +13,11 @@ from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.utils import timezone
 
-from .models import MCPAccessToken, MCPAuthorizationCode, MCPConnection
+from .models import MCPAccessToken, MCPAuthorizationCode, MCPConnection, MCPRefreshToken
 from .mcp_oauth import (
     ACCESS_TOKEN_TTL,
     AUTHORIZATION_CODE_TTL,
+    REFRESH_TOKEN_TTL,
     MAX_SCOPE_CHOICES,
     MCPError,
     _CODE_CHALLENGE,
@@ -255,10 +256,13 @@ def consent_object_selection(user, project_id, selected_group_ids, raw):
     selected = set(selected_group_ids)
     referenced = {group.get("object_scope") for group in groups
                   if group["kind"] == "read" and group["id"] in selected}
-    scopes = [scope for scope in catalogue_scopes(user, project_id)
-              if scope["id"] in referenced]
+    all_scopes = catalogue_scopes(user, project_id)
+    scopes = [scope for scope in all_scopes if scope["id"] in referenced]
     try:
-        normalized = normalize_object_selection({} if raw is None else raw, scopes)
+        raw = {} if raw is None else raw
+        if not isinstance(raw, dict) or set(raw) - {scope["id"] for scope in all_scopes}:
+            raise ValueError("invalid_selection")
+        normalized = normalize_object_selection({k: v for k, v in raw.items() if k in referenced}, scopes)
     except (ValueError, TypeError):
         raise MCPError("invalid_request") from None
     return {scope["id"]: normalized.get(scope["id"], []) for scope in scopes}
@@ -365,16 +369,48 @@ def redeem_authorization_code(*, raw_code, client_id, redirect_uri, verifier, re
         if not hmac.compare_digest(challenge, code.code_challenge):
             return None
         connection, _user = _connection_and_user(code.connection_id)
-        raw_token = secrets.token_urlsafe(32)
-        MCPAccessToken.objects.create(
-            token_digest=digest_credential(raw_token),
-            connection=connection,
-            audience=config["resource"],
-            expires_at=timezone.now() + timedelta(seconds=ACCESS_TOKEN_TTL),
-        )
-        return raw_token
+        return _issue_token_pair(connection, config["resource"])
     except Exception:
         return None
+
+
+def _issue_token_pair(connection, audience):
+    access, refresh = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+    now = timezone.now()
+    MCPAccessToken.objects.create(token_digest=digest_credential(access), connection=connection,
+                                  audience=audience, expires_at=now + timedelta(seconds=ACCESS_TOKEN_TTL))
+    MCPRefreshToken.objects.create(token_digest=digest_credential(refresh), connection=connection,
+                                   audience=audience, expires_at=now + timedelta(seconds=REFRESH_TOKEN_TTL))
+    return access, refresh
+
+
+@transaction.atomic
+def refresh_access_token(*, raw_token, client_id, resource):
+    import re
+    if not isinstance(raw_token, str) or not re.fullmatch(r"[A-Za-z0-9_-]{43,128}", raw_token):
+        return None
+    config = configuration()
+    token = MCPRefreshToken.objects.filter(token_digest=digest_credential(raw_token)).first()
+    if token is None:
+        return None
+    # Serialize all rotations and replay handling for the same connection.
+    connection = MCPConnection.objects.select_for_update().get(pk=token.connection_id)
+    token = MCPRefreshToken.objects.select_for_update().get(pk=token.pk)
+    now = timezone.now()
+    if token.consumed_at is not None:
+        MCPRefreshToken.objects.filter(connection=connection, consumed_at__isnull=True).update(consumed_at=now)
+        return None
+    if (token.expires_at <= now or connection.client_id != client_id
+            or token.audience != config["resource"]
+            or (resource is not None and not resource_matches(resource, token.audience))):
+        return None
+    try:
+        connection, _user = _connection_and_user(connection.pk)
+    except MCPError:
+        return None
+    token.consumed_at = now
+    token.save(update_fields=("consumed_at",))
+    return _issue_token_pair(connection, token.audience)
 
 
 def _current_action(connection, user, name):

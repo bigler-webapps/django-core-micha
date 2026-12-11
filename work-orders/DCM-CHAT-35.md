@@ -160,3 +160,10 @@ Land on `main` with a minor version bump (additive migration) and publish; recor
 Gate #1 approved by the operator 2026-12-11 ("Ja, ich gebe alles frei"; refresh tokens 30 days rotating, access token 1 h; cause proven by failing tests first, no separate manual check; MAANA-MCP-5 adopts the release).
 
 ## Completion
+
+- Implemented by codex/gpt-6.1-terra (medium). Release 3.64.0 (additive migration 0021). Part B: accurate.
+- Pre-fix evidence (new tests against unchanged code): test_mcp_refresh_tokens.py failed at import (MCPRefreshToken missing); 4 of 14 in test_mcp_request_tolerance.py and test_mcp_object_grants.py failed (list/call tolerance KeyError 'result', rejection log line, unchecked-group consent 400 instead of 302).
+- Affected set (10 files, backend scope): 98 passed, 0 failed, re-run after fixes green. T1-T4 pass.
+- Review round 1: codex/gpt-6.1-terra (envelope, regression, tests, sec_review), codex/gpt-6-luna (duplication). 5 raised after dedup: accepted 2 (envelope: log line lost method/keys for requests with extra top-level keys, fixed; tests: rotation test only compared strings, now uses rotated tokens, fixed), rejected 1 deduplicated finding raised by regression and sec_review (log name could carry a credential if a client sends a token as method/param name): the Envelope fixes the boundary at [A-Za-z0-9/_.-] up to 64 chars; no change, noted for the Expertenchat. Fixes joined the landing as small inspected edits (self-check: reordered two assignments, strengthened one test; scoped tests rerun green).
+- Pre-existing red: none seen. Foreign open path: .claude/ (workspace scratch, not this WO).
+- Release for MAANA-MCP-5: django-core-micha 3.64.0.

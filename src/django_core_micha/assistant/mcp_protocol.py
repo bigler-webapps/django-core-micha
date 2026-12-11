@@ -1,6 +1,8 @@
 """Bounded JSON-RPC Streamable HTTP surface for app-owned read actions."""
 
 import json
+import logging
+import re
 
 from asgiref.sync import async_to_sync
 from django.core.exceptions import RequestDataTooBig
@@ -13,6 +15,14 @@ from .mcp_actions import available_actions
 from .mcp_oauth import MAX_TOOL_ARGUMENT_BYTES, MCPError
 from .mcp_service import invoke_mcp_action
 from .mcp_views import MCPBaseView
+
+
+logger = logging.getLogger(__name__)
+_SAFE_LOG_NAME = re.compile(r"[A-Za-z0-9/_.-]{1,64}\Z")
+
+
+def _log_name(value):
+    return value if isinstance(value, str) and _SAFE_LOG_NAME.fullmatch(value) else "<invalid>"
 
 
 MAX_MCP_REQUEST_BYTES = MAX_TOOL_ARGUMENT_BYTES + 16 * 1024
@@ -29,7 +39,9 @@ def _object_without_duplicates(pairs):
     return result
 
 
-def _rpc_error(request_id, code, message):
+def _rpc_error(request_id, code, message, method=None, params=None):
+    keys = sorted(_log_name(key) for key in params)[:10] if isinstance(params, dict) else []
+    logger.warning("MCP request error method=%s code=%s params=%s", _log_name(method), code, keys)
     return {"jsonrpc": "2.0", "id": request_id,
             "error": {"code": code, "message": message}}
 
@@ -60,55 +72,58 @@ class MCPTransportView(MCPBaseView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
+        method, params = None, None
         content_type = request.META.get("CONTENT_TYPE", "").split(";", 1)[0].lower()
         try:
             content_length = int(request.META.get("CONTENT_LENGTH") or 0)
         except (TypeError, ValueError):
             content_length = MAX_MCP_REQUEST_BYTES + 1
         if content_type != "application/json" or content_length > MAX_MCP_REQUEST_BYTES:
-            return Response(_rpc_error(None, -32600, "Invalid request."), status=400)
+            return Response(_rpc_error(None, -32600, "Invalid request.", method, params), status=400)
         try:
             body = request.body
         except RequestDataTooBig:
-            return Response(_rpc_error(None, -32600, "Invalid request."), status=400)
+            return Response(_rpc_error(None, -32600, "Invalid request.", method, params), status=400)
         if len(body) > MAX_MCP_REQUEST_BYTES:
-            return Response(_rpc_error(None, -32600, "Invalid request."), status=400)
+            return Response(_rpc_error(None, -32600, "Invalid request.", method, params), status=400)
         try:
             message = json.loads(body, object_pairs_hook=_object_without_duplicates,
                                  parse_constant=lambda _value: (_ for _ in ()).throw(ValueError()))
         except (UnicodeDecodeError, ValueError, TypeError):
-            return Response(_rpc_error(None, -32700, "Invalid JSON."), status=400)
+            return Response(_rpc_error(None, -32700, "Invalid JSON.", method, params), status=400)
+        if isinstance(message, dict):
+            method, params = message.get("method"), message.get("params", {})
         if not isinstance(message, dict) or set(message) - {"jsonrpc", "id", "method", "params"}:
-            return Response(_rpc_error(None, -32600, "Invalid request."), status=400)
+            return Response(_rpc_error(None, -32600, "Invalid request.", method, params), status=400)
         request_id = message.get("id")
         if ("id" in message and (isinstance(request_id, bool)
                 or not isinstance(request_id, (str, int))
                 or (isinstance(request_id, str) and len(request_id) > 128))):
-            return Response(_rpc_error(None, -32600, "Invalid request."), status=400)
+            return Response(_rpc_error(None, -32600, "Invalid request.", method, params), status=400)
         if message.get("jsonrpc") != "2.0" or not isinstance(message.get("method"), str):
-            return Response(_rpc_error(request_id, -32600, "Invalid request."), status=400)
+            return Response(_rpc_error(request_id, -32600, "Invalid request.", method, params), status=400)
         params = message.get("params", {})
         if not isinstance(params, dict):
-            return Response(_rpc_error(request_id, -32602, "Invalid parameters."), status=400)
+            return Response(_rpc_error(request_id, -32602, "Invalid parameters.", method, params), status=400)
         if "id" not in message:
             if message["method"] in {"notifications/initialized", "notifications/cancelled"}:
                 return Response(status=202)
-            return Response(_rpc_error(None, -32600, "Invalid request."), status=400)
+            return Response(_rpc_error(None, -32600, "Invalid request.", method, params), status=400)
         try:
             result = self._dispatch_method(request, message["method"], params)
             response = {"jsonrpc": "2.0", "id": request_id, "result": result}
         except _RPCFailure as failure:
-            response = _rpc_error(request_id, failure.code, failure.message)
+            response = _rpc_error(request_id, failure.code, failure.message, method, params)
         except Exception:
-            response = _rpc_error(request_id, -32603, "Request failed.")
+            response = _rpc_error(request_id, -32603, "Request failed.", method, params)
         try:
             encoded = json.dumps(response, ensure_ascii=False, allow_nan=False,
                                  separators=(",", ":")).encode("utf-8")
         except (TypeError, ValueError):
-            response = _rpc_error(request_id, -32603, "Request failed.")
+            response = _rpc_error(request_id, -32603, "Request failed.", method, params)
             encoded = json.dumps(response, separators=(",", ":")).encode("utf-8")
         if len(encoded) > MAX_MCP_RESPONSE_BYTES:
-            response = _rpc_error(request_id, -32603, "Request failed.")
+            response = _rpc_error(request_id, -32603, "Request failed.", method, params)
         output = Response(response)
         output["Cache-Control"] = "no-store"
         return output
@@ -128,7 +143,7 @@ class MCPTransportView(MCPBaseView):
         if method == "ping":
             return {}
         if method == "tools/list":
-            if set(params) - {"cursor"} or params.get("cursor") is not None:
+            if params.get("cursor") is not None:
                 raise _RPCFailure(-32602, "Invalid parameters.")
             try:
                 _connection, _user, tools = available_actions(request.auth.connection_id, request.user.pk)
@@ -136,7 +151,7 @@ class MCPTransportView(MCPBaseView):
             except MCPError:
                 raise _RPCFailure(-32000, "Request unavailable.") from None
         if method == "tools/call":
-            if set(params) != {"name", "arguments"} or not isinstance(params.get("name"), str):
+            if not isinstance(params.get("name"), str):
                 raise _RPCFailure(-32602, "Invalid parameters.")
             arguments = params.get("arguments")
             if not isinstance(arguments, dict):

@@ -21,6 +21,7 @@ from .mcp_actions import (
     display_object_scopes,
     issue_authorization_code,
     redeem_authorization_code,
+    refresh_access_token,
     scope_choices,
 )
 from .mcp_oauth import (
@@ -234,21 +235,25 @@ class MCPTokenView(MCPBaseView):
             return _oauth_error("invalid_request")
         try:
             data = _post_data(request, {
-                "grant_type", "client_id", "code", "redirect_uri", "code_verifier", "resource"
+                "grant_type", "client_id", "code", "redirect_uri", "code_verifier", "resource", "refresh_token"
             })
-            if data.get("grant_type") != "authorization_code":
+            if data.get("grant_type") == "authorization_code":
+                pair = redeem_authorization_code(
+                    raw_code=data.get("code"), client_id=data.get("client_id"),
+                    redirect_uri=data.get("redirect_uri"), verifier=data.get("code_verifier"),
+                    resource=data.get("resource"),
+                )
+            elif data.get("grant_type") == "refresh_token":
+                pair = refresh_access_token(raw_token=data.get("refresh_token"),
+                                            client_id=data.get("client_id"), resource=data.get("resource"))
+            else:
                 return _oauth_error("unsupported_grant_type")
-            raw_token = redeem_authorization_code(
-                raw_code=data.get("code"),
-                client_id=data.get("client_id"),
-                redirect_uri=data.get("redirect_uri"),
-                verifier=data.get("code_verifier"),
-                resource=data.get("resource"),
-            )
-            if raw_token is None:
+            if pair is None:
                 return _oauth_error("invalid_grant")
+            raw_token, raw_refresh = pair
             return _no_store(Response({
                 "access_token": raw_token,
+                "refresh_token": raw_refresh,
                 "token_type": "Bearer",
                 "expires_in": ACCESS_TOKEN_TTL,
                 "resource": configuration()["resource"],

@@ -1,4 +1,4 @@
-﻿# Assistant MCP contract, version 3.52
+﻿# Assistant MCP contract, version 3.64
 
 This opt-in adapter exposes app-owned read actions over HTTPS using MCP Streamable HTTP and OAuth authorization code with S256 PKCE. It is disabled by default. An app must supply its own sign-in and browser consent surface. The browser page does not receive access tokens or authorization codes.
 
@@ -38,10 +38,14 @@ The configured consent page retains the OAuth query parameters across sign-in an
 
 Submit to `POST /api/mcp/authorize/` with the OAuth parameters, `project_id`, selected `group_ids` and `approved`. JSON accepts a boolean and an array. A native `application/x-www-form-urlencoded` form accepts repeated `group_ids` and `approved=true` or `approved=false`; include the CSRF token. A successful approval redirects directly to the registered client callback with `code` and `state`; denial redirects with `error=access_denied` and `state`. Submit natively so neither credential nor callback passes through page JavaScript.
 
-When an eligible read group with an MCP action references an object scope, the selected project includes `object_scopes` with each scope's id, label and current objects. Approval may include `object_selection`, a map from selected groups' scope ids to `"all"` or a list of object ids. A form sends this map as a JSON-encoded string. Missing scopes grant no objects; unknown scopes or object ids are rejected. The connection stores the selection, and changing it requires a new consent. The connections list includes `object_selection` only when the stored selection is a non-empty map.
+When an eligible read group with an MCP action references an object scope, the selected project includes `object_scopes` with each scope's id, label and current objects. Approval may include `object_selection`, a map from selected groups' scope ids to `"all"` or a list of object ids. A form sends this map as a JSON-encoded string. Missing scopes grant no objects; unknown scopes or object ids are rejected. Known scopes not referenced by selected groups are ignored. The connection stores the selection, and changing it requires a new consent. The connections list includes `object_selection` only when the stored selection is a non-empty map.
 
 Each action handler receives `chat.allowed_objects`, a map of scope ids to sets of currently allowed object ids. Explicit lists are intersected with current objects; `"all"` includes objects added later. Missing or malformed stored selections and scopes outside the connection's selected groups grant no objects. Apps must apply these sets to their object reads.
 
 `GET /api/mcp/connections/` lists the signed-in user's active connections with client name, project and groups. `POST /api/mcp/connections/<id>/revoke/` revokes an owned connection. The page should show and allow revocation of each connection.
 
 The API returns safe failure codes such as `invalid_client`, `invalid_request`, `consent_unavailable`, `configuration_unavailable`, and `not_found`; show a generic actionable failure and do not expose credentials. A revoked or stale connection, changed authorization, invalid release or unavailable masking fails closed. Tokens are short-lived, audience-bound, and persisted as digests; the token endpoint is for the registered MCP client, not the browser page.
+
+Access tokens last 3600 seconds. Authorization-code exchanges also return an opaque refresh token valid for 30 days. Refresh with `grant_type=refresh_token`, `client_id`, `refresh_token`, and an optional matching `resource`; rotation consumes the old token. Reuse invalidates all outstanding refresh tokens for the connection. Revocation or lost project access prevents refresh. Credentials are stored only as digests.
+
+The transport ignores unknown `tools/list` and `tools/call` parameters; pagination cursors remain unsupported. Error logs contain only sanitized method and parameter names and the error code, never values.

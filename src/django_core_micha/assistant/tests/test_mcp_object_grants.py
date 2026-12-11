@@ -88,7 +88,7 @@ def test_live_resolution_and_catalogue_changes(scoped, signed_in_client, mcp_set
 
 @pytest.mark.parametrize("selection", [
     {"unknown": "all"}, {"records_scope": ["unknown"]}, {"records_scope": 1},
-    {"other_scope": "all"}, [], "all",
+    [], "all",
 ])
 def test_invalid_selection_rejected(scoped, signed_in_client, selection):
     assert approve(signed_in_client, selection).status_code == 400
@@ -126,3 +126,10 @@ def test_unavailable_group_scope_is_empty(scoped, signed_in_client, mcp_setup, s
     settings.DCM_ASSISTANT_GROUP_CATALOGUE = unavailable_catalogue
     async_to_sync(invoke_mcp_action)(connection.pk, mcp_setup["user"].pk, "read_record", {})
     assert scoped[1][-1] == {"records_scope": frozenset({"one", "two"}), "other_scope": frozenset()}
+
+
+def test_unchecked_group_scope_is_ignored(scoped, signed_in_client):
+    response = approve(signed_in_client, {"records_scope": ["one"], "other_scope": "all"})
+    assert response.status_code == 302
+    assert MCPConnection.objects.get().object_grants == {"records_scope": ["one"]}
+    assert approve(signed_in_client, {"unknown": "all"}).status_code == 400

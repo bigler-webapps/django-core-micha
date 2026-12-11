@@ -8,7 +8,8 @@ from django.conf import settings
 
 
 AUTHORIZATION_CODE_TTL = 90
-ACCESS_TOKEN_TTL = 300
+ACCESS_TOKEN_TTL = 3600
+REFRESH_TOKEN_TTL = 30 * 24 * 60 * 60
 MAX_SCOPE_CHOICES = 500
 MAX_TOOL_ARGUMENT_BYTES = 32 * 1024
 MAX_TOOL_CITATION_BYTES = 64 * 1024
@@ -160,7 +161,7 @@ def authorization_metadata():
         "authorization_endpoint": config["consent_url"],
         "token_endpoint": resource + "token/",
         "response_types_supported": ["code"],
-        "grant_types_supported": ["authorization_code"],
+        "grant_types_supported": ["authorization_code", "refresh_token"],
         "code_challenge_methods_supported": ["S256"],
         "token_endpoint_auth_methods_supported": ["none"],
     }

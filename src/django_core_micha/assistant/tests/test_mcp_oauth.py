@@ -33,7 +33,7 @@ def test_oauth_discovery_is_app_scoped_and_mcp_is_opt_in(mcp_setup, settings):
         "authorization_endpoint": CONSENT_URL,
         "token_endpoint": RESOURCE + "token/",
         "response_types_supported": ["code"],
-        "grant_types_supported": ["authorization_code"],
+        "grant_types_supported": ["authorization_code", "refresh_token"],
         "code_challenge_methods_supported": ["S256"],
         "token_endpoint_auth_methods_supported": ["none"],
     }
