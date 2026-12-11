@@ -531,13 +531,20 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
                                                                  input_spec.source_version, message))
             input_provenance = (message, disclosure.releases[-1])
         if context_protected:
-            context_text = await disclosure.prepare(context_text)
-            if not isinstance(context_text, str):
+            if input_spec is not None:
+                context_text, static_paths = await disclosure.prepare_context(context_text)
+            else:
+                context_text = await disclosure.prepare(context_text)
+            if input_spec is None and not isinstance(context_text, str):
                 context_text = json.dumps(context_text, ensure_ascii=False)
-        if input_spec is not None and context_text:
+        if input_spec is not None and (context_text or (context_protected and not isinstance(context_text, str))):
             # A trusted context hook can incorporate the submitted message too.
-            context_text = await disclosure.prepare(ProtectedPayload(input_spec.category, input_spec.release_id,
-                                                                      input_spec.source_version, context_text))
+            if context_protected:
+                from .protected_context import mask_context
+                context_text = await mask_context(disclosure, context_text, static_paths, input_spec)
+            else:
+                context_text = await disclosure.prepare(ProtectedPayload(input_spec.category, input_spec.release_id,
+                                                                          input_spec.source_version, context_text))
             if not isinstance(context_text, str):
                 context_text = json.dumps(context_text, ensure_ascii=False)
         new_summary = None if protected else await _summarize_if_needed(current, user, message, turn)

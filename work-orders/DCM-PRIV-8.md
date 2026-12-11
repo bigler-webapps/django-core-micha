@@ -112,3 +112,10 @@ Expected outcome:
 Gate #1 approved by the operator 2026-12-11 (click in session local_1e5f212a-77db-4423-a507-983adf826bc4, "Freigeben, Übergabetext"); defect reported by the JG Expertenchat from the JG-AI-11 proof on 3.66.0.
 
 ## Completion
+
+- Implementer: codex/gpt-6.1-terra effort high (raised from medium: Tier 3 shared-core). Part B: accurate.
+- Diff: disclosure.prepare_context returns the concrete static_text paths of the first pass; new protected_context.mask_context swaps those strings for one-time tokens, masks the segments between them under the input category, restores the strings; fail closed as protected_content_unavailable. No static paths, unprotected context and no input spec behave as before.
+- Tests: 16 affected tests green (backend scope). New test covers static path, plain-part and protected-field message masking, unprotected context and failing second pass.
+- Review round 1: envelope, regression, duplication, tests, sec_review. 3 raised (one rejected: keys along a declared path are trusted by mask_value and never renamed); 2 test-strength findings accepted and fixed. Hook canary: not denied for the implementer, coverage unverified.
+- Review round 2 (closing): regression, duplication, sec_review no findings; envelope and tests raised 2 test-strength defects (stub detector does not isolate second-pass masking of the protected field nor pin an email in a plain part vs static). Not blockers: carried in work-orders/carried.md.
+- Pre-existing red: none seen.

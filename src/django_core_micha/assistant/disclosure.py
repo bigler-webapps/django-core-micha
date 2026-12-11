@@ -134,7 +134,16 @@ class DisclosureSession:
         except Exception:
             raise DriverError("protected_content_unavailable") from None
 
-    async def _prepare(self, value):
+    async def prepare_context(self, value):
+        """Prepare a context and return the concrete paths of declared static text."""
+        try:
+            paths = []
+            result = await self._prepare(value, static_paths=paths)
+            return result, paths
+        except Exception:
+            raise DriverError("protected_content_unavailable") from None
+
+    async def _prepare(self, value, *, static_paths=None, path=()):
         if isinstance(value, ProtectedPayload):
             from .masking import mask_value
             if not isinstance(value.category, str) or not value.category:
@@ -171,11 +180,32 @@ class DisclosureSession:
             self._releases[record] = None
             self._names.append((record, dict(cached[1])))
             await self.recheck()
-            return json.loads(cached[0])
+            result = json.loads(cached[0])
+            if static_paths is not None:
+                for field_path, kind in (config.fields or {}).items():
+                    if kind == "static_text":
+                        _collect_static_paths(result, field_path, path, static_paths)
+            return result
         if isinstance(value, dict):
-            return {key: await self._prepare(item) for key, item in value.items()}
+            return {key: await self._prepare(item, static_paths=static_paths, path=path + (key,))
+                    for key, item in value.items()}
         if isinstance(value, list):
-            return [await self._prepare(item) for item in value]
+            return [await self._prepare(item, static_paths=static_paths, path=path + (index,))
+                    for index, item in enumerate(value)]
         if isinstance(value, tuple):
-            return [await self._prepare(item) for item in value]
+            return [await self._prepare(item, static_paths=static_paths, path=path + (index,))
+                    for index, item in enumerate(value)]
         return value
+
+
+def _collect_static_paths(value, remaining, path, paths):
+    if not remaining:
+        if isinstance(value, str):
+            paths.append(path)
+        return
+    key, *tail = remaining
+    if isinstance(value, dict) and key in value:
+        _collect_static_paths(value[key], tail, path + (key,), paths)
+    elif isinstance(value, list) and key == "*":
+        for index, item in enumerate(value):
+            _collect_static_paths(item, tail, path + (index,), paths)

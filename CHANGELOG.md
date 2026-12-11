@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.66.2
+
+- Preserve declared static text across both protected-context masking passes while masking the remaining context. No migrations.
+
 ## 3.66.1
 
 - The MCP consent payload carries each read group's `object_scope`, so the consent page can place scoped groups under their scope. No migrations.
