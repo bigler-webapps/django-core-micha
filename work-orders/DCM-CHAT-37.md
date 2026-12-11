@@ -118,4 +118,6 @@ Land on `main` with a patch version bump and publish; record the version in Comp
 
 ## Gate record
 
+Gate #1 approved by the operator 2026-12-11 ("Gibst du mir die Übergabetexte?" on the summary of DCM-CHAT-37, UCM-CHAT-31, the MAANA-MCP-6 follow-up and MAANA-TRN-15; covers DCM-CHAT-37, UCM-CHAT-31 and the MAANA-MCP-6 follow-up in this order).
+
 ## Completion
