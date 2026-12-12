@@ -165,5 +165,6 @@ For `discovery` the batched text is about 244 characters, one detector request i
 
 Finding and measurements by the HRAM Expertenchat 2026-12-12 (staging-hram MCP "Action unavailable.", probes read-only). Direction proposed by the Infra Expertenchat (masking owner): batched leaf detection, UUID exclusion, structure masking of MCP results, tool-level `static_text`; rejected: restricting the detector to some categories, raising timeouts only.
 Direction approved by the operator 2026-12-12 (chat reply "dcm-WO wie oben beschrieben schreiben -> kannst du schreiben" in session local_1e5f212a-77db-4423-a507-983adf826bc4).
+Gate #1 approved by the operator 2026-12-12 (click in session local_1e5f212a-77db-4423-a507-983adf826bc4, "Freigeben, Übergabetext ausgeben").
 
 ## Completion
