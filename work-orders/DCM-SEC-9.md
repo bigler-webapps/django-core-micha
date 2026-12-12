@@ -153,4 +153,6 @@ Land with `land.py`; the register row moves to `in-review` on landing and to `do
 
 ## Gate record
 
+Gate #1 approved by the operator 2026-12-12 (chat reply "Ja, fünf starten" in the WM-SEC-50 Expertenchat).
+
 ## Completion
