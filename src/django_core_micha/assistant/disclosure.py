@@ -21,6 +21,7 @@ class ProtectedInputSpec:
     category: str
     release_id: object = field(repr=False)
     source_version: object = field(repr=False)
+    message_kind: object = None
 
 
 @dataclass(frozen=True)
@@ -29,6 +30,14 @@ class ProtectedPayload:
     release_id: object = field(repr=False)
     source_version: object = field(repr=False)
     value: object = field(repr=False)
+    rules: object = field(default=None, repr=False)
+
+
+@dataclass(frozen=True)
+class FieldSelection:
+    category: str
+    content: dict = field(default_factory=dict)
+    sources: dict = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -146,6 +155,11 @@ class DisclosureSession:
     async def _prepare(self, value, *, static_paths=None, path=()):
         if isinstance(value, ProtectedPayload):
             from .masking import mask_value
+            from .masking_contract import FIELD_SELECTION, LEGACY, masking_contract
+            from .masking_selected import mask_selected
+            contract = masking_contract()
+            if contract == LEGACY and value.rules is not None:
+                raise ValueError
             if not isinstance(value.category, str) or not value.category:
                 raise ValueError
             if any(type(identifier) not in (str, int) or identifier == ""
@@ -160,16 +174,20 @@ class DisclosureSession:
             record = Release(value.category, value.release_id, value.source_version,
                              profile.id, profile.revision, profile.version)
             canonical = json.dumps(value.value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
-            field_types = tuple(sorted((config.fields or {}).items()))
+            rules = config.fields if value.rules is None else value.rules
+            field_types = tuple(sorted((rules or {}).items()))
             scope = (settings.DCM_AI_POLICY_APP_ID, settings.DCM_AI_POLICY_ENVIRONMENT,
                      getattr(self.user, "pk", None), getattr(self.chat, "pk", None), record,
-                     field_types, hashlib.sha256(canonical.encode()).digest())
+                     contract, field_types, hashlib.sha256(canonical.encode()).digest())
             with _lock:
                 cached = _cache.get(scope)
                 if cached is not None:
                     _cache.move_to_end(scope)
             if cached is None:
-                masked, names = await mask_value(value.value, profile, fields=config.fields)
+                if contract == FIELD_SELECTION:
+                    masked, names = await mask_selected(value.value, profile, rules=rules)
+                else:
+                    masked, names = await mask_value(value.value, profile, fields=config.fields)
                 # Round-trip both validates the output and prevents shared mutable cache state.
                 cached = (json.dumps(masked, ensure_ascii=False, allow_nan=False), dict(names))
                 with _lock:
@@ -181,7 +199,7 @@ class DisclosureSession:
             self._names.append((record, dict(cached[1])))
             await self.recheck()
             result = json.loads(cached[0])
-            if static_paths is not None:
+            if static_paths is not None and contract == LEGACY:
                 for field_path, kind in (config.fields or {}).items():
                     if kind == "static_text":
                         _collect_static_paths(result, field_path, path, static_paths)

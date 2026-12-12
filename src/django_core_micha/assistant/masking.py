@@ -185,27 +185,31 @@ async def mask_value(value, profile, *, fields=None, detector=None):
             spans.extend((m.start(), m.end(), "card_number") for m in _CARD.finditer(item) if _luhn(m.group()))
         if profile.requires_detector and item and not _UUID.fullmatch(item):
             spans.extend(next(span_iter))
-        merged = []
-        for start, end, typ in sorted(spans):
-            if merged and start < merged[-1][1]:
-                a, b, kinds, count = merged[-1]
-                merged[-1] = (a, max(b, end), kinds | {typ}, count + 1)
-            else:
-                merged.append((start, end, {typ}, 1))
-        chunks, pos = [], 0
-        for start, end, kinds, count in merged:
-            chunks.append(item[pos:start])
-            kind = "person_name" if kinds == {"person_name"} and count == 1 else None
-            chunks.append(replacement(item[start:end], kind))
-            pos = end
-        chunks.append(item[pos:])
-        return "".join(chunks)
+        return _replace_spans(item, spans, replacement)
     try:
         return await walk(value), mapping
     except MaskingError:
         raise
     except Exception:
         raise MaskingError("invalid_masking_input") from None
+
+
+def _replace_spans(item, spans, replacement):
+    merged = []
+    for start, end, typ in sorted(spans):
+        if merged and start < merged[-1][1]:
+            a, b, kinds, count = merged[-1]
+            merged[-1] = (a, max(b, end), kinds | {typ}, count + 1)
+        else:
+            merged.append((start, end, {typ}, 1))
+    chunks, pos = [], 0
+    for start, end, kinds, count in merged:
+        chunks.append(item[pos:start])
+        kind = "person_name" if kinds == {"person_name"} and count == 1 else None
+        chunks.append(replacement(item[start:end], kind))
+        pos = end
+    chunks.append(item[pos:])
+    return "".join(chunks)
 
 
 async def _detect_spans(client, text, types):

@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.69.0
+
+- Additive: opt-in field selection contract for assistant masking (`DCM_ASSISTANT_MASKING_CONTRACT = "field_selection"`). Apps declare which fields are replaced directly (no detector call) and which free-text strings go to the detector, for chat payloads, the protected input message and MCP content and citations (`ProtectedInputSpec.message_kind`, `ProtectedPayload.rules`, `ToolSpec.masking` with `FieldSelection`). Undeclared data passes unchanged with zero detector calls; protected-input replay is bound to the selection. The legacy contract stays the default and is unchanged, so upgrading the pin alone keeps existing protection. No migrations. See docs/design/assistant-masking.md and assistant-mcp.md.
+
 ## 3.68.0
 
 - Batch structured masking detector input, skip canonical UUIDs and mask MCP JSON results as structured values with tool-declared static text. No migrations.

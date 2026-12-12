@@ -13,6 +13,7 @@ class ToolSpec:
     handler: object
     protected: bool = False
     static_text: tuple = ()
+    masking: tuple = ()
 
 @dataclass(frozen=True)
 class ToolResult:
@@ -54,7 +55,21 @@ def _validate_tool_registry(value):
         raise ValueError("invalid_tool_registry")
     if any(not isinstance(getattr(tool, "input_schema", None), dict) for tool in tools):
         raise ValueError("invalid_tool_registry")
+    from .disclosure import FieldSelection
+    from .masking_selected import rules_overlap
     for tool in tools:
+        selections = getattr(tool, "masking", ())
+        if (not isinstance(selections, (tuple, list)) or any(
+                not isinstance(selection, FieldSelection) or not isinstance(selection.category, str) or
+                any(not isinstance(rules, dict) or any(
+                    not isinstance(path, tuple) or not isinstance(kind, str)
+                    for path, kind in rules.items()) for rules in (selection.content, selection.sources))
+                for selection in selections)):
+            raise ValueError("invalid_tool_registry")
+        if any(rules_overlap(getattr(a, surface), getattr(b, surface))
+               for i, a in enumerate(selections) for b in selections[i + 1:]
+               for surface in ("content", "sources")):
+            raise ValueError("invalid_tool_registry")
         paths = getattr(tool, "static_text", ())
         if (not isinstance(paths, (tuple, list)) or any(
                 not isinstance(path, tuple) or not path or
@@ -148,7 +163,8 @@ def protected_input_spec(chat, user, turn):
         fn = _hook("PROTECTED_INPUT")
         value = fn(chat, user, turn) if fn is not None else None
         if value is not None and (type(value) is not ProtectedInputSpec
-                or value.category not in settings.DCM_ASSISTANT_PROTECTED_CATEGORIES):
+                or value.category not in settings.DCM_ASSISTANT_PROTECTED_CATEGORIES
+                or (value.message_kind is not None and not isinstance(value.message_kind, str))):
             raise ValueError
         return value
     except Exception:

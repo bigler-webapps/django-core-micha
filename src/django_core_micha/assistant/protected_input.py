@@ -9,28 +9,58 @@ from django.conf import settings
 from .disclosure import Release
 
 
-def _mac(turn, text, release):
+def _mac(turn, text, release, selection=None):
     key = hmac.new(settings.SECRET_KEY.encode(), b"dcm-assistant-protected-input-v1", hashlib.sha256).digest()
     payload = [str(turn.chat_id), str(turn.pk), turn.sequence, text, release]
+    if selection is not None:
+        payload.append(selection)
     data = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
     return hmac.new(key, data, hashlib.sha256).hexdigest()
 
 
-def encode_input(turn, text, release):
+def selection_digest(contract, category, message_kind, rules):
+    if rules is None:
+        rules = {}
+    if not isinstance(rules, dict) or any(
+        not isinstance(path, tuple) or any(not isinstance(part, str) or not part for part in path)
+        or not isinstance(kind, str) for path, kind in rules.items()
+    ):
+        raise ValueError("invalid_masking_input")
+    value = {"contract": contract, "category": category, "message_kind": message_kind,
+             "rules": [[list(path), kind] for path, kind in sorted(rules.items())]}
+    canonical = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(canonical.encode()).hexdigest()
+
+
+def input_selection(turn):
+    value = turn.protected_input
+    if not isinstance(value, dict):
+        raise ValueError
+    selection = value.get("selection")
+    if "selection" in value and (not isinstance(selection, str) or len(selection) != 64):
+        raise ValueError
+    return selection
+
+
+def encode_input(turn, text, release, selection=None):
     record = asdict(release)
-    return {"text": text, "release": record, "mac": _mac(turn, text, record)}
+    result = {"text": text, "release": record, "mac": _mac(turn, text, record, selection)}
+    if selection is not None:
+        result["selection"] = selection
+    return result
 
 
 def verified_input(turn):
     value = turn.protected_input
-    if not isinstance(value, dict) or set(value) != {"text", "release", "mac"}:
+    if not isinstance(value, dict) or set(value) not in ({"text", "release", "mac"}, {"text", "release", "mac", "selection"}):
         raise ValueError
+    selection = input_selection(turn)
     text, record, mac = value["text"], value["release"], value["mac"]
     if not isinstance(text, str) or not isinstance(record, dict) or not isinstance(mac, str):
         raise ValueError
     release = Release(**record)
     if not isinstance(turn.protected_replay, list) or record not in turn.protected_replay:
         raise ValueError
-    if not hmac.compare_digest(_mac(turn, text, record), mac):
+    if not hmac.compare_digest(_mac(turn, text, record, selection), mac):
         raise ValueError
     return text, release

@@ -51,6 +51,55 @@ For each structured value, DCM batches detector-bound string values and untruste
 
 Use bounded error responses `{ "code": "invalid_request" }` (400), `unauthorised` (401 or 403), `too_large` (413), `busy` (429), `unavailable` (503) or `timeout` (504). DCM treats other statuses, malformed responses, expiration of the client timeout and required inputs outside the bound as unavailable. Errors use stable codes and omit text, spans, exception detail and identifiers. The service and client omit request bodies and detected values from logs, metrics and other diagnostics. A required detector failure stops external provider dispatch. Baseline never calls this service.
 
+## Field selection contract (DCM-PRIV-12, DCM 3.69.0 and later)
+
+The sections above describe the **legacy contract**: every registered category profile is applied to everything an action or protected payload carries (aliases, patterns, detector over all strings and keys, wholesale protected-input context pass). It stays the default. Upgrading the DCM pin alone changes nothing.
+
+The **field selection contract** inverts the default: nothing is masked and the detector is never called unless trusted app code selects a field. Select it per deployment with the server setting `DCM_ASSISTANT_MASKING_CONTRACT = "field_selection"`. The only accepted values are `"legacy"` (also when the setting is absent) and `"field_selection"`; any other value fails closed (`protected_content_unavailable`, also for otherwise ordinary chats). Absent categories, a failed profile lookup or an empty configuration never select the new contract. Browser input and provider output cannot choose it or any rule.
+
+### Rules
+
+A rule set maps a path (tuple of exact JSON path components, `"*"` for a list position) to a kind:
+
+- a semantic type of the category's profile (`person_name`, `email`, `iban`, ...): **direct masking**. The whole value at that path is replaced under the profile (`[MASKED]`, or a restorable name token where the profile allows it). The detector is not contacted, even under the Context profile. A typed field never selects its siblings or its enclosing object.
+- `"free_text"`: **detection**. The string at that path is the only text that may reach the detector, together with the deterministic checks (patterns, card numbers) limited to the profile's types. Only selected strings enter the request, separated by newlines and in one batched pass; keys, paths, surrounding JSON, directly masked values, other strings and UUIDs never do. Existing span validation, length and byte bounds, chunking and timeouts apply. Every selected occurrence is masked on its own; equal text at unselected paths stays unchanged.
+
+Legacy markers inside a rule set (`static_text`, `booking_date`, `value_date`, `amount`, `currency`) have no effect under this contract. An unknown kind, a type missing from the profile, a malformed or empty path, a rule that is a prefix of another, a selected path that meets the wrong structure (a list where an object is required, a non-container before the path ends) and a non-string at a `free_text` path are refused. A missing key or a `null` is simply absent. An empty rule set is valid: the value passes unchanged, no profile is read and no detector call happens. A required release, profile or detection failure stops the affected disclosure; flows without detection stay usable while the detector is down.
+
+### Where rules are declared
+
+- **Chat payloads.** `ProtectedCategory(profile, fields)`: `fields` is the rule set for every `ProtectedPayload` of that category. `ProtectedPayload(..., rules=...)` replaces it for one payload (new contract only; refused under legacy).
+- **Chat input.** `ProtectedInputSpec(category, release_id, source_version, message_kind=None)`. `message_kind` is `None` (the message is not masked, the release is still recorded), a profile type, or `"free_text"` for the whole message. Selecting the message does not select the context: the wholesale context pass of the legacy contract is skipped, and only `ProtectedPayload` parts of the context are prepared under their category's rules. Ordinary chats (hook returns `None`) are unchanged and never detect.
+- **MCP.** `ToolSpec(..., masking=(FieldSelection(category, content={...}, sources={...}),))`. `content` rules apply to the result content of that tool and `sources` rules to its citations. A selection never affects another tool, category or surface; an action without any rules makes no detector call and needs neither a category nor a profile. See `assistant-mcp.md`. `ToolSpec.static_text` has no effect under the new contract.
+
+Synthetic examples:
+
+```python
+# 1. Explicit empty selection: nothing is masked, no detector call, no profile needed (MCP).
+ToolSpec("search", "Search", "Search the catalogue.", schema, handler)
+
+# 2. Direct masking only (no detector call): the typed value is replaced as a whole.
+FieldSelection("people", content={("records", "*", "email"): "email"})
+
+# 3. Selected free text: only the "note" strings of the records are sent to the detector.
+ProtectedCategory("context", {("records", "*", "note"): "free_text"})
+
+# Chat input: mask the entire submitted message as free text.
+ProtectedInputSpec("people", release_id, source_version, message_kind="free_text")
+```
+
+### Replay and cache isolation
+
+Protected-input provenance records a digest of the contract, category, message kind and category rules, bound into the record's MAC. Stored text produced under another contract, mode or rule set is refused (`protected_history_unverified`); start a fresh protected chat after changing the declaration. Payload cache entries are keyed by contract and effective rules, so a rule change never reuses an earlier result. Authorization, consent, revocation, release rechecks and the ban on restoring names at MCP egress are unchanged. Logs and diagnostics never carry raw content.
+
+### Adoption, risk and rollback
+
+An undeclared sensitive field is **not** masked under this contract. Before adopting, inventory every path through which personal data can reach a provider, an MCP client or stored history: message text, turn context, tool arguments, tool results, citations and source labels, repair and continuation prompts, and copies of one value in several places (a context hook that embeds the submitted message, a tool that echoes another tool's output). Declare each of them; an empty selection is a deliberate statement that the app carries no such data on that surface. Keep technical secret filtering and permission checks as they are; they are independent of this feature.
+
+- *Direct adoption (no earlier masking configuration):* require DCM 3.69.0 or later, set `DCM_ASSISTANT_MASKING_CONTRACT = "field_selection"`, declare the selections (possibly none), keep the release callback and profile publication for protected payloads, verify on staging with production-equivalent configuration.
+- *Migration of a legacy app:* review the data paths first, translate the legacy `fields` (aliases and patterns no longer apply: every typed or free-text field must be declared), set the switch together with the new declarations in one change, and verify on staging with the same synthetic payloads as before. Earlier protected chats become unverifiable and a new protected chat is needed.
+- *Rollback:* restore the previous app configuration (switch back to `"legacy"` or remove it, previous declarations) together with the matching pin. Protected-input records written under the new contract are not accepted by the legacy contract or by earlier DCM versions (`protected_history_unverified`); start a fresh protected chat.
+
 ## Chat display (UCM-CHAT-24)
 
 The existing `assistant_text` field of a turn is the server-authorised display string for the current recipient. Protected turns add `protected_response: true`. The flag is absent on ordinary turns. This applies to paginated REST `results`, the socket `history.turns` list and the socket `{"type":"turn","turn":{...}}` frame. REST responses containing protected display text are private and use `Cache-Control: no-store`.

@@ -61,11 +61,14 @@ def _unique_object(pairs):
     return result
 
 
-async def _mask_egress(value, disclosure, tool=None):
+async def _mask_egress(value, disclosure, tool=None, surface="content"):
     """Apply each configured protection profile to all output, including citations."""
     from .masking import mask_value
+    from .masking_contract import FIELD_SELECTION, masking_contract
+    from .masking_selected import mask_selected, rules_overlap, selected_present
     try:
         value = await disclosure.prepare(value)
+        original = value
         serialized = False
         if isinstance(value, str):
             try:
@@ -74,15 +77,32 @@ async def _mask_egress(value, disclosure, tool=None):
                     value, serialized = parsed, True
             except (ValueError, TypeError):
                 pass
-        categories = getattr(settings, "DCM_ASSISTANT_PROTECTED_CATEGORIES", {})
-        if not isinstance(categories, dict) or not categories:
-            raise ValueError
-        for category in categories:
-            config, profile = await sync_to_async(disclosure_module._profile)(category)
-            fields = dict(config.fields or {})
-            for path in getattr(tool, "static_text", ()):
-                fields.setdefault(path, "static_text")
-            value, _ = await mask_value(value, profile, fields=fields)
+        if masking_contract() == FIELD_SELECTION:
+            selections = getattr(tool, "masking", ())
+            if any(rules_overlap(getattr(a, surface), getattr(b, surface))
+                   for i, a in enumerate(selections) for b in selections[i + 1:]):
+                raise ValueError
+            changed = False
+            for selection in selections:
+                rules = getattr(selection, surface)
+                if not rules or not selected_present(value, rules):
+                    continue
+                _, profile = await sync_to_async(disclosure_module._profile)(selection.category)
+                value, _ = await mask_selected(value, profile, rules=rules)
+                changed = True
+            if not changed:
+                value, serialized = original, False
+        else:
+            categories = getattr(settings, "DCM_ASSISTANT_PROTECTED_CATEGORIES", {})
+            if not isinstance(categories, dict) or not categories:
+                raise ValueError
+            for category in categories:
+                config, profile = await sync_to_async(disclosure_module._profile)(category)
+                fields = dict(config.fields or {})
+                if surface == "content":
+                    for path in getattr(tool, "static_text", ()):
+                        fields.setdefault(path, "static_text")
+                value, _ = await mask_value(value, profile, fields=fields)
         if disclosure.active:
             await disclosure.recheck()
         return json.dumps(value, ensure_ascii=False, allow_nan=False) if serialized else value
@@ -121,8 +141,8 @@ async def invoke_mcp_action(connection_id, user_id, name, arguments):
         )
         if not isinstance(sources, list):
             raise DriverError("execution_output_invalid")
-        content = await _mask_egress(content, disclosure, action["tool"])
-        sources = await _mask_egress(sources, disclosure)
+        content = await _mask_egress(content, disclosure, action["tool"], "content")
+        sources = await _mask_egress(sources, disclosure, action["tool"], "sources")
         if contains_protected([content, sources]):
             raise DriverError("protected_content_unavailable")
         if disclosure.active:

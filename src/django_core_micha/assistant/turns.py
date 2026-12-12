@@ -475,10 +475,12 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
         current = await sync_to_async(AssistantChat.objects.get)(pk=chat.pk)
         # Fail closed even if the server hook itself fails.
         try:
+            from .masking_contract import FIELD_SELECTION, LEGACY, masking_contract
+            contract = masking_contract()
             input_spec = await sync_to_async(protected_input_spec)(current, user, turn)
-        except DriverError:
+        except (DriverError, ValueError):
             protected = True
-            raise
+            raise DriverError("protected_content_unavailable") from None
         if input_spec is not None:
             protected = True
             if turn.driver not in ("openai_api", "anthropic_api"):
@@ -512,13 +514,20 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
         if categories or protected:
             disclosure = DisclosureSession(user, current)
         if input_spec is not None:
-            from .protected_input import verified_input
+            from .protected_input import input_selection, selection_digest, verified_input
             try:
+                if contract == LEGACY and input_spec.message_kind is not None:
+                    raise ValueError
+                selection = (selection_digest(contract, input_spec.category, input_spec.message_kind,
+                    settings.DCM_ASSISTANT_PROTECTED_CATEGORIES[input_spec.category].fields)
+                    if contract == FIELD_SELECTION else None)
                 if await sync_to_async(latest_summary)(current):
                     raise ValueError
                 replay_check = DisclosureSession(user, current)
                 for index, old_turn in enumerate(history_turns):
                     masked, release = verified_input(old_turn)
+                    if input_selection(old_turn) != selection:
+                        raise ValueError
                     if not isinstance(old_turn.protected_replay, list) or asdict(release) not in old_turn.protected_replay:
                         raise ValueError
                     replay_check.add_replay([release])
@@ -527,17 +536,18 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
             except Exception:
                 await emit({"type": "notice", "code": "protected_history_unverified"})
                 raise DriverError("protected_content_unavailable") from None
+            rules = ({(): input_spec.message_kind} if input_spec.message_kind is not None else {}) if contract == FIELD_SELECTION else None
             message = await disclosure.prepare(ProtectedPayload(input_spec.category, input_spec.release_id,
-                                                                 input_spec.source_version, message))
-            input_provenance = (message, disclosure.releases[-1])
+                                                                 input_spec.source_version, message, rules))
+            input_provenance = (message, disclosure.releases[-1], selection) if selection is not None else (message, disclosure.releases[-1])
         if context_protected:
             if input_spec is not None:
                 context_text, static_paths = await disclosure.prepare_context(context_text)
             else:
                 context_text = await disclosure.prepare(context_text)
-            if input_spec is None and not isinstance(context_text, str):
+            if (input_spec is None or contract == FIELD_SELECTION) and not isinstance(context_text, str):
                 context_text = json.dumps(context_text, ensure_ascii=False)
-        if input_spec is not None and (context_text or (context_protected and not isinstance(context_text, str))):
+        if input_spec is not None and contract == LEGACY and (context_text or (context_protected and not isinstance(context_text, str))):
             # A trusted context hook can incorporate the submitted message too.
             if context_protected:
                 from .protected_context import mask_context
