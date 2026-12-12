@@ -1,6 +1,6 @@
 services:
   postgres:
-    image: postgres:18
+    image: postgres:19
     container_name: dcm-test-postgres
     environment:
       POSTGRES_DB: dcm_test
