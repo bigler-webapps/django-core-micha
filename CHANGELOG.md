@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.68.0
+
+- Batch structured masking detector input, skip canonical UUIDs and mask MCP JSON results as structured values with tool-declared static text. No migrations.
+
 ## 3.67.0
 
 - Bound image attachment dimensions, pixel count and size before decoding.

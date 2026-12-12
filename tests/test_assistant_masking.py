@@ -60,7 +60,8 @@ def test_context_key_names_are_not_restorable():
     profile = MaskingProfile("context", 1, 1, {"person_name": True}, True)
     class Detector:
         async def detect(self, text, types):
-            spans = [{"start": 0, "end": len(text), "type": "person_name"}] if text == "Synthetic Person" else []
+            start = text.find("Synthetic Person")
+            spans = [{"start": start, "end": start + len("Synthetic Person"), "type": "person_name"}] if start >= 0 else []
             return {"schema": 1, "spans": spans}
     masked, names = run({"Synthetic Person": "safe"}, profile, detector=Detector())
     assert masked == {"[MASKED]": "safe"} and names == {}

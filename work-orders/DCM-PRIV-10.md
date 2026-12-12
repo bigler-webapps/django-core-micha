@@ -168,3 +168,25 @@ Direction approved by the operator 2026-12-12 (chat reply "dcm-WO wie oben besch
 Gate #1 approved by the operator 2026-12-12 (click in session local_1e5f212a-77db-4423-a507-983adf826bc4, "Freigeben, Übergabetext ausgeben").
 
 ## Completion
+
+Part B: accurate (one addition: `action["tool"]` in `invoke_mcp_action` is the `ToolSpec`).
+
+Implemented by codex/gpt-6.1-terra (medium) plus two fix dispatches (fix_defect, medium). Landed as dcm 3.68.0.
+
+Orchestrator pass against Part A: (1) done: one batched pass per structured value with spans clipped per string, canonical-UUID exclusion, MCP JSON results masked as structure, `ToolSpec.static_text` result paths scoped to the invoked tool, invalid declarations refused at registration, docs, CHANGELOG, version. (2) beyond Part A: JSON text with duplicate object keys is masked as a string, never parsed (content would be lost); a category-declared path keeps its configured type over a tool `static_text` (config wins), both documented. (3) not done: no change to detector, timeouts or chunk defaults, as scoped.
+
+Review: round 1 and closing round 2, all five lenses (envelope, regression, duplication, tests, sec_review) on hosted OpenAI routes; sec_review found nothing in both rounds. 8 raised (deduplicated), 6 accepted and fixed (duplicate-key loss, invoke-path test, UUID pattern test, aggregate-bound tests, adjacent-name under-detection probe, UTF-8 boundary test), worst accepted: defect. Rejected: the aggregate 16384/65536 bound on the batched text (fixed by Part A, regression lens raised it in both rounds), config-over-tool precedence (deliberate, documented). Carried (work-orders/carried.md): aggregate-bound regression risk (defect), config-over-tool precedence (nit). Fixes after round 1 and 2 got no further review (round limit). The UTF-8 byte bound coincides with the character bound (4 bytes per code point at most) and is not separately reachable.
+
+Tests: affected set run through tests.py with the repo venv (117 + 207 passed, 0 failed in the last two full runs of the set; acceptance T1 42 tests, T2 21 tests, pass). The tests.py gate file lists two stale units (`.py::tests.test_mcp_egress_structure_masking`, `.py::tests.test_policy_independent_masking`) created by two early runs that used the global pytest (collection error, AppRegistryNotReady); they cannot turn green and keep the gate line RED. Every real test of the set is green. The scratch gate file could not be reset (deletion refused by the auto-mode classifier); infrastructure artifact, not a product failure.
+
+Pre-existing red: none seen. Hook canary: not denied for either implementer run (unverified hook coverage, reported).
+
+
+<!-- acceptance:begin -->
+Acceptance (local-stack, ; derived cause: none)
+
+| ID | Type | Status | Run time | Evidence | Reason |
+|---|---|---|---|---|---|
+| DCM-PRIV-10-T1 | T | pass | 2026-12-12 12:45 | .claude/scratch/acceptance-DCM-PRIV-10 @2dfba22+b67e3408; scope backend, 42 tests, batched x2; shared batch wall 67.20s; reported test time 55.57s; files/classes: src.django_core_micha.assistant.tests.test_mcp_disclosure 53.21s, tests.test_assistant_masking 0.18s, tests.test_masking_batched_detection 0.14s, tests.test_masking_chunked_detection 1.19s, tests.test_masking_static_text 0.06s, tests.test_mcp_egress_structure_masking 0.79s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup |  |
+| DCM-PRIV-10-T2 | T | pass | 2026-12-12 12:45 | .claude/scratch/acceptance-DCM-PRIV-10 @2dfba22+b67e3408; scope backend, 21 tests, batched x2; shared batch wall 67.20s; reported test time 55.57s; files/classes: src.django_core_micha.assistant.tests.test_mcp_disclosure 53.21s, tests.test_assistant_masking 0.18s, tests.test_masking_batched_detection 0.14s, tests.test_masking_chunked_detection 1.19s, tests.test_masking_static_text 0.06s, tests.test_mcp_egress_structure_masking 0.79s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup |  |
+<!-- acceptance:end -->

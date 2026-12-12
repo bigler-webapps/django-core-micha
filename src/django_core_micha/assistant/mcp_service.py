@@ -52,20 +52,40 @@ def _validate_arguments(arguments, project_id, group_ids):
     return arguments
 
 
-async def _mask_egress(value, disclosure):
+def _unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON key")
+        result[key] = value
+    return result
+
+
+async def _mask_egress(value, disclosure, tool=None):
     """Apply each configured protection profile to all output, including citations."""
     from .masking import mask_value
     try:
         value = await disclosure.prepare(value)
+        serialized = False
+        if isinstance(value, str):
+            try:
+                parsed = json.loads(value, object_pairs_hook=_unique_object)
+                if isinstance(parsed, (dict, list)):
+                    value, serialized = parsed, True
+            except (ValueError, TypeError):
+                pass
         categories = getattr(settings, "DCM_ASSISTANT_PROTECTED_CATEGORIES", {})
         if not isinstance(categories, dict) or not categories:
             raise ValueError
         for category in categories:
             config, profile = await sync_to_async(disclosure_module._profile)(category)
-            value, _ = await mask_value(value, profile, fields=config.fields)
+            fields = dict(config.fields or {})
+            for path in getattr(tool, "static_text", ()):
+                fields.setdefault(path, "static_text")
+            value, _ = await mask_value(value, profile, fields=fields)
         if disclosure.active:
             await disclosure.recheck()
-        return value
+        return json.dumps(value, ensure_ascii=False, allow_nan=False) if serialized else value
     except Exception:
         raise DriverError("protected_content_unavailable") from None
 
@@ -101,7 +121,7 @@ async def invoke_mcp_action(connection_id, user_id, name, arguments):
         )
         if not isinstance(sources, list):
             raise DriverError("execution_output_invalid")
-        content = await _mask_egress(content, disclosure)
+        content = await _mask_egress(content, disclosure, action["tool"])
         sources = await _mask_egress(sources, disclosure)
         if contains_protected([content, sources]):
             raise DriverError("protected_content_unavailable")

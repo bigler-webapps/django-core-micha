@@ -27,6 +27,8 @@ PATTERNS = [
 ]
 
 
+_UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\Z")
+
 _CARD = re.compile(r"(?<![0-9])(?:[0-9][ -]?){12,18}[0-9](?![0-9])")
 
 
@@ -91,6 +93,56 @@ async def mask_value(value, profile, *, fields=None, detector=None):
             return token
         return "[MASKED]"
 
+    detector_items = []
+
+    def collect(item, path=(), kind=None):
+        kind = fields.get(path, kind)
+        if kind == "static_text":
+            if not isinstance(item, str):
+                raise MaskingError("invalid_masking_input")
+            return
+        if kind in OPERATIONS:
+            if not _safe_value(item) or isinstance(item, (dict, list)):
+                raise MaskingError("invalid_masking_input")
+            return
+        if kind in profile.types:
+            return
+        if isinstance(item, dict):
+            for key, child in item.items():
+                child_path = path + (key,)
+                trusted = _normal(key) in ALIASES or any(p[:len(child_path)] == child_path for p in fields)
+                if not trusted:
+                    collect(key)
+                collect(child, child_path, ALIASES.get(_normal(key)))
+        elif isinstance(item, list):
+            for child in item:
+                collect(child, path + ("*",))
+        elif isinstance(item, str) and item and not _UUID.fullmatch(item):
+            detector_items.append(item)
+
+    detector_spans = []
+    if profile.requires_detector:
+        collect(value)
+        if detector_items:
+            types = sorted(profile.types)
+            if not types:
+                raise MaskingError("invalid_masking_input")
+            text = "\n".join(detector_items)
+            if (any(len(item) > 16384 or len(item.encode("utf-8")) > 65536 for item in detector_items)
+                    or len(text) > 16384 or len(text.encode("utf-8")) > 65536):
+                raise MaskingError()
+            try:
+                spans = await _detect_spans(client, text, types)
+            except Exception:
+                raise MaskingError() from None
+            offset = 0
+            for item in detector_items:
+                end = offset + len(item)
+                detector_spans.append([(max(a, offset) - offset, min(b, end) - offset, typ)
+                                       for a, b, typ in spans if a < end and b > offset])
+                offset = end + 1
+    span_iter = iter(detector_spans)
+
     async def walk(item, path=(), kind=None):
         kind = fields.get(path, kind)
         if kind == "static_text":
@@ -131,16 +183,8 @@ async def mask_value(value, profile, *, fields=None, detector=None):
         spans = [(m.start(), m.end(), k) for k, pattern in PATTERNS if k in profile.types for m in pattern.finditer(item)]
         if "card_number" in profile.types:
             spans.extend((m.start(), m.end(), "card_number") for m in _CARD.finditer(item) if _luhn(m.group()))
-        if profile.requires_detector and item:
-            if len(item) > 16384 or len(item.encode("utf-8")) > 65536:
-                raise MaskingError()
-            types = sorted(profile.types)
-            if not types:
-                raise MaskingError("invalid_masking_input")
-            try:
-                spans.extend(await _detect_spans(client, item, types))
-            except Exception:
-                raise MaskingError() from None
+        if profile.requires_detector and item and not _UUID.fullmatch(item):
+            spans.extend(next(span_iter))
         merged = []
         for start, end, typ in sorted(spans):
             if merged and start < merged[-1][1]:

@@ -15,7 +15,8 @@ class Detector:
 
     async def detect(self, text, types):
         self.calls.append(text)
-        spans = [{"start": 0, "end": len(text), "type": "email"}] if text == "private" else []
+        start = text.find("private")
+        spans = [{"start": start, "end": start + 7, "type": "email"}] if start >= 0 else []
         return {"schema": 1, "spans": spans}
 
 
@@ -41,4 +42,4 @@ def test_static_array_paths_and_undeclared_fields():
     value = {"rows": [{"text": "person@example.org", "other": "private"}]}
     masked, _ = run(value, {("rows", "*", "text"): "static_text"}, detector)
     assert masked == {"rows": [{"text": "person@example.org", "other": "[MASKED]"}]}
-    assert detector.calls == ["other", "private"]
+    assert detector.calls == ["other\nprivate"]

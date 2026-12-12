@@ -12,6 +12,7 @@ class ToolSpec:
     input_schema: dict
     handler: object
     protected: bool = False
+    static_text: tuple = ()
 
 @dataclass(frozen=True)
 class ToolResult:
@@ -53,6 +54,13 @@ def _validate_tool_registry(value):
         raise ValueError("invalid_tool_registry")
     if any(not isinstance(getattr(tool, "input_schema", None), dict) for tool in tools):
         raise ValueError("invalid_tool_registry")
+    for tool in tools:
+        paths = getattr(tool, "static_text", ())
+        if (not isinstance(paths, (tuple, list)) or any(
+                not isinstance(path, tuple) or not path or
+                any(not isinstance(part, str) or not part for part in path)
+                for path in paths)):
+            raise ValueError("invalid_tool_registry")
     return tools
 
 def tools_for_chat(chat):
