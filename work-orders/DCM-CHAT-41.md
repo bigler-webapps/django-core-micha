@@ -6,11 +6,13 @@
 
 Expose a separate private-lab-only async route with authenticated job ownership and explicit queue states. Keep all commercial consumers ineligible.
 
-Require an enrolled private lab, verified Operator, deliberate choice, fixed trusted destination and protected queue payloads. Support submitted, waiting, ready, complete, timeout and failure with bounded polling and no duplicate dispatch. Allow unmasked use only for this exact approved route. Refuse unsupported tools and streaming.
+Require an enrolled private lab, verified Operator, deliberate choice, fixed trusted destination and protected queue payloads. Support submitted, waiting, ready, complete, timeout and failure with bounded polling and no duplicate dispatch. Enforce the app minimum before enqueue. Refuse unsupported tools and streaming.
 
-A separate HRAM-owned hpc-bridge WO must protect queued requests and replies through processing, expiry and purge. Record its ID and verified delivery evidence before enabling this route. The current one-hour plaintext retention is unacceptable. Synchronous no_store does not protect asynchronous turns. Require written Infra approval of the unmasked private-lab scope and retention policy, plus HRAM verification of the protected asynchronous path. Missing or withdrawn evidence keeps the route unavailable. Never fall back to another provider.
+A separate HRAM-owned hpc-bridge WO must protect queued requests and replies through processing, expiry and purge. Record its ID and verified delivery evidence before enabling this route. The current one-hour plaintext retention is unacceptable. Synchronous no_store does not protect asynchronous turns. Require written Infra approval of the private-lab disclosure scope and retention policy, plus HRAM verification of the protected asynchronous path. Missing or withdrawn evidence keeps the route unavailable. Never fall back to another provider.
 
 ## Scope + non-goals
+
+Apply DCM-PRIV-13 per app, trusted group and exact funding route. Standard (default) preserves mandatory direct replacements and detector text. Context additionally detects every other eligible outbound text field, including new ones, except app exclusions. The app owns these rules. No Operator bypass, client override or silent downgrade. Require DCM-CHAT-38 capability checks before any activation.
 
 - Target: django-core-micha on main. Changes to linked repositories belong to their own orders.
 - Existing capabilities: DCM already resolves managed policy revisions and exposes assistant drivers. UCM consumes the public catalogue and selection contract.
@@ -33,7 +35,7 @@ A leaked job identifier could reveal another request. Reject mismatched caller, 
 
 ## Required evidence
 
-- DCM-CHAT-41-T1 (backend) — Use a stub to prove job isolation, timeouts, origin checks, rejected commercial and non-Operator requests, disabled protection bypass elsewhere and no plaintext logging. Using stubs, deny submission when the bridge still retains plaintext, HRAM evidence is missing or Infra approval is absent or withdrawn. Require verified queue protection and both approvals before unmasked dispatch. Stub missing, invalid and rotated credentials. Verify redacted failures and zero dispatch without a usable credential.
+- DCM-CHAT-41-T1 (backend) — Use a stub to prove job isolation, timeouts, origin checks, rejected commercial and non-Operator requests, no protection bypass and no plaintext logging. Using stubs, deny submission when the bridge still retains plaintext, HRAM evidence is missing or Infra approval is absent or withdrawn. Require verified queue protection and both approvals before any dispatch. Stub missing, invalid and rotated credentials. Verify redacted failures and zero dispatch without a usable credential. Test Standard and Context with new and excluded text, minimum protection and zero outbound calls if required protection fails.
 
 Use synthetic actors and fixtures. Cover applicable permission and security tests, denial paths and the affected inventories. No real payments, prompts, credentials or personal records in evidence.
 
@@ -102,6 +104,8 @@ Use synthetic actors and fixtures. Cover applicable permission and security test
 Use the configured orchestrator workflow and independent review for this snapshot. Record actual routing, scoped tests, acceptance results per criterion and outstanding findings here. Keep every row unverified until evidence exists.
 
 ## Gate record
+
+2026-12-13 — Operator amendment in the BCO planning chat. Use app-owned Standard opt-in and Context opt-out after the standalone DCM-PRIV-13 release. Existing provider holds remain. Planning only. No new implementation, handover or promotion approval.
 
 Pending. Planning only.
 

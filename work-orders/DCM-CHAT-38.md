@@ -16,7 +16,7 @@ An eligible Operator can see “Sonnet · Claude-Abo” and “Sonnet · Anthrop
 
 **Restore contract (BCO-UI-35).** For app policies, preserve the latest accepted value per scope across a BCO staging restore. Reject lower revisions and conflicting equal versions. Identical replays are idempotent. Never mint a replacement for a missing production revision.
 
-**DCM-PRIV-12 compatibility.** Exercise policy resolution and common selection under both the default `legacy` and explicit `field_selection` contracts in DCM 3.69.0. A trusted app selects its masking contract independently of group, funding source and model. An effective protection requirement is a constraint on eligible dispatch. If the route cannot satisfy it using the app's contract, refuse dispatch. Keep the app's field selection intact across policy refresh and retry. The subscription driver boundary belongs to DCM-CHAT-39.
+**Managed masking after DCM-PRIV-13.** Apply DCM-PRIV-13 per app, trusted group and exact funding route. Standard (default) preserves mandatory direct replacements and detector text. Context additionally detects every other eligible outbound text field, including new ones, except app exclusions. The app owns these rules. No Operator bypass, client override or silent downgrade. The standalone release owns field processing. This order binds its trusted mode to selection, dispatch, retries and replay. Preserve legacy and PRIV-12 on upgrade. Report verified app, environment, workload, route and supported modes before BCO publication. A profile receipt alone proves no enforcement. Reject unknown or unsupported modes, stale capabilities and incompatible selections before sending. Keep technical profile revisions separate. Never send fields or exclusions to BCO. DCM-CHAT-39 owns subscription dispatch.
 
 ## Scope + non-goals
 
@@ -41,7 +41,7 @@ An older consumer might ignore group restrictions. An acknowledged policy must m
 
 - DCM-CHAT-38-T1 (backend) — Cover narrowing and revoked access at dispatch, forged client role, older consumer fixture, mixed revisions, replay, opt-out and independent masking. Assert group lists and actual driver choice agree. Exercise two Sonnet entries with different funding, a valid explicit paid selection, a legacy ambiguous key, expiration between selection and send, project change, retry and revoked subscription. Count zero paid dispatches for every rejected choice. Preserve the existing DCM rejection of lower revisions as required by BCO-UI-35. Start with 15000006, reject 15000005 and 1, and verify a higher reconciled delivery and its acknowledgement after the app policy cutover. Restore regression under BCO-UI-35. Reject a delayed policy after a newer selection has been served. Never issue a selection ID for a superseded revision.
 
-- DCM-CHAT-38-T1 also covers both masking contracts in the managed-policy tests. Use the same actor, grant, workload and policy with the setting omitted, explicit `legacy` and `field_selection`. Assert the effective profile, selection eligibility and actual dispatch agree. Exercise an ordinary workload with empty selection and a required protected workload. Profile revocation, incompatibility, invalid contract and attempts to override the contract from the client must never grant a protected dispatch. Prove masking publication and model policy revisions remain independent. Reuse the DCM-PRIV-12 chat fixtures for regression coverage.
+- DCM-CHAT-38-T1 also covers both masking contracts in the managed-policy tests. Use the same actor, grant, workload and policy with the setting omitted, explicit `legacy` and `field_selection`. Assert the effective profile, selection eligibility and actual dispatch agree. Exercise an ordinary workload with empty selection and a required protected workload. Profile revocation, incompatibility, invalid contract and attempts to override the contract from the client must never grant a protected dispatch. Prove masking publication and model policy revisions remain independent. Reuse the DCM-PRIV-12 chat fixtures for regression coverage. Add adopted Standard and Context on the same synthetic payload. Capture actual provider and detector inputs, prove new versus excluded siblings, mandatory text under Standard, route isolation, forged mode refusal, support loss before retry and no unsafe calls.
 
 Use synthetic actors and fixtures. Cover applicable permission and security tests, denial paths and the affected inventories. No real payments, prompts, credentials or personal records in evidence.
 
@@ -113,6 +113,8 @@ Use synthetic actors and fixtures. Cover applicable permission and security test
 Use the configured orchestrator workflow and independent review for this snapshot. Record actual routing, scoped tests, acceptance results per criterion and outstanding findings here. Keep every row unverified until evidence exists.
 
 ## Gate record
+
+2026-12-13 — Operator amendment in the BCO planning chat. Use app-owned Standard opt-in and Context opt-out after the standalone DCM-PRIV-13 release. Existing provider holds remain. Planning only. No new implementation, handover or promotion approval.
 
 Gate #1 approved by the operator 2026-12-12 (BCO planning chat, explicit reply approving the 23 pilot WOs, excluding Gemini and sciCORE). This approval covers DCM-CHAT-38 at 8aef356.
 

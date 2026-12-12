@@ -19,6 +19,8 @@ Support User, Privileged and Operator. Only trusted app identity can establish O
 
 ## Tier and prerequisites
 
+DCM-PRIV-13 must be published and installable first. DCM and BCO billing may then proceed alongside all nine app reviews. No app rollout gates billing development.
+
 Tier 3 · Effort: 7/10 · shared core.
 
 BCO-AI-5 contract. Depends on DCM-BILL-18 and DCM-BILL-19. Own the trusted group resolver. Combine app-attested identity and Operator status with approved grants and expiry, then supply the scoped result to DCM-CHAT-38. Chat alone applies model eligibility.
@@ -31,7 +33,7 @@ Incorrect expiry or stale role cache can grant unauthorized access or silently s
 
 ## Required evidence
 
-- DCM-BILL-20-T1 (backend) — Test just before and at expiry, indefinite grant, concurrent revocation, existing paid plan, free access, forged role, hard cap, zero limit, missing group and independent Operator usage. Restore regression under BCO-UI-35. Restore an older privileged rule after revocation. It cannot restore elevated access.
+- DCM-BILL-20-T1 (backend) — Test just before and at expiry, indefinite grant, concurrent revocation, existing paid plan, free access, forged role, hard cap, zero limit, missing group and independent Operator usage. Restore regression under BCO-UI-35. Restore an older privileged rule after revocation. It cannot restore elevated access. Verify compatibility with the released DCM-PRIV-13 baseline and consumers without managed modes. No billing operation may alter an app masking decision.
 
 Use synthetic actors and fixtures. Cover applicable permission and security tests, denial paths and the affected inventories. No real payments, prompts, credentials or personal records in evidence.
 
@@ -100,6 +102,8 @@ Use synthetic actors and fixtures. Cover applicable permission and security test
 Use the configured orchestrator workflow and independent review for this snapshot. Record actual routing, scoped tests, acceptance results per criterion and outstanding findings here. Keep every row unverified until evidence exists.
 
 ## Gate record
+
+2026-12-13 — Operator amendment in the BCO planning chat. DCM-PRIV-13 must be published and installable first. DCM and BCO billing may then proceed alongside all nine app reviews. No app rollout gates billing development. Planning only. No new implementation, handover or promotion approval.
 
 Gate #1 approved by the operator 2026-12-12 (BCO planning chat, explicit reply approving the 23 pilot WOs, excluding Gemini and sciCORE). This approval covers DCM-BILL-20 at 8aef356.
 

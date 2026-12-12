@@ -29,6 +29,8 @@ Accept the app-attested billing context and require its package identity at rese
 
 ## Tier and prerequisites
 
+DCM-PRIV-13 must be published and installable first. DCM and BCO billing may then proceed alongside all nine app reviews. No app rollout gates billing development. Own only the later billing minor. Preserve the published Privacy API and do not bundle a second Privacy migration.
+
 Tier 3 · Effort: 8/10 · shared core.
 
 BCO-AI-7, DCM-BILL-18 and DCM-BILL-20. Consumer contracts for UCM-BILL-13 and MAANA-AI-9.
@@ -43,7 +45,7 @@ Membership changes or racing members can double-charge or bill the wrong account
 
 ## Required evidence
 
-- DCM-BILL-21-T1 (backend) — Cover two teams and one user, two concurrent members taking the last credit, seat revocation, full team with funded personal wallet, individual ceiling, reversal and retries. Verify personal ledger remains unchanged. Cover unbound, ambiguous and expired packages, mismatched app, missing membership versus missing seat, parallel claims and renewal during settlement. An earlier-expiring funded seat on another team cannot pay. Include the combined compatibility checks for the release and retain legacy consumer coverage. Test upgrade from the preceding schema, pre-write abort and forward correction with populated binding references, member ceilings and team reservations. Restore regression under BCO-UI-35. Replay a prior team binding after a rebind. Deny new reservations against the stale package. Settle existing operations only against their original payer.
+- DCM-BILL-21-T1 (backend) — Cover two teams and one user, two concurrent members taking the last credit, seat revocation, full team with funded personal wallet, individual ceiling, reversal and retries. Verify personal ledger remains unchanged. Cover unbound, ambiguous and expired packages, mismatched app, missing membership versus missing seat, parallel claims and renewal during settlement. An earlier-expiring funded seat on another team cannot pay. Include the combined compatibility checks for the release and retain legacy consumer coverage. Test upgrade from the preceding schema, pre-write abort and forward correction with populated binding references, member ceilings and team reservations. Restore regression under BCO-UI-35. Replay a prior team binding after a rebind. Deny new reservations against the stale package. Settle existing operations only against their original payer. Verify compatibility with the released DCM-PRIV-13 baseline and consumers without managed modes. No billing operation may alter an app masking decision.
 
 Use synthetic actors and fixtures. Cover applicable permission and security tests, denial paths and the affected inventories. No real payments, prompts, credentials or personal records in evidence.
 
@@ -114,6 +116,8 @@ Use synthetic actors and fixtures. Cover applicable permission and security test
 Use the configured orchestrator workflow and independent review for this snapshot. Record actual routing, scoped tests, acceptance results per criterion and outstanding findings here. Keep every row unverified until evidence exists.
 
 ## Gate record
+
+2026-12-13 — Operator amendment in the BCO planning chat. DCM-PRIV-13 must be published and installable first. DCM and BCO billing may then proceed alongside all nine app reviews. No app rollout gates billing development. Planning only. No new implementation, handover or promotion approval.
 
 Gate #1 approved by the operator 2026-12-12 (BCO planning chat, explicit reply approving the 23 pilot WOs, excluding Gemini and sciCORE). This approval covers DCM-BILL-21 at 8aef356.
 

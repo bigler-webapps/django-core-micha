@@ -10,6 +10,8 @@ Honor allow lists and masking. Only offer supported operations, map completion a
 
 ## Scope + non-goals
 
+Apply DCM-PRIV-13 per app, trusted group and exact funding route. Standard (default) preserves mandatory direct replacements and detector text. Context additionally detects every other eligible outbound text field, including new ones, except app exclusions. The app owns these rules. No Operator bypass, client override or silent downgrade. Require DCM-CHAT-38 capability checks before any activation.
+
 - Target: django-core-micha on main. Changes to linked repositories belong to their own orders.
 - Existing capabilities: DCM already resolves managed policy revisions and exposes assistant drivers. UCM consumes the public catalogue and selection contract.
 - Non-goals: No receipt driver, vendor account, new dependency, secret provisioning or live activation. Preserve other providers.
@@ -31,7 +33,7 @@ Unexpected provider fields can silently corrupt charging or disclose details in 
 
 ## Required evidence
 
-- DCM-CHAT-40-T1 (backend) — Use mocked responses for success, refusal, cancellation, missing usage, invalid credentials, rate limiting and unsupported tools. Prove no cross-provider retry or unprotected request. Stub missing, invalid and rotated credentials. Verify redacted failures and zero dispatch without a usable credential.
+- DCM-CHAT-40-T1 (backend) — Use mocked responses for success, refusal, cancellation, missing usage, invalid credentials, rate limiting and unsupported tools. Prove no cross-provider retry or unprotected request. Stub missing, invalid and rotated credentials. Verify redacted failures and zero dispatch without a usable credential. Test Standard and Context with new and excluded text, minimum protection and zero outbound calls if required protection fails.
 
 Use synthetic actors and fixtures. Cover applicable permission and security tests, denial paths and the affected inventories. No real payments, prompts, credentials or personal records in evidence.
 
@@ -100,6 +102,8 @@ Use synthetic actors and fixtures. Cover applicable permission and security test
 Use the configured orchestrator workflow and independent review for this snapshot. Record actual routing, scoped tests, acceptance results per criterion and outstanding findings here. Keep every row unverified until evidence exists.
 
 ## Gate record
+
+2026-12-13 — Operator amendment in the BCO planning chat. Use app-owned Standard opt-in and Context opt-out after the standalone DCM-PRIV-13 release. Existing provider holds remain. Planning only. No new implementation, handover or promotion approval.
 
 Pending. Planning only.
 

@@ -27,6 +27,8 @@ A new price or revised daily quote applies prospectively. A provider correction 
 
 ## Tier and prerequisites
 
+DCM-PRIV-13 must be published and installable first. DCM and BCO billing may then proceed alongside all nine app reviews. No app rollout gates billing development.
+
 Tier 3 · Effort: 9/10 · shared core.
 
 Contract partner of BCO-AI-3. Release before MAANA-AI-8. Preserve the existing grant order including DCM-BILL-12 and object subscriptions.
@@ -41,7 +43,7 @@ Concurrent calls can overspend. Existing transactions must remain auditable afte
 
 ## Required evidence
 
-- DCM-BILL-18-T1 (backend) — Test CHF 0.004 plus 0.006 equals one token, fractional carry across midnight, retry with conflicting amount, reversals, parallel last-credit claims, expiring grants, unknown price and internal metering. Assert the persisted sum reconciles exactly. Prove a small debit against the final credit cannot authorize another request beyond the true residual value. With a synthetic USD base of CHF 0.90 and EUR 0.75, EUR 2 must cost CHF 2.40 and USD 2 CHF 1.80. Check a changed quote between reserve and completion, same-day retry, missing currency, the 72-hour boundary, a revised tariff and duplicate positive and negative adjustments. Test upgrade from the preceding schema, pre-write abort and forward correction with populated reservations, settlements and fractional balances. Restore regression under BCO-UI-35. Replay older and conflicting snapshots without renewing their age. Preserve the pinned original rate for settlement and corrections.
+- DCM-BILL-18-T1 (backend) — Test CHF 0.004 plus 0.006 equals one token, fractional carry across midnight, retry with conflicting amount, reversals, parallel last-credit claims, expiring grants, unknown price and internal metering. Assert the persisted sum reconciles exactly. Prove a small debit against the final credit cannot authorize another request beyond the true residual value. With a synthetic USD base of CHF 0.90 and EUR 0.75, EUR 2 must cost CHF 2.40 and USD 2 CHF 1.80. Check a changed quote between reserve and completion, same-day retry, missing currency, the 72-hour boundary, a revised tariff and duplicate positive and negative adjustments. Test upgrade from the preceding schema, pre-write abort and forward correction with populated reservations, settlements and fractional balances. Restore regression under BCO-UI-35. Replay older and conflicting snapshots without renewing their age. Preserve the pinned original rate for settlement and corrections. Verify compatibility with the released DCM-PRIV-13 baseline and consumers without managed modes. No billing operation may alter an app masking decision.
 
 Use synthetic actors and fixtures. Cover applicable permission and security tests, denial paths and the affected inventories. No real payments, prompts, credentials or personal records in evidence.
 
@@ -111,6 +113,8 @@ Use synthetic actors and fixtures. Cover applicable permission and security test
 Use the configured orchestrator workflow and independent review for this snapshot. Record actual routing, scoped tests, acceptance results per criterion and outstanding findings here. Keep every row unverified until evidence exists.
 
 ## Gate record
+
+2026-12-13 — Operator amendment in the BCO planning chat. DCM-PRIV-13 must be published and installable first. DCM and BCO billing may then proceed alongside all nine app reviews. No app rollout gates billing development. Planning only. No new implementation, handover or promotion approval.
 
 Gate #1 approved by the operator 2026-12-12 (BCO planning chat, explicit reply approving the 23 pilot WOs, excluding Gemini and sciCORE). This approval covers DCM-BILL-18 at 8aef356.
 
