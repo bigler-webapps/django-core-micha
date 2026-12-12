@@ -8,6 +8,16 @@ Charge only the authorized team account for team work. Enforce per-member limits
 
 Derive team from active project membership. Check current seats and package term at each request. Bind reservation and settlement to that original account even if membership changes. Keep personal and team balances, fractional amounts and refunds separate. Report remaining team and personal ceilings without exposing unrelated members.
 
+### Binding a project to its payer
+
+Maana owns the durable link from Team UUID to DCM TeamPackage ID. Project.owner_team selects that team. DCM resolves the package's TokenAccount and checks the authenticated member's current seat, term, app and limits. Membership alone cannot select a package. A personal project uses its personal account even when its creator has team seats.
+
+One active package per team and one team per package within the app. The authorized package owner must also have verified team authority to confirm a binding. Reject concurrent conflicting claims. Preserve binding history on replacement. Only future reservations use a replacement. Settlement, retries and credits stay on the original package and member.
+
+Pre-existing teams start unbound unless an explicit verified link exists. Do not infer ownership from overlap, names, expiry order or available funds. Missing, ambiguous, revoked or expired bindings block billable team operations until resolved. Return a distinct reason and keep personal funds out of the preview.
+
+Accept the app-attested billing context and require its package identity at reserve time. DCM remains independent of Maana models. Persist the binding revision with the reservation. Expose authorized package identifiers and per-member ceilings only for the requested context.
+
 ## Scope + non-goals
 
 - Target: django-core-micha on main. Changes to linked repositories belong to their own orders.
@@ -27,7 +37,7 @@ Membership changes or racing members can double-charge or bill the wrong account
 
 ## Required evidence
 
-- DCM-BILL-21-T1 (backend) — Cover two teams and one user, two concurrent members taking the last credit, seat revocation, full team with funded personal wallet, individual ceiling, reversal and retries. Verify personal ledger remains unchanged.
+- DCM-BILL-21-T1 (backend) — Cover two teams and one user, two concurrent members taking the last credit, seat revocation, full team with funded personal wallet, individual ceiling, reversal and retries. Verify personal ledger remains unchanged. Cover unbound, ambiguous and expired packages, mismatched app, missing membership versus missing seat, parallel claims and renewal during settlement. An earlier-expiring funded seat on another team cannot pay.
 
 Use synthetic actors and fixtures. Cover applicable permission and security tests, denial paths and the affected inventories. No real payments, prompts, credentials or personal records in evidence.
 

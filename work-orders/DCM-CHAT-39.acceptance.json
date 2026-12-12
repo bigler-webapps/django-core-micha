@@ -14,7 +14,10 @@
       "scope": "backend",
       "select": [
         "src/django_core_micha/assistant/tests/test_managed_policy.py",
-        "src/django_core_micha/assistant/tests/test_cli_bridge_answer.py"
+        "src/django_core_micha/assistant/tests/test_cli_bridge_answer.py",
+        "tests/test_operator_route_dispatch.py",
+        "tests/test_operator_route_recheck_and_summary.py",
+        "tests/test_policy_operator_route_v2.py"
       ]
     }
   ]

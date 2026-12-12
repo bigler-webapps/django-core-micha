@@ -8,6 +8,12 @@ Constrain available models and dispatch to the intersection of global, app, grou
 
 Resolve identity from authenticated app state on each operation. Retain app-specific acknowledgements and reject scope swaps, unknown grants and stale or incompatible revisions. No group payload supplied by the client can grant access. Preserve the earlier policy for legacy apps only when it cannot widen access. Report capability before publication. Keep provider and model rights independent from the price of a plan. A feature entitlement alone never selects a provider.
 
+### Source-aware selection contract
+
+For managed chat, each public entry has an opaque server-issued selection ID, policy revision and safe route label. Resolve the ID against the authenticated app, actor, project, effective group, revision, provider, family and exact funding route. The ID is a lookup key, never an authorization grant. Send only the issued ID, revision and permitted effort with the normal chat request. Keep private source IDs and credentials server-side.
+
+An eligible Operator can see “Sonnet · Claude-Abo” and “Sonnet · Anthropic API” simultaneously when both are allowed. Only a deliberate choice of the API entry can switch a subscription chat to paid usage. A fresh chat may start with its applicable default. Bind an existing turn and retry to the original choice. When the route, context or revision changes, reject stale, ambiguous or forged IDs before dispatch. Refresh the choices and require explicit reselection. Never substitute another entry by family, list order or default. Legacy provider:family input is valid only on the legacy single-route contract. Consumers unable to distinguish funding routes cannot receive dual-route policies.
+
 ## Scope + non-goals
 
 - Target: django-core-micha on main. Changes to linked repositories belong to their own orders.
@@ -27,13 +33,13 @@ An older consumer might ignore group restrictions. An acknowledged policy must m
 
 ## Required evidence
 
-- DCM-CHAT-38-T1 (backend) — Cover narrowing and revoked access at dispatch, forged client role, older consumer fixture, mixed revisions, replay, opt-out and independent masking. Assert group lists and actual driver choice agree.
+- DCM-CHAT-38-T1 (backend) — Cover narrowing and revoked access at dispatch, forged client role, older consumer fixture, mixed revisions, replay, opt-out and independent masking. Assert group lists and actual driver choice agree. Exercise two Sonnet entries with different funding, a valid explicit paid selection, a legacy ambiguous key, expiration between selection and send, project change, retry and revoked subscription. Count zero paid dispatches for every rejected choice.
 
 Use synthetic actors and fixtures. Cover applicable permission and security tests, denial paths and the affected inventories. No real payments, prompts, credentials or personal records in evidence.
 
 ## B. Implementation map
 
-- Existing scope: `src/django_core_micha/ai_policy/policy.py`, `src/django_core_micha/ai_policy/resolver.py`, `src/django_core_micha/ai_policy/transport.py`, `src/django_core_micha/ai_policy/masking.py`.
+- Existing scope: `src/django_core_micha/ai_policy/policy.py`, `src/django_core_micha/ai_policy/resolver.py`, `src/django_core_micha/ai_policy/transport.py`, `src/django_core_micha/ai_policy/masking.py`, `src/django_core_micha/assistant/catalogue.py`, `src/django_core_micha/assistant/consumers.py`.
 - Evidence locations: `src/django_core_micha/assistant/tests/test_managed_policy.py`, `tests/test_policy_independent_masking.py`.
 - Environment: DCM test interpreter and existing database fixtures. PostgreSQL for concurrency.
 

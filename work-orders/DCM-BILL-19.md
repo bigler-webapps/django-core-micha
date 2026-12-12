@@ -4,9 +4,19 @@
 
 ## Goal and expected outcome
 
-Serve the active app-scoped offer revision to UCM. Verify feature keys, interval, CHF price, packages and purchase eligibility server-side before checkout.
+Serve explicit CHF and EUR offers, verify price identities and issue monthly credits on new annual plans. Preserve legacy catalogue behavior and previously paid terms.
 
 Support an explicit opt-in from the app. Retain the last validated catalogue and immutable existing price associations. Reject missing or stale purchase revisions rather than selling another offer. Separate environment price references, deduplicate webhook effects and maintain portal, withdrawal and refunds.
+
+### Offer currency and grant schedule
+
+Each published offer has explicit CHF and optional fixed EUR prices for its applicable terms. This includes personal and team plans and token packages. The customer chooses among configured prices. Store integer minor units per currency. Missing EUR is unavailable, never zero or a converted CHF amount. Token quantities, app boundaries and CHF cost caps do not vary by sale currency. Bind checkout to the exact app, offer revision, term, currency and price identity. Preserve the contract currency on renewal and refund. No silent currency fallback.
+
+New annual offers charge once per paid year and credit the displayed monthly allowance in twelve installments. The first is due at paid term start. Later boundaries follow the original UTC day and time plus calendar months, clamped to the last day of short months. Unused monthly credits expire at the next boundary or earlier loss of entitlement. Purchased packages retain their independent rules. Clearly distinguish amount per payment and credit per month. Changing the display currency never recalculates an agreed price.
+
+Extend the existing USD/CHF validation for EUR without changing legacy USD catalogues. Validate the remote Price currency, amount, interval and app binding on creation, checkout and fulfillment. Deduplicate by subscription, paid term and installment index across initial webhook, delayed scheduler, access-time catch-up and reconciliation. Reconstruct missed windows with original expiry, never make expired grants spendable. Cancellation at term end keeps paid windows. Revocation or refund stops future grants and reverses affected unused credits once.
+
+Keep the legacy lump-sum schedule for any already paid annual term. Never issue monthly credits on top of its single grant. Change cadence only at a newly agreed paid boundary. Preserve the existing continuation plan where contracted. No historical grant conversion. Verify reversal and refund amounts in the original sale currency, independent of the current daily FX rate.
 
 ## Scope + non-goals
 
@@ -27,14 +37,14 @@ A stale or modified client could pay a lower amount or receive the wrong grant.
 
 ## Required evidence
 
-- DCM-BILL-19-T1 (backend) — Prove legacy compatibility, unsupported keys, immutable subscriptions, tampering, stale revision, remote amount mismatch, annual versus monthly terms and duplicate webhook replay with fake Stripe.
+- DCM-BILL-19-T1 (backend) — Prove legacy compatibility, unsupported keys, immutable subscriptions, tampering, stale revision, remote amount mismatch, annual versus monthly terms and duplicate webhook replay with fake Stripe. Verify independent EUR prices for monthly, annual and package offers, unchanged credits, missing EUR, tampered currency and an annual price clearly paired with monthly credits. Exercise January 31, leap day, delayed job, webhook replay, all twelve windows, cancellation, refund, legacy single grant and transition at the next eligible term.
 
 Use synthetic actors and fixtures. Cover applicable permission and security tests, denial paths and the affected inventories. No real payments, prompts, credentials or personal records in evidence.
 
 ## B. Implementation map
 
-- Existing scope: `src/django_core_micha/billing/config.py`, `src/django_core_micha/billing/views.py`, `src/django_core_micha/billing/stripe_service.py`, `docs/design/billing.md`.
-- Evidence locations: `src/django_core_micha/billing/tests/test_plan_price_reconciliation.py`, `src/django_core_micha/billing/tests/test_checkout_attempts.py`, `src/django_core_micha/billing/tests/test_chf_catalogue.py`.
+- Existing scope: `src/django_core_micha/billing/config.py`, `src/django_core_micha/billing/views.py`, `src/django_core_micha/billing/stripe_service.py`, `docs/design/billing.md`, `src/django_core_micha/billing/models.py`, `src/django_core_micha/billing/services.py`, `src/django_core_micha/billing/contracts.py`.
+- Evidence locations: `src/django_core_micha/billing/tests/test_plan_price_reconciliation.py`, `src/django_core_micha/billing/tests/test_checkout_attempts.py`, `src/django_core_micha/billing/tests/test_chf_catalogue.py`, `src/django_core_micha/billing/tests/test_chf_catalogue.py`, `src/django_core_micha/billing/tests/test_contracts_lifecycle.py`, `src/django_core_micha/billing/tests/test_stripe_chunk_b.py`, `src/django_core_micha/billing/tests/test_withdrawal_execution.py`.
 - Environment: DCM test interpreter and existing database fixtures. PostgreSQL for concurrency.
 
 ## Preamble

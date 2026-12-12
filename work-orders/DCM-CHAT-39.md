@@ -8,6 +8,12 @@ Resolve the Operator subscription default and explicit model subset independentl
 
 Require a server-confirmed eligible private project. The selected model must be both app-approved and subscription-approved. Missing or exhausted eligible routes end with an explicit unavailable result. Never retry against a paid driver. Preserve existing metering and suppress private route details for other actors.
 
+### Source-aware selection contract
+
+For managed chat, each public entry has an opaque server-issued selection ID, policy revision and safe route label. Resolve the ID against the authenticated app, actor, project, effective group, revision, provider, family and exact funding route. The ID is a lookup key, never an authorization grant. Send only the issued ID, revision and permitted effort with the normal chat request. Keep private source IDs and credentials server-side.
+
+An eligible Operator can see “Sonnet · Claude-Abo” and “Sonnet · Anthropic API” simultaneously when both are allowed. Only a deliberate choice of the API entry can switch a subscription chat to paid usage. A fresh chat may start with its applicable default. Bind an existing turn and retry to the original choice. When the route, context or revision changes, reject stale, ambiguous or forged IDs before dispatch. Refresh the choices and require explicit reselection. Never substitute another entry by family, list order or default. Legacy provider:family input is valid only on the legacy single-route contract. Consumers unable to distinguish funding routes cannot receive dual-route policies.
+
 ## Scope + non-goals
 
 - Target: django-core-micha on main. Changes to linked repositories belong to their own orders.
@@ -27,14 +33,14 @@ A stale explicit selection could switch to a paid source or expose private conte
 
 ## Required evidence
 
-- DCM-CHAT-39-T1 (backend) — Use a fake driver to test revoked eligibility, invalid model, protected content, unsupported CLI model, timeout and exhaustion. Confirm no paid calls after an eligible failure and no subscription costs posted to personal credit.
+- DCM-CHAT-39-T1 (backend) — Use a fake driver to test revoked eligibility, invalid model, protected content, unsupported CLI model, timeout and exhaustion. Confirm no paid calls after an eligible failure and no subscription costs posted to personal credit. Exercise two Sonnet entries with different funding, a valid explicit paid selection, a legacy ambiguous key, expiration between selection and send, project change, retry and revoked subscription. Count zero paid dispatches for every rejected choice.
 
 Use synthetic actors and fixtures. Cover applicable permission and security tests, denial paths and the affected inventories. No real payments, prompts, credentials or personal records in evidence.
 
 ## B. Implementation map
 
-- Existing scope: `src/django_core_micha/ai_policy/policy.py`, `src/django_core_micha/ai_policy/resolver.py`, `src/django_core_micha/ai_policy/transport.py`, `src/django_core_micha/assistant/drivers/claude_cli.py`.
-- Evidence locations: `src/django_core_micha/assistant/tests/test_managed_policy.py`, `src/django_core_micha/assistant/tests/test_cli_bridge_answer.py`.
+- Existing scope: `src/django_core_micha/ai_policy/policy.py`, `src/django_core_micha/ai_policy/resolver.py`, `src/django_core_micha/ai_policy/transport.py`, `src/django_core_micha/assistant/drivers/claude_cli.py`, `src/django_core_micha/assistant/operator_route.py`, `src/django_core_micha/assistant/catalogue.py`, `src/django_core_micha/assistant/consumers.py`, `src/django_core_micha/assistant/turns.py`.
+- Evidence locations: `src/django_core_micha/assistant/tests/test_managed_policy.py`, `src/django_core_micha/assistant/tests/test_cli_bridge_answer.py`, `tests/test_operator_route_dispatch.py`, `tests/test_operator_route_recheck_and_summary.py`, `tests/test_policy_operator_route_v2.py`.
 - Environment: DCM test interpreter and existing database fixtures. PostgreSQL for concurrency.
 
 ## Preamble
