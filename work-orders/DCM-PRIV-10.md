@@ -179,7 +179,7 @@ Review: round 1 and closing round 2, all five lenses (envelope, regression, dupl
 
 Tests: affected set run through tests.py with the repo venv (117 + 207 passed, 0 failed in the last two full runs of the set; acceptance T1 42 tests, T2 21 tests, pass). The tests.py gate file lists two stale units (`.py::tests.test_mcp_egress_structure_masking`, `.py::tests.test_policy_independent_masking`) created by two early runs that used the global pytest (collection error, AppRegistryNotReady); they cannot turn green and keep the gate line RED. Every real test of the set is green. The scratch gate file could not be reset (deletion refused by the auto-mode classifier); infrastructure artifact, not a product failure.
 
-Pre-existing red: none seen. Hook canary: not denied for either implementer run (unverified hook coverage, reported).
+Pre-existing red: the PyPI publish run 48970566989 (head 3f8f4fef, also 3.67.0 run 48965008300) failed in the full suite: `tests/test_test_management_mail_capture.py` (3 tests) and, as follow-on, `tests/test_test_management_safety.py` (3 tests). Cause: DCM-SEC-9 moved the reset mail into a worker thread (`mixins._reset_mail_executor`); the tests asserted in the test transaction right after the request and left late threads behind. Fixed by an autouse fixture that delivers inline in that test file plus a test that pins the deferred production path (test-only, no review round, fix worker). Local: 43 passed (mail capture, safety, abuse bounds). Earlier "none seen" referred to my affected-set runs, which did not include the test_management files. Hook canary: not denied for either implementer run (unverified hook coverage, reported).
 
 
 <!-- acceptance:begin -->

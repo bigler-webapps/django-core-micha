@@ -10,6 +10,7 @@ from django.test import override_settings
 from rest_framework.test import APIClient
 
 from django_core_micha.invitations.emails import send_invite_or_reset_email
+from django_core_micha.invitations import mixins
 from django_core_micha.test_management import activation, services
 from django_core_micha.test_management.http_relay import allowed_path
 from django_core_micha.test_management.local_bridge import dispatch
@@ -24,6 +25,22 @@ from tests.test_test_management import ISOLATION, INSTANCE, TOKEN
 from tests.test_test_management_bridge import FakeConnection
 
 pytestmark = pytest.mark.django_db
+
+
+@pytest.fixture(autouse=True)
+def inline_reset_delivery(request, monkeypatch):
+    if not getattr(request, "param", True):
+        return
+
+    class InlineExecutor:
+        def submit(self, fn, *args):
+            fn(*args)
+
+    def deliver(user, url):
+        mixins.send_invite_or_reset_email(user=user, url=url, is_new_user=False)
+
+    monkeypatch.setattr(mixins, "_reset_mail_executor", InlineExecutor())
+    monkeypatch.setattr(mixins, "_deliver_reset", deliver)
 
 
 @pytest.fixture(autouse=True)
@@ -155,6 +172,25 @@ def test_bridge_only_allows_post_and_browser_blocks(setup_run):
     for method in ("GET", "PATCH", "DELETE"):
         assert dispatch({"method": method, "path": route}, "x" * 32, FakeConnection)["body"]["code"] == "invalid_route"
     assert not allowed_path(route)
+
+
+@pytest.mark.parametrize("inline_reset_delivery", [False], indirect=True)
+def test_reset_request_submits_delivery_without_waiting(monkeypatch):
+    from django.contrib.auth import get_user_model
+    from unittest.mock import Mock
+
+    user = get_user_model().objects.create_user(username="deferred", email="deferred@example.test")
+    executor = Mock()
+    monkeypatch.setattr(mixins, "_reset_mail_executor", executor)
+    view = mixins.InviteActionsMixin()
+    url = "https://app.example.test/reset/deferred"
+    view._build_frontend_url = lambda *args, **kwargs: url
+
+    response = view.reset_request(SimpleNamespace(data={"email": user.email}))
+
+    executor.submit.assert_called_once_with(mixins._deliver_reset, user, url)
+    assert response.status_code == 200
+    assert response.data["code"] == "Auth.RESET_REQUEST_ACCEPTED"
 
 
 def test_reset_request_response_and_capture_failure(setup_run):
