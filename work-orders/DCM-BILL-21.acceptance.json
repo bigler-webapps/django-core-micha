@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "wo": "DCM-BILL-21",
+  "environment": {
+    "mode": "local-stack",
+    "base_url": "http://127.0.0.1:8000",
+    "scope": "backend"
+  },
+  "actors": {},
+  "criteria": [
+    {
+      "id": "DCM-BILL-21-T1",
+      "type": "T",
+      "scope": "backend",
+      "select": [
+        "src/django_core_micha/billing/tests/test_domain.py",
+        "src/django_core_micha/billing/tests/test_postgres_billing_locks.py",
+        "src/django_core_micha/billing/tests/test_me_details.py"
+      ]
+    }
+  ]
+}

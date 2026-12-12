@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "wo": "DCM-CHAT-41",
+  "environment": {
+    "mode": "local-stack",
+    "base_url": "http://127.0.0.1:8000",
+    "scope": "backend"
+  },
+  "actors": {},
+  "criteria": [
+    {
+      "id": "DCM-CHAT-41-T1",
+      "type": "T",
+      "scope": "backend",
+      "select": [
+        "src/django_core_micha/assistant/tests/test_private_inference.py",
+        "src/django_core_micha/assistant/tests/test_managed_policy.py"
+      ]
+    }
+  ]
+}
