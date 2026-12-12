@@ -16,7 +16,7 @@ Existing capabilities: the shared capability catalogue assigns assistant dispatc
 
 - Add a server-owned, explicit way for an app to adopt field selection consistently across its assistant surfaces. Upgrading the DCM pin alone keeps the existing contract, including legacy category checks, aliases, patterns, static text, missing-profile refusals and protected input behaviour. Absence of old categories or a failed policy lookup cannot select the new contract.
 - In the new contract, an empty selection is valid. No declaration means no masking, no detector call and no dependency on a masking profile merely to pass ordinary data. This includes future fields, technical keys, messages, errors, source labels and references, ordinary chat input and context. No implicit selection by name, value pattern, language, tool, category or profile. Existing limits, output shape validation and access controls still apply.
-- Only trusted app code chooses the contract and field rules. Document the declaration surface and lifecycle with synthetic examples for empty selection, direct masking and selected free text, including migration of a legacy app. Explain the risk of undeclared sensitive fields and the need to inventory all paths, including copies in prompts, tools, history and sources, before adoption. Document the minimum compatible DCM version and rollback to the matching app configuration and pin.
+- Only trusted app code chooses the contract and field rules. Document direct adoption without any prior legacy masking configuration as well as migration of a legacy app. Include synthetic examples for empty selection, direct masking and selected free text. Explain the risk of undeclared sensitive fields and the need to inventory all paths, including copies in prompts, tools, history and sources, before adoption. Document the minimum compatible DCM version and rollback to the matching app configuration and pin.
 
 **Two independent choices**
 
@@ -34,7 +34,19 @@ Existing capabilities: the shared capability catalogue assigns assistant dispatc
 
 ### Tier and prerequisites
 
-Tier 3, shared core and privacy-sensitive disclosure. Effort 7/10. DCM ships first. Each consumer adopts the new contract only after its own field review, in a separate change with staging and production parity. Removal of compatibility behaviour follows all migrations under separate approval.
+Tier 3, shared core and privacy-sensitive disclosure. Effort 7/10. DCM releases the contract before app adoption. Existing consumers retain their current protection until individual migration after field review. Removal of compatibility behaviour follows all migrations under separate approval.
+
+**Onboardings already in progress**
+
+| App | App work orders | Infrastructure work order |
+| --- | --- | --- |
+| spesix | SPX-AI-1, SPX-AI-3 | WM-INF-264 |
+| reimbursements | RMB-AI-8 | WM-INF-265 |
+| cockpit | CP-AI-1 | WM-INF-267 |
+
+- Existing staging applies and enrolment checks proceed on their own schedule, independently of DCM-PRIV-12. Provisioning detector access does not select fields. No intermediate adoption of legacy masking is required.
+- Once the DCM release is available, each of these three apps adopts the new contract directly in a separate follow-up before its own onboarding promotion. Each app reviews its actual data paths, pins a compatible release, declares its selection (possibly empty) and verifies the result on staging with production-equivalent configuration. Check which paths use DCM assistant disclosure, since central routing alone does not establish masking coverage.
+- Each app's promotion depends on its own verified adoption. The apps do not wait for each other. These follow-ups remain outside DCM acceptance and do not delay the DCM release.
 
 ### Risks
 
@@ -117,7 +129,7 @@ Extend the named backend tests with synthetic values, recording fakes and assert
 ### Execution and verification
 
 - Follow `orchestrate-codex` for a Tier 3 shared-core change. Include the security and disclosure pass, independent security review and all general review lenses. No frontend scope.
-- Record the affected DCM backend and security evidence for T1–T3 via `work-orders/DCM-PRIV-12.acceptance.json`. Verify the integration documentation against both modes. Record the released minor version and the migration prerequisites for consumer reviews.
+- Record the affected DCM backend and security evidence for T1–T3 via `work-orders/DCM-PRIV-12.acceptance.json`. Verify the integration documentation against both modes. Include the released minor version, direct adoption instructions and the three pending app follow-ups in the completion report.
 - No consumer rollouts, legacy removal or production actions in this WO.
 
 ## Completion
@@ -127,3 +139,5 @@ Pending implementation and acceptance.
 ## Gate record
 
 2026-12-12 — Operator confirmed field-level opt-in for both direct masking and detection, DCM first, then individual app reviews. The operator requested this WO with backwards-compatible migration in the requirements chat. Implementation handover remains pending.
+
+2026-12-12 — Operator amendment in this requirements chat. Staging applies continue for spesix, reimbursements and cockpit. After the DCM-PRIV-12 release, each app adopts the new contract directly in its own follow-up before its promotion. The existing T3 empty-selection case covers direct adoption without a profile. App verification belongs to the respective follow-ups.
