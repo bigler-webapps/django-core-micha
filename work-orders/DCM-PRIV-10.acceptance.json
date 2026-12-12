@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "wo": "DCM-PRIV-10",
+  "environment": {
+    "mode": "local-stack",
+    "base_url": "http://127.0.0.1:8000",
+    "scope": "backend"
+  },
+  "actors": {},
+  "criteria": [
+    {"id": "DCM-PRIV-10-T1", "type": "T", "scope": "backend", "select": [
+      "tests/test_masking_batched_detection.py",
+      "tests/test_masking_chunked_detection.py",
+      "tests/test_masking_static_text.py",
+      "tests/test_assistant_masking.py"
+    ]},
+    {"id": "DCM-PRIV-10-T2", "type": "T", "scope": "backend", "select": [
+      "tests/test_mcp_egress_structure_masking.py",
+      "src/django_core_micha/assistant/tests/test_mcp_disclosure.py"
+    ]}
+  ]
+}
