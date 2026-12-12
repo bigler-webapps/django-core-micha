@@ -114,3 +114,5 @@ Unverified. No implementation or release evidence yet.
 ## Gate record
 
 2026-12-13 — Operator requested Standard opt-in and Context opt-out with app-owned rules, a separate DCM Privacy release first, then all nine app reviews in parallel with DCM and BCO billing (latest operator clarification). Planning only. Gate #1 pending.
+
+Gate #1 approved by the operator 2026-12-13 (BCO Expertenchat, answer "Gate #1 und starten"). Implementation start instructed the same day. BCO-AI-1 is paused until this release is published and its installation is verified.
