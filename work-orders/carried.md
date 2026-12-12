@@ -18,6 +18,7 @@ Accepted findings of a closing review pass that were deliberately not fixed. One
 - 2026-12-11 · DCM-PRIV-8 · `src/django_core_micha/assistant/tests/test_protected_context_static.py` · the stub detects only the submitted message, so an email in an undeclared plain part vs the same email in static text is not pinned · defect
 - 2026-12-12 · DCM-SEC-9 · `src/django_core_micha/invitations/mixins.py` (`_reset_mail_executor`) · reset mail is queued in the web worker's memory (4 threads, unbounded queue): a restart before delivery loses the mail, and a multi-IP flood on a known address can grow the queue; the neutral response requires mail off the request path, a durable or bounded queue needs a dcm-wide mail outbox · defect
 - 2026-12-12 · DCM-SEC-9 · `tests/test_security_abuse_bounds.py` (`test_reset_throttle_fallback`) · the reset throttle test pins the appended class and scope but does not drive requests through a view to a 429 · defect
+- 2026-12-12 · DCM-PRIV-12 · `src/django_core_micha/assistant/mcp_service.py` (`_mask_egress`) · a `FieldSelection` rule with a kind the profile does not define is only refused once a selected path is present in an output (the profile is not read for an absent selection); the registry validates shape and overlaps but not profile kinds · defect
 
 | Date | Source WO | File | Finding | Severity |
 | --- | --- | --- | --- | --- |
