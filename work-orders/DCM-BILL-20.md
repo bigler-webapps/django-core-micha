@@ -10,6 +10,8 @@ Support User, Privileged and Operator. Only trusted app identity can establish O
 
 **Restore contract (BCO-UI-35).** For group and allowance rules, preserve the latest accepted value per scope across a BCO staging restore. Reject lower revisions and conflicting equal versions. Identical replays are idempotent. Never mint a replacement for a missing production revision.
 
+**Pilot billing limits.** Keep separately purchased credits on the same app account after privilege expiry, cancellation or term end. Allow their use without a paid plan wherever the feature is available and within caps. A credit balance cannot grant access. Resolve temporary privileges independently of paid terms and never create an automatic top-up, complimentary credit or renewal on expiry.
+
 ## Scope + non-goals
 
 - Target: django-core-micha on main. Changes to linked repositories belong to their own orders.
@@ -33,7 +35,7 @@ Incorrect expiry or stale role cache can grant unauthorized access or silently s
 
 ## Required evidence
 
-- DCM-BILL-20-T1 (backend) — Test just before and at expiry, indefinite grant, concurrent revocation, existing paid plan, free access, forged role, hard cap, zero limit, missing group and independent Operator usage. Restore regression under BCO-UI-35. Restore an older privileged rule after revocation. It cannot restore elevated access. Verify compatibility with the released DCM-PRIV-13 baseline and consumers without managed modes. No billing operation may alter an app masking decision.
+- DCM-BILL-20-T1 (backend) — Test just before and at expiry, indefinite grant, concurrent revocation, existing paid plan, free access, forged role, hard cap, zero limit, missing group and independent Operator usage. Restore regression under BCO-UI-35. Restore an older privileged rule after revocation. It cannot restore elevated access. Verify compatibility with the released DCM-PRIV-13 baseline and consumers without managed modes. No billing operation may alter an app masking decision. Check surviving purchased credit under a free entitlement, denial on a paid-only feature and no transfer, purchase or cap reset on a role change.
 
 Use synthetic actors and fixtures. Cover applicable permission and security tests, denial paths and the affected inventories. No real payments, prompts, credentials or personal records in evidence.
 
@@ -102,6 +104,8 @@ Use synthetic actors and fixtures. Cover applicable permission and security test
 Use the configured orchestrator workflow and independent review for this snapshot. Record actual routing, scoped tests, acceptance results per criterion and outstanding findings here. Keep every row unverified until evidence exists.
 
 ## Gate record
+
+2026-12-13 — Operator amendment in the BCO planning chat. Operator decisions 5A and 5B and explicit approval of the simplified billing scope. Purchased tokens survive cancellation in the original app. No automatic top-up. Follow the pilot limits in Part A and bigler-consult/WORK_ORDERS.md. Planning only. No new implementation, handover or promotion approval.
 
 2026-12-13 — Operator amendment in the BCO planning chat. DCM-PRIV-13 must be published and installable first. DCM and BCO billing may then proceed alongside all nine app reviews. No app rollout gates billing development. Planning only. No new implementation, handover or promotion approval.
 

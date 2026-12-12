@@ -12,13 +12,15 @@ Support an explicit opt-in from the app. Retain the last validated catalogue and
 
 Each published offer has explicit CHF and optional fixed EUR prices for its applicable terms. This includes personal and team plans and token packages. The customer chooses among configured prices. Store integer minor units per currency. Missing EUR is unavailable, never zero or a converted CHF amount. Token quantities, app boundaries and CHF cost caps do not vary by sale currency. Bind checkout to the exact app, offer revision, term, currency and price identity. Preserve the contract currency on renewal and refund. No silent currency fallback.
 
-New annual offers charge once per paid year and credit the displayed monthly allowance in twelve installments. The first is due at paid term start. Later boundaries follow the original UTC day and time plus calendar months, clamped to the last day of short months. Unused monthly credits expire at the next boundary or earlier loss of entitlement. Purchased packages retain their independent rules. Clearly distinguish amount per payment and credit per month. Changing the display currency never recalculates an agreed price.
+New annual offers charge once per paid year and credit the displayed monthly allowance in twelve installments. The first is due at paid term start. Later boundaries follow the original UTC day and time plus calendar months, clamped to the last day of short months. Unused monthly credits expire at the next boundary or earlier loss of entitlement. Separately purchased tokens survive cancellation and term end. They remain usable without an active subscription wherever the app permits the feature, subject to limits. Keep them on the original account in the purchasing app. Never transfer them. Every top-up needs an explicit purchase. No automatic reload or overage payment. Agreed renewals and scheduled grants remain unchanged. Clearly distinguish amount per payment and credit per month. Changing the display currency never recalculates an agreed price.
 
-Extend the existing USD/CHF validation for EUR without changing legacy USD catalogues. Validate the remote Price currency, amount, interval and app binding on creation, checkout and fulfillment. Deduplicate by subscription, paid term and installment index across initial webhook, delayed scheduler, access-time catch-up and reconciliation. Reconstruct missed windows with original expiry, never make expired grants spendable. Cancellation at term end keeps paid windows. Revocation or refund stops future grants and reverses affected unused credits once.
+Extend the existing USD/CHF validation for EUR without changing legacy USD catalogues. Validate the remote Price currency, amount, interval and app binding on creation, checkout and fulfillment. Deduplicate by subscription, paid term and installment index across initial webhook, delayed scheduler, access-time catch-up and reconciliation. Reconstruct missed windows with original expiry, never make expired grants spendable. Cancellation at term end keeps paid windows. Only a confirmed revocation or refund that ends an entitlement stops its future grants. Apply confirmed refunds once against the affected purchase under existing rules. Never remove unrelated credits.
 
 Keep the legacy lump-sum schedule for any already paid annual term. Never issue monthly credits on top of its single grant. Change cadence only at a newly agreed paid boundary. Preserve the existing continuation plan where contracted. No historical grant conversion. Verify reversal and refund amounts in the original sale currency, independent of the current daily FX rate.
 
 **Restore contract (BCO-UI-35).** For offer and package catalogues, preserve the latest accepted value per scope across a BCO staging restore. Reject lower revisions and conflicting equal versions. Identical replays are idempotent. Never mint a replacement for a missing production revision.
+
+**Pilot billing limits.** Own the pilot subscription lifecycle. Preserve ordinary renewal and cancellation at the end of the paid term. Changing a plan, interval or currency requires a fresh customer purchase after the current subscription ends. No mid-term upgrades or downgrades, automatic switches, pauses, prorated changes or retrospective repricing. Team subscriptions are separate purchases. Never convert balances. Preserve existing portal, withdrawal and refund procedures, including any required withdrawal proration. Handle discretionary refunds manually through Stripe. No automatic package refund on cancellation, new refund engine or courtesy grants.
 
 ## Scope + non-goals
 
@@ -31,7 +33,7 @@ Keep the legacy lump-sum schedule for any already paid annual term. Never issue 
 
 DCM-PRIV-13 must be published and installable first. DCM and BCO billing may then proceed alongside all nine app reviews. No app rollout gates billing development.
 
-Tier 3 · Effort: 8/10 · shared core.
+Tier 3 · Effort: 6/10 · shared core.
 
 Coordinate BCO-AI-4 and BCO-AI-6. Preserve DCM-BILL-11 price reconciliation and legacy billing.yaml consumers.
 
@@ -45,14 +47,14 @@ A stale or modified client could pay a lower amount or receive the wrong grant.
 
 ## Required evidence
 
-- DCM-BILL-19-T1 (backend) — Prove legacy compatibility, unsupported keys, immutable subscriptions, tampering, stale revision, remote amount mismatch, annual versus monthly terms and duplicate webhook replay with fake Stripe. Verify independent EUR prices for monthly, annual and package offers, unchanged credits, missing EUR, tampered currency and an annual price clearly paired with monthly credits. Exercise January 31, leap day, delayed job, webhook replay, all twelve windows, cancellation, refund, legacy single grant and transition at the next eligible term. Test upgrade from the preceding schema, pre-write abort and forward correction with populated offer versions, price identities and existing subscriptions. Restore regression under BCO-UI-35. Replay an older offer after a price change. Reject stale checkout and keep existing paid terms. Verify compatibility with the released DCM-PRIV-13 baseline and consumers without managed modes. No billing operation may alter an app masking decision.
+- DCM-BILL-19-T1 (backend) — Prove legacy compatibility, unsupported keys, immutable subscriptions, tampering, stale revision, remote amount mismatch, annual versus monthly terms and duplicate webhook replay with fake Stripe. Verify independent EUR prices for monthly, annual and package offers, unchanged credits, missing EUR, tampered currency and an annual price clearly paired with monthly credits. Exercise January 31, leap day, delayed job, webhook replay, all twelve windows, cancellation, refund, legacy single grant and transition at the next eligible term. Test upgrade from the preceding schema, pre-write abort and forward correction with populated offer versions, price identities and existing subscriptions. Restore regression under BCO-UI-35. Replay an older offer after a price change. Reject stale checkout and keep existing paid terms. Verify compatibility with the released DCM-PRIV-13 baseline and consumers without managed modes. No billing operation may alter an app masking decision. Test a cancellation during a paid annual term with unused monthly and purchased credits, followed by term end and a fresh purchase. Prove purchased tokens remain usable on eligible free features and isolated from another app and team. Deny a mid-term change. Replay a confirmed Stripe refund and verify only the affected purchase changes once. Exhaustion creates no payment.
 
 Use synthetic actors and fixtures. Cover applicable permission and security tests, denial paths and the affected inventories. No real payments, prompts, credentials or personal records in evidence.
 
 ## B. Implementation map
 
 - Existing scope: `src/django_core_micha/billing/config.py`, `src/django_core_micha/billing/views.py`, `src/django_core_micha/billing/stripe_service.py`, `docs/design/billing.md`, `src/django_core_micha/billing/models.py`, `src/django_core_micha/billing/services.py`, `src/django_core_micha/billing/contracts.py`.
-- Evidence locations: `src/django_core_micha/billing/tests/test_plan_price_reconciliation.py`, `src/django_core_micha/billing/tests/test_checkout_attempts.py`, `src/django_core_micha/billing/tests/test_chf_catalogue.py`, `src/django_core_micha/billing/tests/test_chf_catalogue.py`, `src/django_core_micha/billing/tests/test_contracts_lifecycle.py`, `src/django_core_micha/billing/tests/test_stripe_chunk_b.py`, `src/django_core_micha/billing/tests/test_withdrawal_execution.py`.
+- Evidence locations: `src/django_core_micha/billing/tests/test_plan_price_reconciliation.py`, `src/django_core_micha/billing/tests/test_checkout_attempts.py`, `src/django_core_micha/billing/tests/test_chf_catalogue.py`, `src/django_core_micha/billing/tests/test_contracts_lifecycle.py`, `src/django_core_micha/billing/tests/test_stripe_chunk_b.py`, `src/django_core_micha/billing/tests/test_withdrawal_execution.py`, `src/django_core_micha/billing/tests/test_withdrawal_refund_event.py`, `src/django_core_micha/billing/tests/test_domain.py`.
 - Environment: DCM test interpreter and existing database fixtures. PostgreSQL for concurrency.
 - Schema and migration tests: `src/django_core_micha/billing/migrations/`, `src/django_core_micha/billing/tests/test_billing_migrations.py`.
 
@@ -115,6 +117,8 @@ Use synthetic actors and fixtures. Cover applicable permission and security test
 Use the configured orchestrator workflow and independent review for this snapshot. Record actual routing, scoped tests, acceptance results per criterion and outstanding findings here. Keep every row unverified until evidence exists.
 
 ## Gate record
+
+2026-12-13 — Operator amendment in the BCO planning chat. Operator decisions 5A and 5B and explicit approval of the simplified billing scope. Purchased tokens survive cancellation in the original app. No automatic top-up. Follow the pilot limits in Part A and bigler-consult/WORK_ORDERS.md. Planning only. No new implementation, handover or promotion approval.
 
 2026-12-13 — Operator amendment in the BCO planning chat. DCM-PRIV-13 must be published and installable first. DCM and BCO billing may then proceed alongside all nine app reviews. No app rollout gates billing development. Planning only. No new implementation, handover or promotion approval.
 

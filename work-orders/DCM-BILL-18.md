@@ -4,9 +4,9 @@
 
 ## Goal and expected outcome
 
-Charge actual CHF costs using the BCO daily rate pinned at reservation. Preserve account-specific fractional carry, immutable corrections and concurrent budget limits.
+Charge actual CHF costs using the BCO daily rate pinned at reservation. Preserve account-specific fractional carry, immutable settlements and concurrent budget limits.
 
-Distinguish input, output and applicable provider rates from billing credits. Store exact amounts with price and conversion provenance. Enforce caps on the unrounded total, including concurrent reservations. Settle a completed operation once, release unused reservations, reconcile uncertain outcomes and reverse once on correction. Retain residual amounts across periods without transferring them between accounts. Reject unpriced paid routes or unbounded cost before dispatch. Expose precise spend and available balance to the calling app. For example, CHF 0.004 and CHF 0.009 consume one token and retain CHF 0.003 in the same account. A subsequent CHF 0.007 consumes the next token. This carry must reduce spendable capacity immediately. Provider subscription usage without a marginal bill is recorded as usage rather than a fictional API charge.
+Distinguish input, output and applicable provider rates from billing credits. Store exact amounts with price and conversion provenance. Enforce caps on the unrounded total, including concurrent reservations. Settle a completed operation once, release unused reservations, reconcile uncertain outcomes and preserve idempotent failure reversals. Retain residual amounts across periods without transferring them between accounts. Reject unpriced paid routes or unbounded cost before dispatch. Expose precise spend and available balance to the calling app. For example, CHF 0.004 and CHF 0.009 consume one token and retain CHF 0.003 in the same account. A subsequent CHF 0.007 consumes the next token. This carry must reduce spendable capacity immediately. Provider subscription usage without a marginal bill is recorded as usage rather than a fictional API charge.
 
 ### Daily conversion and immutable costing
 
@@ -14,9 +14,11 @@ BCO production alone imports the last completed UTC date with USD base under BCO
 
 At reservation, pin the latest accepted snapshot already effective, the provider tariff version, source currency and payer. Reject a missing, partial, future, nonpositive or unsupported quote. During outages and weekends retain the last complete quote for at most 72 hours from publication. Beyond that window block new foreign-currency reservations with a clear reason. Native CHF remains available. Replays and delayed jobs retain the pinned rate.
 
-A new price or revised daily quote applies prospectively. A provider correction to an already settled usage item is a separate signed adjustment using the original rate, original payer, original period and a unique correction ID. Keep original entries immutable. Recompute the affected fractional carry and reconcile the difference once. If extra credit is unavailable, hold the difference for review without overdrawing or charging another account. A reversal unwinds the original amount exactly.
+New prices and revised daily quotes apply to future reservations only. Keep settled debits immutable. The operator manually reviews and absorbs later supplier invoice differences. Do not post positive or negative customer adjustments or recalculate fractional carry for them. Preserve existing error reversals and their original payer and rate.
 
 **Restore contract (BCO-UI-35).** For rate snapshots, preserve the latest accepted value per scope across a BCO staging restore. Reject lower revisions and conflicting equal versions. Identical replays are idempotent. Never mint a replacement for a missing production revision.
+
+**Pilot billing limits.** Never fund an uncovered operation with an automatic top-up, overdraft or another account. Release reservations once when a request fails before billable execution. Retain existing debit precedence and carry within the original app and account.
 
 ## Scope + non-goals
 
@@ -29,7 +31,7 @@ A new price or revised daily quote applies prospectively. A provider correction 
 
 DCM-PRIV-13 must be published and installable first. DCM and BCO billing may then proceed alongside all nine app reviews. No app rollout gates billing development.
 
-Tier 3 · Effort: 9/10 · shared core.
+Tier 3 · Effort: 7/10 · shared core.
 
 Contract partner of BCO-AI-3. Release before MAANA-AI-8. Preserve the existing grant order including DCM-BILL-12 and object subscriptions.
 
@@ -43,7 +45,7 @@ Concurrent calls can overspend. Existing transactions must remain auditable afte
 
 ## Required evidence
 
-- DCM-BILL-18-T1 (backend) — Test CHF 0.004 plus 0.006 equals one token, fractional carry across midnight, retry with conflicting amount, reversals, parallel last-credit claims, expiring grants, unknown price and internal metering. Assert the persisted sum reconciles exactly. Prove a small debit against the final credit cannot authorize another request beyond the true residual value. With a synthetic USD base of CHF 0.90 and EUR 0.75, EUR 2 must cost CHF 2.40 and USD 2 CHF 1.80. Check a changed quote between reserve and completion, same-day retry, missing currency, the 72-hour boundary, a revised tariff and duplicate positive and negative adjustments. Test upgrade from the preceding schema, pre-write abort and forward correction with populated reservations, settlements and fractional balances. Restore regression under BCO-UI-35. Replay older and conflicting snapshots without renewing their age. Preserve the pinned original rate for settlement and corrections. Verify compatibility with the released DCM-PRIV-13 baseline and consumers without managed modes. No billing operation may alter an app masking decision.
+- DCM-BILL-18-T1 (backend) — Test CHF 0.004 plus 0.006 equals one token, fractional carry across midnight, retry with conflicting amount, reversals, parallel last-credit claims, expiring grants, unknown price and internal metering. Assert the persisted sum reconciles exactly. Prove a small debit against the final credit cannot authorize another request beyond the true residual value. With a synthetic USD base of CHF 0.90 and EUR 0.75, EUR 2 must cost CHF 2.40 and USD 2 CHF 1.80. Check a changed quote between reserve and completion, same-day retry, missing currency, the 72-hour boundary, a prospective tariff change and duplicate usage reports. Test upgrade from the preceding schema, pre-write abort and forward correction with populated reservations, settlements and fractional balances. Restore regression under BCO-UI-35. Replay older and conflicting snapshots without renewing their age. Preserve the pinned original rate for settlement and failure reversals. Verify compatibility with the released DCM-PRIV-13 baseline and consumers without managed modes. No billing operation may alter an app masking decision. Verify pre-dispatch failure releases the hold once, exhaustion never triggers a purchase and a later supplier invoice difference changes neither the settled debit nor fractional carry.
 
 Use synthetic actors and fixtures. Cover applicable permission and security tests, denial paths and the affected inventories. No real payments, prompts, credentials or personal records in evidence.
 
@@ -113,6 +115,8 @@ Use synthetic actors and fixtures. Cover applicable permission and security test
 Use the configured orchestrator workflow and independent review for this snapshot. Record actual routing, scoped tests, acceptance results per criterion and outstanding findings here. Keep every row unverified until evidence exists.
 
 ## Gate record
+
+2026-12-13 — Operator amendment in the BCO planning chat. Operator decisions 5A and 5B and explicit approval of the simplified billing scope. Purchased tokens survive cancellation in the original app. No automatic top-up. Follow the pilot limits in Part A and bigler-consult/WORK_ORDERS.md. Planning only. No new implementation, handover or promotion approval.
 
 2026-12-13 — Operator amendment in the BCO planning chat. DCM-PRIV-13 must be published and installable first. DCM and BCO billing may then proceed alongside all nine app reviews. No app rollout gates billing development. Planning only. No new implementation, handover or promotion approval.
 

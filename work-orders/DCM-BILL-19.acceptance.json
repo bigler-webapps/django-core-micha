@@ -19,7 +19,9 @@
         "src/django_core_micha/billing/tests/test_contracts_lifecycle.py",
         "src/django_core_micha/billing/tests/test_stripe_chunk_b.py",
         "src/django_core_micha/billing/tests/test_withdrawal_execution.py",
-        "src/django_core_micha/billing/tests/test_billing_migrations.py"
+        "src/django_core_micha/billing/tests/test_billing_migrations.py",
+        "src/django_core_micha/billing/tests/test_withdrawal_refund_event.py",
+        "src/django_core_micha/billing/tests/test_domain.py"
       ]
     }
   ]
