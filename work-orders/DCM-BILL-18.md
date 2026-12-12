@@ -10,11 +10,13 @@ Distinguish input, output and applicable provider rates from billing credits. St
 
 ### Daily conversion and immutable costing
 
-BCO is the sole rate importer. Use the [Open Exchange Rates historical API](https://docs.openexchangerates.org/reference/historical-json) for the last completed UTC date with USD base. A valid snapshot contains the provider, UTC publication time, quote date, effective instant, source rates, revision and a unique content identity. One CHF costs one CHF. CHF per USD equals rates.CHF. CHF per EUR equals rates.CHF divided by rates.EUR from that same snapshot. Use exact decimal inputs and retain the ratio for calculation. Never round a rate or a call to a whole cent before aggregation.
+BCO production alone imports the last completed UTC date with USD base under BCO-AI-12. Staging consumes the restored snapshot. A restore or retry never refreshes its age. A valid snapshot contains the provider, UTC publication time, quote date, effective instant, source rates, revision and a unique content identity. One CHF costs one CHF. CHF per USD equals rates.CHF. CHF per EUR equals rates.CHF divided by rates.EUR from that same snapshot. Use exact decimal inputs and retain the ratio for calculation. Never round a rate or a call to a whole cent before aggregation.
 
 At reservation, pin the latest accepted snapshot already effective, the provider tariff version, source currency and payer. Reject a missing, partial, future, nonpositive or unsupported quote. During outages and weekends retain the last complete quote for at most 72 hours from publication. Beyond that window block new foreign-currency reservations with a clear reason. Native CHF remains available. Replays and delayed jobs retain the pinned rate.
 
 A new price or revised daily quote applies prospectively. A provider correction to an already settled usage item is a separate signed adjustment using the original rate, original payer, original period and a unique correction ID. Keep original entries immutable. Recompute the affected fractional carry and reconcile the difference once. If extra credit is unavailable, hold the difference for review without overdrawing or charging another account. A reversal unwinds the original amount exactly.
+
+**Restore contract (BCO-UI-35).** For rate snapshots, preserve the latest accepted value per scope across a BCO staging restore. Reject lower revisions and conflicting equal versions. Identical replays are idempotent. Never mint a replacement for a missing production revision.
 
 ## Scope + non-goals
 
@@ -29,13 +31,17 @@ Tier 3 · Effort: 9/10 · shared core.
 
 Contract partner of BCO-AI-3. Release before MAANA-AI-8. Preserve the existing grant order including DCM-BILL-12 and object subscriptions.
 
+**Release role.** Contributor to the pilot release owned by DCM-BILL-21. No version bump, separate publish or consumer pin in this order. No major release is authorized. A major requires separate Operator approval naming the exact version.
+
+**Schema recovery.** Keep migrations additive. Before the first dependent write, abort adoption and leave the compatible schema in place. After use, suspend affected writes and repair forward, preserving reservations, settlements and fractional balances. No down migration, database rewind or recreation of financial history.
+
 ## Risks
 
 Concurrent calls can overspend. Existing transactions must remain auditable after upgrades.
 
 ## Required evidence
 
-- DCM-BILL-18-T1 (backend) — Test CHF 0.004 plus 0.006 equals one token, fractional carry across midnight, retry with conflicting amount, reversals, parallel last-credit claims, expiring grants, unknown price and internal metering. Assert the persisted sum reconciles exactly. Prove a small debit against the final credit cannot authorize another request beyond the true residual value. With a synthetic USD base of CHF 0.90 and EUR 0.75, EUR 2 must cost CHF 2.40 and USD 2 CHF 1.80. Check a changed quote between reserve and completion, same-day retry, missing currency, the 72-hour boundary, a revised tariff and duplicate positive and negative adjustments.
+- DCM-BILL-18-T1 (backend) — Test CHF 0.004 plus 0.006 equals one token, fractional carry across midnight, retry with conflicting amount, reversals, parallel last-credit claims, expiring grants, unknown price and internal metering. Assert the persisted sum reconciles exactly. Prove a small debit against the final credit cannot authorize another request beyond the true residual value. With a synthetic USD base of CHF 0.90 and EUR 0.75, EUR 2 must cost CHF 2.40 and USD 2 CHF 1.80. Check a changed quote between reserve and completion, same-day retry, missing currency, the 72-hour boundary, a revised tariff and duplicate positive and negative adjustments. Test upgrade from the preceding schema, pre-write abort and forward correction with populated reservations, settlements and fractional balances. Restore regression under BCO-UI-35. Replay older and conflicting snapshots without renewing their age. Preserve the pinned original rate for settlement and corrections.
 
 Use synthetic actors and fixtures. Cover applicable permission and security tests, denial paths and the affected inventories. No real payments, prompts, credentials or personal records in evidence.
 
@@ -44,6 +50,7 @@ Use synthetic actors and fixtures. Cover applicable permission and security test
 - Existing scope: `src/django_core_micha/billing/services.py`, `src/django_core_micha/billing/models.py`, `src/django_core_micha/billing/contracts.py`, `docs/design/billing.md`.
 - Evidence locations: `src/django_core_micha/billing/tests/test_domain.py`, `src/django_core_micha/billing/tests/test_postgres_billing_locks.py`, `src/django_core_micha/billing/tests/test_turn_integration.py`.
 - Environment: DCM test interpreter and existing database fixtures. PostgreSQL for concurrency.
+- Schema and migration tests: `src/django_core_micha/billing/migrations/`, `src/django_core_micha/billing/tests/test_billing_migrations.py`.
 
 ## Preamble
 

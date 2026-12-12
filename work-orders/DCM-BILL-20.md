@@ -8,6 +8,8 @@ Resolve the effective plan and spend limits for the authenticated account in its
 
 Support User, Privileged and Operator. Only trusted app identity can establish Operator status. Return the effective feature keys, allowance, purchase permission, cost limits and expiry. Resolve expiration on access. Apply group defaults and personal overrides below mandatory caps. Treat zero separately from absence. Preserve existing free grants and benefit sources.
 
+**Restore contract (BCO-UI-35).** For group and allowance rules, preserve the latest accepted value per scope across a BCO staging restore. Reject lower revisions and conflicting equal versions. Identical replays are idempotent. Never mint a replacement for a missing production revision.
+
 ## Scope + non-goals
 
 - Target: django-core-micha on main. Changes to linked repositories belong to their own orders.
@@ -19,7 +21,9 @@ Support User, Privileged and Operator. Only trusted app identity can establish O
 
 Tier 3 · Effort: 7/10 · shared core.
 
-BCO-AI-5 contract. Depends on DCM-BILL-18 and DCM-BILL-19. Expose trusted group context for DCM-CHAT-38.
+BCO-AI-5 contract. Depends on DCM-BILL-18 and DCM-BILL-19. Own the trusted group resolver. Combine app-attested identity and Operator status with approved grants and expiry, then supply the scoped result to DCM-CHAT-38. Chat alone applies model eligibility.
+
+**Release role.** Contributor to the pilot release owned by DCM-BILL-21. No version bump, separate publish or consumer pin in this order. No major release is authorized. A major requires separate Operator approval naming the exact version.
 
 ## Risks
 
@@ -27,7 +31,7 @@ Incorrect expiry or stale role cache can grant unauthorized access or silently s
 
 ## Required evidence
 
-- DCM-BILL-20-T1 (backend) — Test just before and at expiry, indefinite grant, concurrent revocation, existing paid plan, free access, forged role, hard cap, zero limit, missing group and independent Operator usage.
+- DCM-BILL-20-T1 (backend) — Test just before and at expiry, indefinite grant, concurrent revocation, existing paid plan, free access, forged role, hard cap, zero limit, missing group and independent Operator usage. Restore regression under BCO-UI-35. Restore an older privileged rule after revocation. It cannot restore elevated access.
 
 Use synthetic actors and fixtures. Cover applicable permission and security tests, denial paths and the affected inventories. No real payments, prompts, credentials or personal records in evidence.
 

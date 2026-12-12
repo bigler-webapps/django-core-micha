@@ -16,10 +16,10 @@
         "src/django_core_micha/billing/tests/test_plan_price_reconciliation.py",
         "src/django_core_micha/billing/tests/test_checkout_attempts.py",
         "src/django_core_micha/billing/tests/test_chf_catalogue.py",
-        "src/django_core_micha/billing/tests/test_chf_catalogue.py",
         "src/django_core_micha/billing/tests/test_contracts_lifecycle.py",
         "src/django_core_micha/billing/tests/test_stripe_chunk_b.py",
-        "src/django_core_micha/billing/tests/test_withdrawal_execution.py"
+        "src/django_core_micha/billing/tests/test_withdrawal_execution.py",
+        "src/django_core_micha/billing/tests/test_billing_migrations.py"
       ]
     }
   ]

@@ -6,7 +6,9 @@
 
 Expose a separate private-lab-only async route with authenticated job ownership and explicit queue states. Keep all commercial consumers ineligible.
 
-Require an enrolled private lab, verified Operator, deliberate choice, fixed trusted destination and protected queue payloads. Support submitted, waiting, ready, complete, timeout and failure with bounded polling and no duplicate dispatch. Skip masking only on this exact route. Refuse unsupported tools and streaming.
+Require an enrolled private lab, verified Operator, deliberate choice, fixed trusted destination and protected queue payloads. Support submitted, waiting, ready, complete, timeout and failure with bounded polling and no duplicate dispatch. Allow unmasked use only for this exact approved route. Refuse unsupported tools and streaming.
+
+A separate HRAM-owned hpc-bridge WO must protect queued requests and replies through processing, expiry and purge. Record its ID and verified delivery evidence before enabling this route. The current one-hour plaintext retention is unacceptable. Synchronous no_store does not protect asynchronous turns. Require written Infra approval of the unmasked private-lab scope and retention policy, plus HRAM verification of the protected asynchronous path. Missing or withdrawn evidence keeps the route unavailable. Never fall back to another provider.
 
 ## Scope + non-goals
 
@@ -19,7 +21,11 @@ Require an enrolled private lab, verified Operator, deliberate choice, fixed tru
 
 Tier 3 · Effort: 7/10 · shared core.
 
-Later, conditional on BCO-AI-11 and HRAM confirming the protected asynchronous contract. BCO-UI-36 documents the initial limitations.
+Later. Agree the contract with BCO-AI-11 and HRAM before implementing the driver. BCO activation follows this driver and the protection prerequisites. BCO-UI-36 documents the initial limitations.
+
+**Release role.** Deferred contributor outside the pilot. Contributes to a later release. No version bump, publication or app pin here. Assign the later release owner before handover. No major release is authorized. A major requires separate Operator approval naming the exact version.
+
+**Credential prerequisite.** After the HRAM and Infra decisions, HRAM provisions the dedicated BCO ClientApp. The Operator stores the issued bridge token in Proton before the first authorized request. Isolate client credentials by environment even for the shared production endpoint. The executing app declares the reference in its `secrets.yaml`. The Operator uses its target-specific Ops provider to deliver and rotate it, following `webapp-management/docs/credential-delivery.md`. Keep values outside DCM, BCO policy payloads, the UI, logs and evidence. No sync-secrets delivery. Without a verified provider path and redacted readiness result, keep the route disabled. Provisioning and applies are outside this WO.
 
 ## Risks
 
@@ -27,7 +33,7 @@ A leaked job identifier could reveal another request. Reject mismatched caller, 
 
 ## Required evidence
 
-- DCM-CHAT-41-T1 (backend) — Use a stub to prove job isolation, timeouts, origin checks, rejected commercial and non-Operator requests, disabled protection bypass elsewhere and no plaintext logging.
+- DCM-CHAT-41-T1 (backend) — Use a stub to prove job isolation, timeouts, origin checks, rejected commercial and non-Operator requests, disabled protection bypass elsewhere and no plaintext logging. Using stubs, deny submission when the bridge still retains plaintext, HRAM evidence is missing or Infra approval is absent or withdrawn. Require verified queue protection and both approvals before unmasked dispatch. Stub missing, invalid and rotated credentials. Verify redacted failures and zero dispatch without a usable credential.
 
 Use synthetic actors and fixtures. Cover applicable permission and security tests, denial paths and the affected inventories. No real payments, prompts, credentials or personal records in evidence.
 

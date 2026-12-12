@@ -14,7 +14,8 @@
       "scope": "backend",
       "select": [
         "src/django_core_micha/assistant/tests/test_managed_policy.py",
-        "tests/test_policy_independent_masking.py"
+        "tests/test_policy_independent_masking.py",
+        "tests/test_ai_policy.py"
       ]
     }
   ]

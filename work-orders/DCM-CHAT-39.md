@@ -14,6 +14,8 @@ For managed chat, each public entry has an opaque server-issued selection ID, po
 
 An eligible Operator can see “Sonnet · Claude-Abo” and “Sonnet · Anthropic API” simultaneously when both are allowed. Only a deliberate choice of the API entry can switch a subscription chat to paid usage. A fresh chat may start with its applicable default. Bind an existing turn and retry to the original choice. When the route, context or revision changes, reject stale, ambiguous or forged IDs before dispatch. Refresh the choices and require explicit reselection. Never substitute another entry by family, list order or default. Legacy provider:family input is valid only on the legacy single-route contract. Consumers unable to distinguish funding routes cannot receive dual-route policies.
 
+**Restore contract (BCO-UI-35).** For subscription grants and selection IDs, preserve the latest accepted value per scope across a BCO staging restore. Reject lower revisions and conflicting equal versions. Identical replays are idempotent. Never mint a replacement for a missing production revision.
+
 ## Scope + non-goals
 
 - Target: django-core-micha on main. Changes to linked repositories belong to their own orders.
@@ -27,13 +29,15 @@ Tier 3 · Effort: 6/10 · shared core.
 
 Build on DCM-CHAT-27 and DCM-CHAT-38. Coordinate BCO-AI-2, MAANA-AI-3 and MAANA-AI-7.
 
+**Release role.** Contributor to the pilot release owned by DCM-BILL-21. No version bump, separate publish or consumer pin in this order. No major release is authorized. A major requires separate Operator approval naming the exact version.
+
 ## Risks
 
 A stale explicit selection could switch to a paid source or expose private content.
 
 ## Required evidence
 
-- DCM-CHAT-39-T1 (backend) — Use a fake driver to test revoked eligibility, invalid model, protected content, unsupported CLI model, timeout and exhaustion. Confirm no paid calls after an eligible failure and no subscription costs posted to personal credit. Exercise two Sonnet entries with different funding, a valid explicit paid selection, a legacy ambiguous key, expiration between selection and send, project change, retry and revoked subscription. Count zero paid dispatches for every rejected choice.
+- DCM-CHAT-39-T1 (backend) — Use a fake driver to test revoked eligibility, invalid model, protected content, unsupported CLI model, timeout and exhaustion. Confirm no paid calls after an eligible failure and no subscription costs posted to personal credit. DCM-CHAT-38 owns the common selection matrix. Test subscription-only profile enforcement at the driver boundary and zero paid retries after exhaustion or revocation. Restore regression under BCO-UI-35. Replay a stale subscription grant after restore. Keep a revoked selection invalid and make zero provider calls.
 
 Use synthetic actors and fixtures. Cover applicable permission and security tests, denial paths and the affected inventories. No real payments, prompts, credentials or personal records in evidence.
 

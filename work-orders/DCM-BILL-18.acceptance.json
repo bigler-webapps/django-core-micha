@@ -15,7 +15,8 @@
       "select": [
         "src/django_core_micha/billing/tests/test_domain.py",
         "src/django_core_micha/billing/tests/test_postgres_billing_locks.py",
-        "src/django_core_micha/billing/tests/test_turn_integration.py"
+        "src/django_core_micha/billing/tests/test_turn_integration.py",
+        "src/django_core_micha/billing/tests/test_billing_migrations.py"
       ]
     }
   ]

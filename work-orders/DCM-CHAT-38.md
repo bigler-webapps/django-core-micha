@@ -6,13 +6,15 @@
 
 Constrain available models and dispatch to the intersection of global, app, group and workload eligibility. Apply mandatory protection before sending any content.
 
-Resolve identity from authenticated app state on each operation. Retain app-specific acknowledgements and reject scope swaps, unknown grants and stale or incompatible revisions. No group payload supplied by the client can grant access. Preserve the earlier policy for legacy apps only when it cannot widen access. Report capability before publication. Keep provider and model rights independent from the price of a plan. A feature entitlement alone never selects a provider.
+Consume the trusted effective group from DCM-BILL-20 on each operation for participating apps. The app attests identity and scope. Never recompute the billing group in chat. Preserve existing authenticated policy resolution for legacy apps without billing. Retain app-specific acknowledgements and reject scope swaps, unknown grants and stale or incompatible revisions. No group payload supplied by the client can grant access. Preserve the earlier policy for legacy apps only when it cannot widen access. Report capability before publication. Keep provider and model rights independent from the price of a plan. A feature entitlement alone never selects a provider.
 
 ### Source-aware selection contract
 
 For managed chat, each public entry has an opaque server-issued selection ID, policy revision and safe route label. Resolve the ID against the authenticated app, actor, project, effective group, revision, provider, family and exact funding route. The ID is a lookup key, never an authorization grant. Send only the issued ID, revision and permitted effort with the normal chat request. Keep private source IDs and credentials server-side.
 
 An eligible Operator can see “Sonnet · Claude-Abo” and “Sonnet · Anthropic API” simultaneously when both are allowed. Only a deliberate choice of the API entry can switch a subscription chat to paid usage. A fresh chat may start with its applicable default. Bind an existing turn and retry to the original choice. When the route, context or revision changes, reject stale, ambiguous or forged IDs before dispatch. Refresh the choices and require explicit reselection. Never substitute another entry by family, list order or default. Legacy provider:family input is valid only on the legacy single-route contract. Consumers unable to distinguish funding routes cannot receive dual-route policies.
+
+**Restore contract (BCO-UI-35).** For app policies, preserve the latest accepted value per scope across a BCO staging restore. Reject lower revisions and conflicting equal versions. Identical replays are idempotent. Never mint a replacement for a missing production revision.
 
 ## Scope + non-goals
 
@@ -27,13 +29,15 @@ Tier 3 · Effort: 7/10 · shared core.
 
 Version the consumer contract together with BCO-AI-1. Release before requiring it in MAANA-AI-7. Require capability reporting before publishing any restrictive revision.
 
+**Release role.** Contributor to the pilot release owned by DCM-BILL-21. No version bump, separate publish or consumer pin in this order. No major release is authorized. A major requires separate Operator approval naming the exact version.
+
 ## Risks
 
 An older consumer might ignore group restrictions. An acknowledged policy must match actual enforcement.
 
 ## Required evidence
 
-- DCM-CHAT-38-T1 (backend) — Cover narrowing and revoked access at dispatch, forged client role, older consumer fixture, mixed revisions, replay, opt-out and independent masking. Assert group lists and actual driver choice agree. Exercise two Sonnet entries with different funding, a valid explicit paid selection, a legacy ambiguous key, expiration between selection and send, project change, retry and revoked subscription. Count zero paid dispatches for every rejected choice.
+- DCM-CHAT-38-T1 (backend) — Cover narrowing and revoked access at dispatch, forged client role, older consumer fixture, mixed revisions, replay, opt-out and independent masking. Assert group lists and actual driver choice agree. Exercise two Sonnet entries with different funding, a valid explicit paid selection, a legacy ambiguous key, expiration between selection and send, project change, retry and revoked subscription. Count zero paid dispatches for every rejected choice. Preserve the existing DCM rejection of lower revisions as required by BCO-UI-35. Start with 15000006, reject 15000005 and 1, and verify a higher reconciled delivery and its acknowledgement after the app policy cutover. Restore regression under BCO-UI-35. Reject a delayed policy after a newer selection has been served. Never issue a selection ID for a superseded revision.
 
 Use synthetic actors and fixtures. Cover applicable permission and security tests, denial paths and the affected inventories. No real payments, prompts, credentials or personal records in evidence.
 
@@ -42,6 +46,7 @@ Use synthetic actors and fixtures. Cover applicable permission and security test
 - Existing scope: `src/django_core_micha/ai_policy/policy.py`, `src/django_core_micha/ai_policy/resolver.py`, `src/django_core_micha/ai_policy/transport.py`, `src/django_core_micha/ai_policy/masking.py`, `src/django_core_micha/assistant/catalogue.py`, `src/django_core_micha/assistant/consumers.py`.
 - Evidence locations: `src/django_core_micha/assistant/tests/test_managed_policy.py`, `tests/test_policy_independent_masking.py`.
 - Environment: DCM test interpreter and existing database fixtures. PostgreSQL for concurrency.
+- Legacy delivery checks: `tests/test_ai_policy.py`.
 
 ## Preamble
 

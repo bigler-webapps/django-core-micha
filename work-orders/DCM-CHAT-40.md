@@ -21,13 +21,17 @@ Tier 3 · Effort: 7/10 · shared core.
 
 Blocked with BCO-AI-10 until the workload, privacy conditions, catalogue and receipt decision are documented.
 
+**Release role.** Deferred contributor outside the pilot. Contributes to a later release. No version bump, publication or app pin here. Assign the later release owner before handover. No major release is authorized. A major requires separate Operator approval naming the exact version.
+
+**Credential prerequisite.** After workload and privacy clearance the Operator obtains the Gemini API key and creates a separate Proton field for each approved app and environment before enabling the driver. The executing app declares the reference in its `secrets.yaml`. The Operator uses its target-specific Ops provider to deliver and rotate it, following `webapp-management/docs/credential-delivery.md`. Keep values outside DCM, BCO policy payloads, the UI, logs and evidence. No sync-secrets delivery. Without a verified provider path and redacted readiness result, keep the route disabled. Provisioning and applies are outside this WO.
+
 ## Risks
 
 Unexpected provider fields can silently corrupt charging or disclose details in logs.
 
 ## Required evidence
 
-- DCM-CHAT-40-T1 (backend) — Use mocked responses for success, refusal, cancellation, missing usage, invalid credentials, rate limiting and unsupported tools. Prove no cross-provider retry or unprotected request.
+- DCM-CHAT-40-T1 (backend) — Use mocked responses for success, refusal, cancellation, missing usage, invalid credentials, rate limiting and unsupported tools. Prove no cross-provider retry or unprotected request. Stub missing, invalid and rotated credentials. Verify redacted failures and zero dispatch without a usable credential.
 
 Use synthetic actors and fixtures. Cover applicable permission and security tests, denial paths and the affected inventories. No real payments, prompts, credentials or personal records in evidence.
 

@@ -18,6 +18,8 @@ Pre-existing teams start unbound unless an explicit verified link exists. Do not
 
 Accept the app-attested billing context and require its package identity at reserve time. DCM remains independent of Maana models. Persist the binding revision with the reservation. Expose authorized package identifiers and per-member ceilings only for the requested context.
 
+**Restore contract (BCO-UI-35).** For team package terms and app-attested binding revisions, preserve the latest accepted value per scope across a BCO staging restore. Reject lower revisions and conflicting equal versions. Identical replays are idempotent. Never mint a replacement for a missing production revision. Maana owns the local binding version independently of BCO offer versions. A restore cannot rewrite that binding.
+
 ## Scope + non-goals
 
 - Target: django-core-micha on main. Changes to linked repositories belong to their own orders.
@@ -31,13 +33,17 @@ Tier 3 · Effort: 8/10 · shared core.
 
 BCO-AI-7, DCM-BILL-18 and DCM-BILL-20. Consumer contracts for UCM-BILL-13 and MAANA-AI-9.
 
+**Release role.** Release owner. After the other ready contributions, review the accumulated diff and changelog and run combined compatibility checks against both cores. Publish one DCM minor to PyPI after UCM has tested the contract. UCM needs only the tested response fixtures to prepare its controls. Verify the exact artifact and record the version and workflow evidence for MAANA-AI-7 and BCO-AI-9. No app pin here. No major release is authorized. A major requires separate Operator approval naming the exact version.
+
+**Schema recovery.** Keep migrations additive. Before the first dependent write, abort adoption and leave the compatible schema in place. After use, suspend affected writes and repair forward, preserving binding references, member ceilings and team reservations. No down migration, database rewind or recreation of financial history.
+
 ## Risks
 
 Membership changes or racing members can double-charge or bill the wrong account.
 
 ## Required evidence
 
-- DCM-BILL-21-T1 (backend) — Cover two teams and one user, two concurrent members taking the last credit, seat revocation, full team with funded personal wallet, individual ceiling, reversal and retries. Verify personal ledger remains unchanged. Cover unbound, ambiguous and expired packages, mismatched app, missing membership versus missing seat, parallel claims and renewal during settlement. An earlier-expiring funded seat on another team cannot pay.
+- DCM-BILL-21-T1 (backend) — Cover two teams and one user, two concurrent members taking the last credit, seat revocation, full team with funded personal wallet, individual ceiling, reversal and retries. Verify personal ledger remains unchanged. Cover unbound, ambiguous and expired packages, mismatched app, missing membership versus missing seat, parallel claims and renewal during settlement. An earlier-expiring funded seat on another team cannot pay. Include the combined compatibility checks for the release and retain legacy consumer coverage. Test upgrade from the preceding schema, pre-write abort and forward correction with populated binding references, member ceilings and team reservations. Restore regression under BCO-UI-35. Replay a prior team binding after a rebind. Deny new reservations against the stale package. Settle existing operations only against their original payer.
 
 Use synthetic actors and fixtures. Cover applicable permission and security tests, denial paths and the affected inventories. No real payments, prompts, credentials or personal records in evidence.
 
@@ -46,6 +52,8 @@ Use synthetic actors and fixtures. Cover applicable permission and security test
 - Existing scope: `src/django_core_micha/billing/services.py`, `src/django_core_micha/billing/models.py`, `src/django_core_micha/billing/views.py`, `docs/design/billing.md`.
 - Evidence locations: `src/django_core_micha/billing/tests/test_domain.py`, `src/django_core_micha/billing/tests/test_postgres_billing_locks.py`, `src/django_core_micha/billing/tests/test_me_details.py`.
 - Environment: DCM test interpreter and existing database fixtures. PostgreSQL for concurrency.
+- Release files: `pyproject.toml`, `CHANGELOG.md`.
+- Schema and migration tests: `src/django_core_micha/billing/migrations/`, `src/django_core_micha/billing/tests/test_billing_migrations.py`.
 
 ## Preamble
 
