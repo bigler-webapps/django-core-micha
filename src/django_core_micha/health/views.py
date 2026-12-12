@@ -50,6 +50,7 @@ from concurrent.futures import TimeoutError as FutureTimeoutError
 import logging
 import os
 import time
+from threading import Lock
 
 from django.conf import settings
 from django.core.cache import cache
@@ -65,6 +66,18 @@ logger = logging.getLogger(__name__)
 
 
 HEALTHZ_CHECK_TIMEOUT_SECONDS = 3.0
+HEALTHZ_CACHE_SECONDS = 10
+_health_lock = Lock()
+_health_result = None
+_health_expires = 0.0
+
+
+def reset_healthz_cache():
+    """Clear the process-local health result."""
+    global _health_result, _health_expires
+    with _health_lock:
+        _health_result = None
+        _health_expires = 0.0
 
 
 def _bounded_checks(check_map):
@@ -235,14 +248,21 @@ def _get_version_info() -> str | None:
 @require_GET
 def healthz_view(request):
     """Return aggregated health status for the running app."""
-    checks = _bounded_checks(
-        {
-            "db": _check_db,
-            "cache": _check_cache,
-            "migrations": _check_migrations,
-            "config": _check_config,
-        }
-    )
+    global _health_result, _health_expires
+    with _health_lock:
+        if _health_result is None or time.monotonic() >= _health_expires:
+            checks = _bounded_checks(
+                {
+                    "db": _check_db,
+                    "cache": _check_cache,
+                    "migrations": _check_migrations,
+                    "config": _check_config,
+                }
+            )
+            checks["config"].pop("missing", None)
+            _health_result = checks
+            _health_expires = time.monotonic() + HEALTHZ_CACHE_SECONDS
+        checks = _health_result
     overall_ok = all(c["ok"] for c in checks.values())
     return JsonResponse(
         {

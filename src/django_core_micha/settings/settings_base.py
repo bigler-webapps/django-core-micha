@@ -541,6 +541,8 @@ LOGGING = {
     },
     "loggers": {
         "django": {"handlers": ["console"], "level": "INFO"},
+        "django_core_micha": {"handlers": ["console"], "filters": ["redact_pii"]},
+        "uvicorn.access": {"filters": ["redact_pii"]},
         "backend": {  # fest, weil du immer 'backend' nutzt
             "handlers": ["console"],
             "level": "DEBUG" if DEBUG else "INFO",

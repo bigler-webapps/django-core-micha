@@ -28,6 +28,8 @@ ALLOWED_MIMES = frozenset({
     "application/vnd.oasis.opendocument.text", "application/vnd.oasis.opendocument.spreadsheet",
     "application/vnd.oasis.opendocument.presentation", "image/png", "image/jpeg", "image/gif", "image/webp",
 })
+MAX_IMAGE_DIMENSION = 12000
+MAX_IMAGE_PIXELS = 64_000_000
 IMAGE_MIMES = frozenset({"image/png", "image/jpeg", "image/gif", "image/webp"})
 
 
@@ -60,7 +62,12 @@ def _safe_image(raw, detected):
     except ImportError as exc:  # pragma: no cover - deployment configuration failure
         raise ValidationError(_("Image processing is unavailable; image upload rejected.")) from exc
     try:
+        if len(raw) > MAX_ATTACHMENT_SIZE:
+            raise ValueError("Image file too large")
         with Image.open(BytesIO(raw)) as image:
+            width, height = image.size
+            if width > MAX_IMAGE_DIMENSION or height > MAX_IMAGE_DIMENSION or width * height > MAX_IMAGE_PIXELS:
+                raise ValueError("Image dimensions too large")
             image.verify()
         with Image.open(BytesIO(raw)) as image:
             image = ImageOps.exif_transpose(image)

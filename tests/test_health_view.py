@@ -26,6 +26,15 @@ from django_core_micha.health.views import (
 )
 
 
+@pytest.fixture(autouse=True)
+def reset_health_cache():
+    from django_core_micha.health.views import reset_healthz_cache
+
+    reset_healthz_cache()
+    yield
+    reset_healthz_cache()
+
+
 @pytest.fixture
 def rf():
     return RequestFactory()

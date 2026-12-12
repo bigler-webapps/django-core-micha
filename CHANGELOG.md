@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.67.0
+
+- Bound image attachment dimensions, pixel count and size before decoding.
+- Answer password reset requests alike for known and unknown addresses, send mail in the background and apply the `password_reset` throttle scope.
+- Hide missing configuration key names from anonymous `healthz` responses and cache the result for 10 seconds while retaining the version.
+- Extend `redact_pii` coverage to the `django_core_micha` logger tree and `uvicorn.access`. No migrations.
+
 ## 3.66.2
 
 - Preserve declared static text across both protected-context masking passes while masking the remaining context. No migrations.

@@ -1,4 +1,8 @@
 # django_core_micha/invitations/mixins.py
+import logging
+from concurrent.futures import ThreadPoolExecutor
+
+from django.db import connections
 from django.contrib.auth import get_user_model
 from django.contrib.auth.tokens import default_token_generator
 from django.utils.encoding import force_bytes
@@ -10,6 +14,7 @@ from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
+from rest_framework.throttling import ScopedRateThrottle
 
 from django_core_micha.auth.permissions import (
     can_act_on_user,
@@ -17,11 +22,23 @@ from django_core_micha.auth.permissions import (
     IsInviteAdminOrSuperuser,
 )
 from django_core_micha.auth.policy import get_policy_state
+from django_core_micha.auth.throttles import CoreScopedRateThrottle, _BodyKeyedScopedRateThrottle
 from .serializers import InviteUserSerializer
 from .emails import send_invite_or_reset_email
 from .tokens import invite_token_generator
 
 User = get_user_model()
+logger = logging.getLogger(__name__)
+_reset_mail_executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="dcm-reset-mail")
+
+
+def _deliver_reset(user, url):
+    try:
+        send_invite_or_reset_email(user=user, url=url, is_new_user=False)
+    except Exception:
+        logger.exception("Password reset delivery failed")
+    finally:
+        connections.close_all()
 
 
 class InviteActionsMixin:
@@ -47,7 +64,15 @@ class InviteActionsMixin:
         else:
             self.throttle_scope = None
 
-        return super().get_throttles()
+        throttles = super().get_throttles()
+        if getattr(self, "action", None) == "reset_request":
+            if "password_reset" in CoreScopedRateThrottle.THROTTLE_RATES and not any(
+                isinstance(item, ScopedRateThrottle)
+                and not isinstance(item, _BodyKeyedScopedRateThrottle)
+                for item in throttles
+            ):
+                throttles.append(CoreScopedRateThrottle())
+        return throttles
 
     def _mark_invited_profile(self, user, *, created: bool) -> None:
         profile = getattr(user, "profile", None)
@@ -160,17 +185,10 @@ class InviteActionsMixin:
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        try:
-            user = User.objects.get(email__iexact=email)
-        except User.DoesNotExist:
-            # kein User-Leak, immer dieselbe Antwort
-            return Response(
-                {"code": "Auth.RESET_REQUEST_ACCEPTED"},
-                status=status.HTTP_200_OK,
-            )
-
-        url = self._build_frontend_url(request, user, is_new_user=False)
-        send_invite_or_reset_email(user=user, url=url, is_new_user=False)
+        user = User.objects.filter(email__iexact=email).first()
+        if user is not None:
+            url = self._build_frontend_url(request, user, is_new_user=False)
+            _reset_mail_executor.submit(_deliver_reset, user, url)
 
         return Response(
             {"code": "Auth.RESET_REQUEST_ACCEPTED"},

@@ -156,3 +156,23 @@ Land with `land.py`; the register row moves to `in-review` on landing and to `do
 Gate #1 approved by the operator 2026-12-12 (chat reply "Ja, fünf starten" in the WM-SEC-50 Expertenchat).
 
 ## Completion
+
+Release 3.67.0 (minor). No app pin bumped (operator, 2026-12-12). Implementer: codex/gpt-6.1-terra (RESULT: DONE) plus two fix dispatches (fix_defect, same model).
+
+Findings by Envelope item:
+
+- **S248: already closed in dcm.** `drf_throttle_identity.install_stock_throttle_identity()` (DCM-SEC-6, 3.56.0, wired in `auth/apps.py`) patches `BaseThrottle.get_ident` to `resolve_client_ip`; its tests (`tests/test_drf_stock_throttle_identity.py`: stock Anon/User/Scoped, a plain `SimpleRateThrottle` subclass, rotating `X-Forwarded-For`, own-`get_ident` override kept, REMOTE_ADDR fallback) pass in the affected set. No code change here. Partial for the apps until they take dcm >= 3.56.0 (this release carries it).
+- **S283:** `_safe_image` rejects raw size over `MAX_ATTACHMENT_SIZE`, any side over 12000 px and over 64,000,000 pixels from the header, before `verify()`/`load()`. 64 MP admits 48 MP phone photos.
+- **S277:** `reset_request` looks the user up once for known and unknown addresses; for a known one it builds the link with `self._build_frontend_url` (app overrides kept) and submits only the send to a 4-thread executor; a mail error is logged and never reaches the response; identical 200 body both ways. Fallback `CoreScopedRateThrottle` (`password_reset`) is appended when the view has no client-address scoped throttle (a body-keyed one does not count) and the rate exists.
+- **S299:** anonymous `healthz` no longer carries `missing`; result cached 10 s per process under a lock (`reset_healthz_cache()` for tests); `version` stays.
+- **S253, S284:** `LOGGING["loggers"]` gives `django_core_micha` the console handler (it carries `redact_pii`) plus the filter, and `uvicorn.access` the filter; a subprocess test proves a child logger and an access record are redacted.
+
+Orchestrator three-question pass: (1) the diff does what Part A asked; (2) nothing outside Part A beyond the throttle-fallback guard and a `reset_healthz_cache()` helper; (3) S248 needed no change (see above).
+
+Tests: affected set via `tests.py --scope backend --wo DCM-SEC-9` with the repo `.venv-test` first on PATH: 104 passed, 0 failed (client_ip, DRF stock throttle identity, health view, auth/registration throttles, invite link lifetime, security notifications, bootstrap, new abuse-bound tests). Note: the first attempt of the gate ran with the global Python (no Pillow, installed dcm) and left seven stale red unit names (`.py::tests.*`) in the WO gate file that no later run can clear; they are collection errors of that wrong-interpreter run, not tests.
+
+Review: round 1 and the closing round 2, lenses envelope, regression, duplication, tests, sec_review. 14 raised after deduplication, 10 accepted, worst accepted: defect. Rejected: S248 blocker (already shipped in 3.56.0, the lens did not see the unchanged module), logging-children (already fixed by the console handler, proven by the subprocess test), reset timing difference (only token and URL work, microseconds, not caused by mail), version-value assertion (value pinned in `test_health_view.py::TestVersionInfo`). Fixed from round 1: throttle fallback shape and rate guard, health cache test isolation, unbounded threads (bounded executor), weak tests. Carried (2, `work-orders/carried.md`): in-memory reset-mail queue (lost on restart, unbounded queue); no 429-through-view test for the reset throttle.
+
+Part B: accurate (line numbers drifted by a few lines only; S248 files already contained the work).
+
+Pre-existing red: none seen in the affected set.
