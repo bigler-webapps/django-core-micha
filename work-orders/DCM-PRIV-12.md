@@ -143,3 +143,5 @@ Pending implementation and acceptance.
 2026-12-12 — Operator amendment in this requirements chat. Staging applies continue for spesix, reimbursements and cockpit. After the DCM-PRIV-12 release, each app adopts the new contract directly in its own follow-up before its promotion. The existing T3 empty-selection case covers direct adoption without a profile. App verification belongs to the respective follow-ups.
 
 Gate #1 approved by the operator 2026-12-12 (requirements chat, “Gate 1 gebe ich dir”, DCM-PRIV-12 at 85aafd5 including the onboarding amendment). Approval covers the DCM change. Consumer adoption stays with each app's follow-up.
+
+2026-12-12 — Operator decision in the BCO Expertenchat: DCM-PRIV-12 joins the central AI and billing roadmap (`bigler-consult/WORK_ORDERS.md#central-ai-and-billing-roadmap`), coordinated by the BCO Expertenchat. It is the first DCM implementation and ships as its own additive minor release before DCM-BILL-18 lands on `main`; the billing pair follows as the next minor. Implementation start instructed by the operator the same day.
