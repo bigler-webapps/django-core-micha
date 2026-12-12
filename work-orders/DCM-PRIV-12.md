@@ -138,6 +138,8 @@ Pending implementation and acceptance.
 
 ## Gate record
 
-2026-12-12 — Operator confirmed field-level opt-in for both direct masking and detection, DCM first, then individual app reviews. The operator requested this WO with backwards-compatible migration in the requirements chat. Implementation handover remains pending.
+2026-12-12 — Operator confirmed field-level opt-in for both direct masking and detection, DCM first, then individual app reviews. The operator requested this WO with backwards-compatible migration in the requirements chat.
 
 2026-12-12 — Operator amendment in this requirements chat. Staging applies continue for spesix, reimbursements and cockpit. After the DCM-PRIV-12 release, each app adopts the new contract directly in its own follow-up before its promotion. The existing T3 empty-selection case covers direct adoption without a profile. App verification belongs to the respective follow-ups.
+
+Gate #1 approved by the operator 2026-12-12 (requirements chat, “Gate 1 gebe ich dir”, DCM-PRIV-12 at 85aafd5 including the onboarding amendment). Approval covers the DCM change. Consumer adoption stays with each app's follow-up.
