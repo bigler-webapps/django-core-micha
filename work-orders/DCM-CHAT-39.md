@@ -16,6 +16,8 @@ An eligible Operator can see “Sonnet · Claude-Abo” and “Sonnet · Anthrop
 
 **Restore contract (BCO-UI-35).** For subscription grants and selection IDs, preserve the latest accepted value per scope across a BCO staging restore. Reject lower revisions and conflicting equal versions. Identical replays are idempotent. Never mint a replacement for a missing production revision.
 
+**DCM-PRIV-12 compatibility.** At the subscription boundary, honour the server-selected `legacy` or `field_selection` contract in DCM 3.69.0 and the effective profile. Never widen the selected inputs to meet a route requirement. Refuse a route that cannot enforce the required protection. Preserve restrictions on protected CLI input and the ban on paid fallback. DCM-CHAT-38 owns common policy and selection checks.
+
 ## Scope + non-goals
 
 - Target: django-core-micha on main. Changes to linked repositories belong to their own orders.
@@ -39,9 +41,13 @@ A stale explicit selection could switch to a paid source or expose private conte
 
 - DCM-CHAT-39-T1 (backend) — Use a fake driver to test revoked eligibility, invalid model, protected content, unsupported CLI model, timeout and exhaustion. Confirm no paid calls after an eligible failure and no subscription costs posted to personal credit. DCM-CHAT-38 owns the common selection matrix. Test subscription-only profile enforcement at the driver boundary and zero paid retries after exhaustion or revocation. Restore regression under BCO-UI-35. Replay a stale subscription grant after restore. Keep a revoked selection invalid and make zero provider calls.
 
+- DCM-CHAT-39-T1 also covers both contracts in the operator-route dispatch tests. Capture synthetic detector inputs and the final fake subscription request. Preserve legacy protection. Under `field_selection`, cover empty selection and direct replacement with zero detector calls, plus mixed text where only the selected string may reach detection. Assert unselected siblings remain unchanged on allowed requests. For any unsupported protected route, incompatible profile, required detector failure or revoked grant, assert zero outbound provider calls and zero paid retries. Do not enable a previously forbidden route to obtain a success case. Retain the DCM-PRIV-12 refusal tests.
+
 Use synthetic actors and fixtures. Cover applicable permission and security tests, denial paths and the affected inventories. No real payments, prompts, credentials or personal records in evidence.
 
 ## B. Implementation map
+
+- Contract and existing regression fixtures in `src/django_core_micha/assistant/masking_contract.py`, `src/django_core_micha/assistant/masking_selected.py` and `src/django_core_micha/assistant/tests/test_chat_selection_boundaries.py`.
 
 - Existing scope: `src/django_core_micha/ai_policy/policy.py`, `src/django_core_micha/ai_policy/resolver.py`, `src/django_core_micha/ai_policy/transport.py`, `src/django_core_micha/assistant/drivers/claude_cli.py`, `src/django_core_micha/assistant/operator_route.py`, `src/django_core_micha/assistant/catalogue.py`, `src/django_core_micha/assistant/consumers.py`, `src/django_core_micha/assistant/turns.py`.
 - Evidence locations: `src/django_core_micha/assistant/tests/test_managed_policy.py`, `src/django_core_micha/assistant/tests/test_cli_bridge_answer.py`, `tests/test_operator_route_dispatch.py`, `tests/test_operator_route_recheck_and_summary.py`, `tests/test_policy_operator_route_v2.py`.
@@ -110,6 +116,8 @@ Use the configured orchestrator workflow and independent review for this snapsho
 Gate #1 approved by the operator 2026-12-12 (BCO planning chat, explicit reply approving the 23 pilot WOs, excluding Gemini and sciCORE). This approval covers DCM-CHAT-39 at 8aef356.
 
 The operator deferred implementation. Keep this WO planned and wait for an explicit start instruction. All prerequisites and later gates remain in effect.
+
+2026-12-12 — Operator requested coverage following the DCM-PRIV-12 completion report. The central AI and billing roadmap in `bigler-consult/WORK_ORDERS.md` requires both contracts where profiles are used. T1 now names the compatibility cases. DCM-PRIV-12 landed at fd590db9. The existing start instruction requirement and release order remain in force.
 
 ## Completion
 

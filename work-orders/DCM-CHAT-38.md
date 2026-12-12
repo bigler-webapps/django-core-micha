@@ -16,6 +16,8 @@ An eligible Operator can see “Sonnet · Claude-Abo” and “Sonnet · Anthrop
 
 **Restore contract (BCO-UI-35).** For app policies, preserve the latest accepted value per scope across a BCO staging restore. Reject lower revisions and conflicting equal versions. Identical replays are idempotent. Never mint a replacement for a missing production revision.
 
+**DCM-PRIV-12 compatibility.** Exercise policy resolution and common selection under both the default `legacy` and explicit `field_selection` contracts in DCM 3.69.0. A trusted app selects its masking contract independently of group, funding source and model. An effective protection requirement is a constraint on eligible dispatch. If the route cannot satisfy it using the app's contract, refuse dispatch. Keep the app's field selection intact across policy refresh and retry. The subscription driver boundary belongs to DCM-CHAT-39.
+
 ## Scope + non-goals
 
 - Target: django-core-micha on main. Changes to linked repositories belong to their own orders.
@@ -39,9 +41,13 @@ An older consumer might ignore group restrictions. An acknowledged policy must m
 
 - DCM-CHAT-38-T1 (backend) — Cover narrowing and revoked access at dispatch, forged client role, older consumer fixture, mixed revisions, replay, opt-out and independent masking. Assert group lists and actual driver choice agree. Exercise two Sonnet entries with different funding, a valid explicit paid selection, a legacy ambiguous key, expiration between selection and send, project change, retry and revoked subscription. Count zero paid dispatches for every rejected choice. Preserve the existing DCM rejection of lower revisions as required by BCO-UI-35. Start with 15000006, reject 15000005 and 1, and verify a higher reconciled delivery and its acknowledgement after the app policy cutover. Restore regression under BCO-UI-35. Reject a delayed policy after a newer selection has been served. Never issue a selection ID for a superseded revision.
 
+- DCM-CHAT-38-T1 also covers both masking contracts in the managed-policy tests. Use the same actor, grant, workload and policy with the setting omitted, explicit `legacy` and `field_selection`. Assert the effective profile, selection eligibility and actual dispatch agree. Exercise an ordinary workload with empty selection and a required protected workload. Profile revocation, incompatibility, invalid contract and attempts to override the contract from the client must never grant a protected dispatch. Prove masking publication and model policy revisions remain independent. Reuse the DCM-PRIV-12 chat fixtures for regression coverage.
+
 Use synthetic actors and fixtures. Cover applicable permission and security tests, denial paths and the affected inventories. No real payments, prompts, credentials or personal records in evidence.
 
 ## B. Implementation map
+
+- Contract and existing regression fixtures in `src/django_core_micha/assistant/masking_contract.py`, `src/django_core_micha/assistant/masking_selected.py` and `src/django_core_micha/assistant/tests/test_chat_field_selection.py`.
 
 - Existing scope: `src/django_core_micha/ai_policy/policy.py`, `src/django_core_micha/ai_policy/resolver.py`, `src/django_core_micha/ai_policy/transport.py`, `src/django_core_micha/ai_policy/masking.py`, `src/django_core_micha/assistant/catalogue.py`, `src/django_core_micha/assistant/consumers.py`.
 - Evidence locations: `src/django_core_micha/assistant/tests/test_managed_policy.py`, `tests/test_policy_independent_masking.py`.
@@ -111,6 +117,8 @@ Use the configured orchestrator workflow and independent review for this snapsho
 Gate #1 approved by the operator 2026-12-12 (BCO planning chat, explicit reply approving the 23 pilot WOs, excluding Gemini and sciCORE). This approval covers DCM-CHAT-38 at 8aef356.
 
 The operator deferred implementation. Keep this WO planned and wait for an explicit start instruction. All prerequisites and later gates remain in effect.
+
+2026-12-12 — Operator requested coverage following the DCM-PRIV-12 completion report. The central AI and billing roadmap in `bigler-consult/WORK_ORDERS.md` requires both contracts where profiles are used. T1 now names the compatibility cases. DCM-PRIV-12 landed at fd590db9. The existing start instruction requirement and release order remain in force.
 
 ## Completion
 
