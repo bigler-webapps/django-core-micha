@@ -57,6 +57,7 @@ def _validate_tool_registry(value):
         raise ValueError("invalid_tool_registry")
     from .disclosure import FieldSelection
     from .masking_selected import rules_overlap
+    from .masking_modes import validate_exclusions
     for tool in tools:
         selections = getattr(tool, "masking", ())
         if (not isinstance(selections, (tuple, list)) or any(
@@ -70,6 +71,14 @@ def _validate_tool_registry(value):
                for i, a in enumerate(selections) for b in selections[i + 1:]
                for surface in ("content", "sources")):
             raise ValueError("invalid_tool_registry")
+        try:
+            for selection in selections:
+                for surface in ("content", "sources"):
+                    exclusions = validate_exclusions(getattr(selection, "exclude_" + surface))
+                    if any(rules_overlap({path: None}, getattr(selection, surface)) for path in exclusions):
+                        raise ValueError
+        except Exception:
+            raise ValueError("invalid_tool_registry") from None
         paths = getattr(tool, "static_text", ())
         if (not isinstance(paths, (tuple, list)) or any(
                 not isinstance(path, tuple) or not path or
@@ -166,6 +175,11 @@ def protected_input_spec(chat, user, turn):
                 or value.category not in settings.DCM_ASSISTANT_PROTECTED_CATEGORIES
                 or (value.message_kind is not None and not isinstance(value.message_kind, str))):
             raise ValueError
+        if value is not None:
+            from .masking_modes import validate_exclusions
+            if type(value.exclude_message) is not bool or (value.exclude_message and value.message_kind is not None):
+                raise ValueError
+            validate_exclusions(value.exclude_context)
         return value
     except Exception:
         raise DriverError("protected_content_unavailable") from None

@@ -475,12 +475,26 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
         current = await sync_to_async(AssistantChat.objects.get)(pk=chat.pk)
         # Fail closed even if the server hook itself fails.
         try:
-            from .masking_contract import FIELD_SELECTION, LEGACY, masking_contract
+            from .masking_contract import FIELD_SELECTION, LEGACY, MODES, masking_contract, selection_contract
             contract = masking_contract()
             input_spec = await sync_to_async(protected_input_spec)(current, user, turn)
         except (DriverError, ValueError):
             protected = True
             raise DriverError("protected_content_unavailable") from None
+        disclosure = None
+        mode = None
+        if contract == MODES:
+            from .disclosure import DisclosureSession
+            try:
+                disclosure = DisclosureSession(user, current, workload="chat", route=turn.driver)
+                mode = disclosure.mode()
+                if mode == "context":
+                    if input_spec is None:
+                        raise ValueError
+                    disclosure.bind_context(input_spec)
+            except Exception:
+                protected = True
+                raise DriverError("protected_content_unavailable") from None
         if input_spec is not None:
             protected = True
             if turn.driver not in ("openai_api", "anthropic_api"):
@@ -493,6 +507,7 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
         prompt = await sync_to_async(build_system_prompt)(current)
         context_text = await sync_to_async(build_turn_context)(current, user, message, turn,
             **({"client_context": client_context} if client_context is not None else {}))
+        from . import disclosure as disclosure_module
         from .disclosure import DisclosureSession, contains_protected, Release, ProtectedPayload
         from dataclasses import asdict
         categories = bool(getattr(settings, "DCM_ASSISTANT_PROTECTED_CATEGORIES", {}))
@@ -511,19 +526,26 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
             await sync_to_async(AssistantTurn.objects.filter(pk=turn.pk).update)(protected_replay=[])
             if turn.driver not in ("openai_api", "anthropic_api"):
                 raise DriverError("protected_content_unavailable")
-        if categories or protected:
-            disclosure = DisclosureSession(user, current)
+        if disclosure is None and (categories or protected):
+            disclosure = disclosure_module.open_session(user, current, workload="chat", route=turn.driver)
         if input_spec is not None:
             from .protected_input import input_selection, selection_digest, verified_input
             try:
                 if contract == LEGACY and input_spec.message_kind is not None:
                     raise ValueError
+                category_config = settings.DCM_ASSISTANT_PROTECTED_CATEGORIES[input_spec.category] if selection_contract(contract) else None
+                if contract == MODES and input_spec.exclude_message and input_spec.message_kind is not None:
+                    raise ValueError
+                selection_options = ({"mode": mode, "exclusions": {
+                    "category": category_config.exclusions, "message": input_spec.exclude_message,
+                    "context": input_spec.exclude_context}} if contract == MODES else {})
                 selection = (selection_digest(contract, input_spec.category, input_spec.message_kind,
-                    settings.DCM_ASSISTANT_PROTECTED_CATEGORIES[input_spec.category].fields)
-                    if contract == FIELD_SELECTION else None)
+                    category_config.fields, **selection_options) if selection_contract(contract) else None)
                 if await sync_to_async(latest_summary)(current):
                     raise ValueError
-                replay_check = DisclosureSession(user, current)
+                replay_check = disclosure_module.open_session(user, current, workload="chat", route=turn.driver)
+                if contract == MODES:
+                    replay_check.mode()
                 for index, old_turn in enumerate(history_turns):
                     masked, release = verified_input(old_turn)
                     if input_selection(old_turn) != selection:
@@ -536,16 +558,21 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
             except Exception:
                 await emit({"type": "notice", "code": "protected_history_unverified"})
                 raise DriverError("protected_content_unavailable") from None
-            rules = ({(): input_spec.message_kind} if input_spec.message_kind is not None else {}) if contract == FIELD_SELECTION else None
+            rules = ({(): input_spec.message_kind} if input_spec.message_kind is not None else {}) if selection_contract(contract) else None
+            exclusions = (((),) if input_spec.exclude_message else ()) if contract == MODES else None
             message = await disclosure.prepare(ProtectedPayload(input_spec.category, input_spec.release_id,
-                                                                 input_spec.source_version, message, rules))
+                                                                 input_spec.source_version, message, rules, exclusions))
             input_provenance = (message, disclosure.releases[-1], selection) if selection is not None else (message, disclosure.releases[-1])
-        if context_protected:
+        if mode == "context" and context_text is not None:
+            context_text = await disclosure.prepare_context_surface(context_text, exclusions=input_spec.exclude_context)
+            if not isinstance(context_text, str):
+                context_text = json.dumps(context_text, ensure_ascii=False)
+        elif context_protected:
             if input_spec is not None:
                 context_text, static_paths = await disclosure.prepare_context(context_text)
             else:
                 context_text = await disclosure.prepare(context_text)
-            if (input_spec is None or contract == FIELD_SELECTION) and not isinstance(context_text, str):
+            if (input_spec is None or selection_contract(contract)) and not isinstance(context_text, str):
                 context_text = json.dumps(context_text, ensure_ascii=False)
         if input_spec is not None and contract == LEGACY and (context_text or (context_protected and not isinstance(context_text, str))):
             # A trusted context hook can incorporate the submitted message too.

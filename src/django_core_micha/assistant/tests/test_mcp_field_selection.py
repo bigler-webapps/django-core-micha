@@ -269,3 +269,50 @@ def test_selection_preserves_grant_check_and_legacy_missing_profile_refusal(mcp_
     legacy = _call(allowed)
     assert legacy.json()["result"]["isError"] is True
     assert NAME.encode() not in legacy.content
+
+
+def _modes(settings, mode):
+    from django_core_micha.assistant.masking_modes import MaskingCapability, WorkloadMasking
+    settings.DCM_ASSISTANT_MASKING_CONTRACT = "modes"
+    settings.DCM_AI_POLICY_APP_ID = "synthetic"
+    settings.DCM_AI_POLICY_ENVIRONMENT = "test"
+    settings.DCM_ASSISTANT_MASKING_CAPABILITY = MaskingCapability(
+        1, "synthetic", "test", {"mcp": WorkloadMasking(True, mode, True)})
+
+
+@pytest.mark.parametrize("mode,expected", [("standard", [NAME]), ("context", [f"{NAME}\n{NAME}"])])
+def test_modes_scan_selected_and_additional_text(settings, monkeypatch, mode, expected):
+    from django_core_micha.assistant.disclosure import DisclosureSession
+    _modes(settings, mode)
+    _profiles(monkeypatch, MaskingProfile("context", 1, 1, {"person_name": True}, True))
+    calls = _recording_detector(monkeypatch)
+    session = DisclosureSession(None, workload="mcp", route="mcp")
+    selection = FieldSelection("people", content={("required",): "free_text"},
+                               exclude_content=(("excluded",),))
+    value = {"required": NAME, "extra": NAME, "excluded": NAME, "number": 7}
+    result = async_to_sync(_mask_egress)(value, session, SimpleNamespace(masking=(selection,)))
+    assert [call[0] for call in calls] == expected
+    assert NAME not in result["required"]
+    assert result["excluded"] == NAME
+    assert (NAME in result["extra"]) == (mode == "standard")
+
+
+@pytest.mark.parametrize("selections", [(), (FieldSelection("people"), FieldSelection("people"))])
+def test_context_requires_one_selection(settings, selections):
+    from django_core_micha.assistant.disclosure import DisclosureSession
+    _modes(settings, "context")
+    session = DisclosureSession(None, workload="mcp", route="mcp")
+    with pytest.raises(DriverError, match="protected_content_unavailable"):
+        async_to_sync(_mask_egress)({"secret": NAME}, session, SimpleNamespace(masking=selections))
+
+
+def test_missing_capability_refuses_before_handler(mcp_setup, settings):
+    _modes(settings, "context")
+    called = []
+    _tool(settings, lambda *_: (called.append(True), []), (FieldSelection("people"),))
+    issued = _issued(mcp_setup)
+    settings.DCM_ASSISTANT_MASKING_CAPABILITY = None
+    response = _call(issued)
+    assert response.json()["result"]["isError"] is True
+    assert called == []
+    assert NAME.encode() not in response.content

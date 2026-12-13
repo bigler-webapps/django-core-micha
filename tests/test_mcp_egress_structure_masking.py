@@ -71,3 +71,19 @@ def test_invoke_uses_only_selected_tool_paths(setup, monkeypatch):
 def test_invalid_paths_rejected(paths):
     with pytest.raises(ValueError, match='invalid_tool_registry'):
         _validate_tool_registry([tool(paths)])
+
+
+def test_documentation_examples_use_real_api():
+    import re
+    from pathlib import Path
+    from django.test import override_settings
+    text = (Path(__file__).resolve().parents[1] / 'docs/design/assistant-masking.md').read_text(encoding='utf-8')
+    section = text.split('## Standard and Context modes', 1)[1].split('\n## ', 1)[0]
+    examples = re.findall(r'```python\n(# doc-example\n.*?)```', section, re.S)
+    assert examples
+    for example in examples:
+        namespace = {}
+        # The examples assign to django.conf.settings: keep them from leaking into other tests.
+        with override_settings():
+            exec(example, namespace)
+        assert namespace['report']['ready'] is True

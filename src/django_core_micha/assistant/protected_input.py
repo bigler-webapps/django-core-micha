@@ -18,7 +18,7 @@ def _mac(turn, text, release, selection=None):
     return hmac.new(key, data, hashlib.sha256).hexdigest()
 
 
-def selection_digest(contract, category, message_kind, rules):
+def selection_digest(contract, category, message_kind, rules, *, mode=None, exclusions=None):
     if rules is None:
         rules = {}
     if not isinstance(rules, dict) or any(
@@ -28,6 +28,14 @@ def selection_digest(contract, category, message_kind, rules):
         raise ValueError("invalid_masking_input")
     value = {"contract": contract, "category": category, "message_kind": message_kind,
              "rules": [[list(path), kind] for path, kind in sorted(rules.items())]}
+    if contract == "modes":
+        from .masking_modes import CAPABILITY_SCHEMA, validate_exclusions
+        if not isinstance(exclusions, dict) or set(exclusions) != {"category", "message", "context"} or type(exclusions["message"]) is not bool:
+            raise ValueError("invalid_masking_input")
+        value.update(mode=mode, schema=CAPABILITY_SCHEMA, exclusions={
+            "category": [list(path) for path in sorted(validate_exclusions(exclusions["category"]))],
+            "message": exclusions["message"],
+            "context": [list(path) for path in sorted(validate_exclusions(exclusions["context"]))]})
     canonical = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
     return hashlib.sha256(canonical.encode()).hexdigest()
 

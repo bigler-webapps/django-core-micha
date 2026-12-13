@@ -175,8 +175,8 @@ class AnthropicDriver:
         billing_source_id = str(kwargs.pop("source_id", "") or "")
         execution = kwargs.pop("execution", None)
         disclosure, system, rows = await prepare_disclosure(
-            kwargs.pop("disclosure", None), user, chat, system, list(messages), execution)
-        specs = [{"name": t["name"], "description": t["description"], "input_schema": t["parameters"]}
+            kwargs.pop("disclosure", None), user, chat, system, list(messages), execution, route="anthropic_api")
+        specs =[{"name": t["name"], "description": t["description"], "input_schema": t["parameters"]}
                  for t in tool_specs(tools)]
         tool_map = {t.name: t for t in tools}
         referenced_results = []

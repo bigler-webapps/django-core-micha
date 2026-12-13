@@ -166,7 +166,7 @@ class OpenAIDriver:
         tool_map = {t.name: t for t in tools}
         execution = kwargs.pop("execution", None)
         disclosure, system, messages = await prepare_disclosure(
-            kwargs.pop("disclosure", None), user, chat, system, list(messages), execution)
+            kwargs.pop("disclosure", None), user, chat, system, list(messages), execution, route="openai_api")
         input_rows = list(messages)
         referenced_results = []
         if system:

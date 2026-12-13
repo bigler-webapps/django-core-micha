@@ -55,7 +55,7 @@ Use bounded error responses `{ "code": "invalid_request" }` (400), `unauthorised
 
 The sections above describe the **legacy contract**: every registered category profile is applied to everything an action or protected payload carries (aliases, patterns, detector over all strings and keys, wholesale protected-input context pass). It stays the default. Upgrading the DCM pin alone changes nothing.
 
-The **field selection contract** inverts the default: nothing is masked and the detector is never called unless trusted app code selects a field. Select it per deployment with the server setting `DCM_ASSISTANT_MASKING_CONTRACT = "field_selection"`. The only accepted values are `"legacy"` (also when the setting is absent) and `"field_selection"`; any other value fails closed (`protected_content_unavailable`, also for otherwise ordinary chats). Absent categories, a failed profile lookup or an empty configuration never select the new contract. Browser input and provider output cannot choose it or any rule.
+The **field selection contract** inverts the default: nothing is masked and the detector is never called unless trusted app code selects a field. Select it per deployment with the server setting `DCM_ASSISTANT_MASKING_CONTRACT = "field_selection"`. The accepted values are `"legacy"` (also when the setting is absent), `"field_selection"`, and `"modes"` (described below); any other value fails closed (`protected_content_unavailable`, also for otherwise ordinary chats). Absent categories, a failed profile lookup or an empty configuration never select the new contract. Browser input and provider output cannot choose it or any rule.
 
 ### Rules
 
@@ -99,6 +99,46 @@ An undeclared sensitive field is **not** masked under this contract. Before adop
 - *Direct adoption (no earlier masking configuration):* require DCM 3.69.0 or later, set `DCM_ASSISTANT_MASKING_CONTRACT = "field_selection"`, declare the selections (possibly none), keep the release callback and profile publication for protected payloads, verify on staging with production-equivalent configuration.
 - *Migration of a legacy app:* review the data paths first, translate the legacy `fields` (aliases and patterns no longer apply: every typed or free-text field must be declared), set the switch together with the new declarations in one change, and verify on staging with the same synthetic payloads as before. Earlier protected chats become unverifiable and a new protected chat is needed.
 - *Rollback:* restore the previous app configuration (switch back to `"legacy"` or remove it, previous declarations) together with the matching pin. Protected-input records written under the new contract are not accepted by the legacy contract or by earlier DCM versions (`protected_history_unverified`); start a fresh protected chat.
+
+## Standard and Context modes (DCM 3.70.0 and later)
+
+Set `DCM_ASSISTANT_MASKING_CONTRACT = "modes"` explicitly to adopt these semantics. Existing `legacy` and `field_selection` clients are unchanged on upgrade. Trusted server code declares a versioned `MaskingCapability` with readiness for each workload and, through the optional `WorkloadMasking.routes` tuple, for each supported route (without it, every supported route of the workload). Use `masking_capability_report` to inspect readiness locally; it is never inferred from the package version, detector provisioning or a received profile. Revocation is checked on every dispatch and continuation.
+
+Standard is the default opt-in mode: typed rules replace values directly and only mandatory `free_text` reaches the detector. An empty selection needs no profile and makes zero detector calls. Context is opt-out: the same mandatory rules apply, and all other eligible text is detected unless trusted app code excludes it. Exclusions are path tuples, with `"*"` for list positions and `()` for the root. An exclusion overlapping a mandatory rule is invalid, even when the field is absent; Standard validates exclusions too. Never accept rules, mode or exclusions from a client, model or tool result.
+
+Context examines chat messages, plain context and tool output, and MCP content and sources. It does not examine system prompts, keys or assistant history text; chat citations are shown in the interface only and are never sent to the provider, so they are outside the outgoing payload (MCP sources, which leave the server, are examined). One-shot completion supports Standard only. Both modes preserve release and profile checks, authorization and sensitivity limits; names are never restored at MCP egress. Invalid declarations or structures, incompatible profiles, unavailable or revoked capabilities or releases, detector failures, timeouts, oversized inputs and invalid spans fail closed.
+
+A tool's declared mandatory rules (`ToolSpec.masking`) give the same minimum protection in both modes, for native and serialized JSON results alike; a serialized result is parsed before masking, so keys never reach the detector. In Context a chat turn is bound to the category of its protected input: a tool selection for another category, or an outer rule that reaches a nested `ProtectedPayload`, is refused instead of being weakened to detection.
+
+Protected history binds the contract, mode, schema and exclusions. A changed declaration or rollback refuses incompatible history; start a fresh protected chat. Before adoption, inventory surfaces and mandatory rules, configure and verify each workload and route, review exclusions before enabling Context, and verify synthetic egress and detector inputs with production-equivalent configuration. An upgrade alone does not adopt modes.
+
+```python
+# doc-example
+from django.conf import settings
+from django_core_micha.assistant.disclosure import FieldSelection, ProtectedCategory
+from django_core_micha.assistant.hooks import ToolSpec, _validate_tool_registry
+from django_core_micha.assistant.masking_modes import MaskingCapability, WorkloadMasking, masking_capability_report
+
+# Existing client: retain its legacy or field_selection setting unchanged.
+old_client_contract = "field_selection"
+# Empty Standard: no profile or detector is needed.
+empty = FieldSelection("people")
+# Direct typed replacement and mandatory detection.
+direct = ProtectedCategory("context", {("email",): "email"})
+mandatory = FieldSelection("people", content={("note",): "free_text"})
+# Context scans other text but leaves this reviewed field alone.
+context = FieldSelection("people", content={("note",): "free_text"}, exclude_content=(("public",),))
+tool = ToolSpec("read", "Read", "Read records", {"type": "object"}, lambda *_: None, masking=(context,))
+_validate_tool_registry([tool])
+settings.DCM_ASSISTANT_MASKING_CONTRACT = "modes"
+settings.DCM_AI_POLICY_APP_ID = "example-app"
+settings.DCM_AI_POLICY_ENVIRONMENT = "test"
+settings.DCM_ASSISTANT_MASKING_CAPABILITY = MaskingCapability(1, "example-app", "test", {
+    "mcp": WorkloadMasking(ready=True, mode="context", exclusions_reviewed=True),
+})
+report = masking_capability_report("mcp", "mcp")
+assert report["ready"] and report["mode"] == "context"
+```
 
 ## Chat display (UCM-CHAT-24)
 

@@ -64,10 +64,16 @@ def _unique_object(pairs):
 async def _mask_egress(value, disclosure, tool=None, surface="content"):
     """Apply each configured protection profile to all output, including citations."""
     from .masking import mask_value
-    from .masking_contract import FIELD_SELECTION, masking_contract
+    from .masking_contract import MODES, masking_contract, selection_contract
+    from .masking_modes import CONTEXT, validate_exclusions
     from .masking_selected import mask_selected, rules_overlap, selected_present
     try:
-        value = await disclosure.prepare(value)
+        contract = masking_contract()
+        mode = disclosure.mode() if contract == MODES else None
+        if mode == CONTEXT:
+            await disclosure.recheck()
+        else:
+            value = await disclosure.prepare(value)
         original = value
         serialized = False
         if isinstance(value, str):
@@ -77,7 +83,16 @@ async def _mask_egress(value, disclosure, tool=None, surface="content"):
                     value, serialized = parsed, True
             except (ValueError, TypeError):
                 pass
-        if masking_contract() == FIELD_SELECTION:
+        if mode == CONTEXT:
+            selections = getattr(tool, "masking", ())
+            if len(selections) != 1:
+                raise ValueError
+            selection = selections[0]
+            value = await disclosure.mask_surface(
+                value, category=selection.category, rules=getattr(selection, surface),
+                exclusions=getattr(selection, "exclude_" + surface),
+            )
+        elif selection_contract(contract):
             selections = getattr(tool, "masking", ())
             if any(rules_overlap(getattr(a, surface), getattr(b, surface))
                    for i, a in enumerate(selections) for b in selections[i + 1:]):
@@ -85,10 +100,19 @@ async def _mask_egress(value, disclosure, tool=None, surface="content"):
             changed = False
             for selection in selections:
                 rules = getattr(selection, surface)
+                if contract == MODES:
+                    exclusions = validate_exclusions(getattr(selection, "exclude_" + surface))
+                    if any(rules_overlap({path: None}, rules) for path in exclusions):
+                        raise ValueError
                 if not rules or not selected_present(value, rules):
                     continue
                 _, profile = await sync_to_async(disclosure_module._profile)(selection.category)
-                value, _ = await mask_selected(value, profile, rules=rules)
+                if contract == MODES:
+                    value, _ = await mask_selected(value, profile, rules=rules,
+                                                   exclusions=getattr(selection, "exclude_" + surface),
+                                                   strict=True)
+                else:
+                    value, _ = await mask_selected(value, profile, rules=rules)
                 changed = True
             if not changed:
                 value, serialized = original, False
@@ -121,7 +145,12 @@ async def invoke_mcp_action(connection_id, user_id, name, arguments):
             user, connection.project_id, connection.pk, connection.group_ids,
             connection.object_grants if connection.object_grants is not None else {},
         )
-        disclosure = DisclosureSession(user, context)
+        from .masking_contract import MODES, masking_contract
+        if masking_contract() == MODES:
+            disclosure = DisclosureSession(user, context, workload="mcp", route="mcp")
+            disclosure.mode()
+        else:
+            disclosure = DisclosureSession(user, context)
 
         def current_authorization(_chat, _actor, tool_name):
             try:
@@ -138,6 +167,7 @@ async def invoke_mcp_action(connection_id, user_id, name, arguments):
         content, sources = await invoke_tool(
             action["tool"], user, context, safe_arguments, "cloud",
             disclosure=disclosure, authorization_check=current_authorization, native_content=True,
+            defer_protected=getattr(disclosure, "_mode", None) == "context",
         )
         if not isinstance(sources, list):
             raise DriverError("execution_output_invalid")
@@ -150,6 +180,10 @@ async def invoke_mcp_action(connection_id, user_id, name, arguments):
         try:
             if not isinstance(content, str):
                 content = json.dumps(content, ensure_ascii=False, allow_nan=False)
+            if getattr(disclosure, "_mode", None) is not None:
+                from .limits import get_limit
+                if len(content.encode("utf-8")) > get_limit("max_prompt_bytes"):
+                    raise ValueError
             source_bytes = json.dumps(sources, ensure_ascii=False, allow_nan=False,
                                       separators=(",", ":")).encode("utf-8")
         except Exception:

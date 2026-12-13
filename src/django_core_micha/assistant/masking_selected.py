@@ -84,10 +84,19 @@ def _rules(rules, profile):
     return selected
 
 
-async def mask_selected(value, profile, *, rules, detector=None):
+async def mask_selected(value, profile, *, rules, detector=None, mode="standard", exclusions=(), strict=False):
+    from .masking_modes import STANDARD, CONTEXT, validate_exclusions, is_excluded
+    if mode not in (STANDARD, CONTEXT):
+        raise MaskingError("invalid_masking_input")
+    exclusions = validate_exclusions(exclusions)
     selected = _rules(rules, profile)
-    if not selected:
+    if any(rules_overlap({path: None}, {rule: None}) for path in exclusions for rule in selected):
+        raise MaskingError("invalid_masking_input")
+    if not selected and mode == STANDARD:
         return value, {}
+    if (not isinstance(getattr(profile, "types", None), dict) or
+            type(getattr(profile, "requires_detector", None)) is not bool):
+        raise MaskingError("invalid_masking_input")
     if not _safe_value(value):
         raise MaskingError("invalid_masking_input")
     selected_present(value, selected)
@@ -101,29 +110,40 @@ async def mask_selected(value, profile, *, rules, detector=None):
             if kind == "free_text":
                 if not isinstance(item, str):
                     raise MaskingError("invalid_masking_input")
-                items.append(item)
+                items.append((item, True))
             return
         next_parts = {rule[len(path)] for rule in selected
                       if len(rule) > len(path) and rule[:len(path)] == path}
-        if not next_parts:
+        if mode == CONTEXT and isinstance(item, str) and not next_parts:
+            if not is_excluded(path, exclusions):
+                items.append((item, False))
+            return
+        if not next_parts and mode != CONTEXT:
             return
         if isinstance(item, dict):
             if "*" in next_parts:
                 raise MaskingError("invalid_masking_input")
             for key, child in item.items():
-                if key in next_parts:
+                if mode == CONTEXT or key in next_parts:
                     collect(child, path + (key,))
         elif isinstance(item, list):
-            if next_parts != {"*"}:
+            if next_parts and next_parts != {"*"}:
                 raise MaskingError("invalid_masking_input")
             for child in item:
                 collect(child, path + ("*",))
-        else:
+        elif next_parts:
             raise MaskingError("invalid_masking_input")
 
     collect(value)
-    eligible = [item for item in items if item and not _UUID.fullmatch(item)]
+    # Under modes a mandatory free_text value is always detected (strict); only unselected UUID-shaped
+    # text is skipped. Released contracts keep skipping every canonical UUID.
+    def detect_item(item, mandatory):
+        return bool(item) and ((strict and mandatory) or not _UUID.fullmatch(item))
+
+    eligible = [item for item, mandatory in items if detect_item(item, mandatory)]
     per_item = []
+    if eligible and not profile.requires_detector and (strict or mode == CONTEXT):
+        raise MaskingError("invalid_masking_input")
     if eligible and profile.requires_detector:
         types = sorted(profile.types)
         if not types:
@@ -155,15 +175,14 @@ async def mask_selected(value, profile, *, rules, detector=None):
     def walk(item, path=()):
         if item is None:
             return None
-        if path in selected:
-            kind = selected[path]
-            if kind != "free_text":
-                return replacement(item, kind)
+        if path in selected and selected[path] != "free_text":
+            return replacement(item, selected[path])
+        if path in selected or (mode == CONTEXT and isinstance(item, str) and not is_excluded(path, exclusions)):
             spans = [(m.start(), m.end(), k) for k, pattern in PATTERNS
                      if k in profile.types for m in pattern.finditer(item)]
             if "card_number" in profile.types:
                 spans.extend((m.start(), m.end(), "card_number") for m in _CARD.finditer(item) if _luhn(m.group()))
-            if profile.requires_detector and item and not _UUID.fullmatch(item):
+            if profile.requires_detector and detect_item(item, path in selected):
                 spans.extend(next(span_iter))
             return _replace_spans(item, spans, replacement)
         if isinstance(item, dict):

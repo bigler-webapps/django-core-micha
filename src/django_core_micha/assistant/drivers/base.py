@@ -139,7 +139,8 @@ async def call_with_budget(*, user_id, model, prompt_bytes, operation):
 
 
 async def invoke_tool(tool, user, chat, arguments, trust_class, *, disclosure=None,
-                      authorization_check=None, native_content=False, validity_references=None):
+                      authorization_check=None, native_content=False, validity_references=None,
+                      defer_protected=False):
     if not isinstance(arguments, dict):
         raise DriverError("invalid_output")
     try:
@@ -180,7 +181,20 @@ async def invoke_tool(tool, user, chat, arguments, trust_class, *, disclosure=No
         if not isinstance(sources, list):
             raise ValueError
         from ..disclosure import contains_protected
-        if contains_protected(content):
+        has_protected = contains_protected(content)
+        if defer_protected and has_protected:
+            # The caller (MCP egress in Context mode) prepares payload nodes itself and bounds the result.
+            return content, sources
+        from ..masking_contract import MODES, masking_contract
+        if (disclosure is not None and getattr(disclosure, "workload", None) == "chat"
+                and masking_contract() == MODES):
+            # Modes contract: the tool's mandatory rules apply in Standard and in Context alike.
+            content = await disclosure.prepare_tool_content(content, getattr(tool, "masking", ()))
+            if has_protected:
+                sources = []
+            if not native_content and not isinstance(content, str):
+                content = str(content)
+        elif has_protected:
             if disclosure is None:
                 raise DriverError("protected_content_unavailable")
             content = await prepare_provider_text(content, disclosure)
@@ -189,7 +203,6 @@ async def invoke_tool(tool, user, chat, arguments, trust_class, *, disclosure=No
             content = str(content)
         from ..limits import get_limit
         if native_content and not isinstance(content, str):
-            import json
             bounded_content = json.dumps(content, ensure_ascii=False, allow_nan=False)
         else:
             bounded_content = content
@@ -219,12 +232,14 @@ async def prepare_provider_text(value, disclosure):
     return json.dumps(masked, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
 
 
-async def prepare_disclosure(disclosure, user, chat, system, messages, execution):
+async def prepare_disclosure(disclosure, user, chat, system, messages, execution, route=None):
     from ..disclosure import DisclosureSession, contains_protected
 
     wrapped = contains_protected(system) or contains_protected(messages)
     if wrapped and disclosure is None:
-        disclosure = DisclosureSession(user, chat)
+        from .. import disclosure as disclosure_module
+        disclosure = disclosure_module.open_session(
+            user, chat, workload="chat" if chat is not None else "completion", route=route)
     if disclosure is not None and execution is not None and (wrapped or disclosure.active):
         raise DriverError("protected_content_unavailable")
     if wrapped:
@@ -240,6 +255,8 @@ async def prepare_disclosure(disclosure, user, chat, system, messages, execution
 
 
 async def disclosure_client(client, disclosure, authorize, cancel_event):
+    if disclosure is not None and disclosure._mode is not None and not disclosure.active:
+        await disclosure.recheck()
     if disclosure is not None and disclosure.active:
         with_options = getattr(client, "with_options", None)
         if not callable(with_options):

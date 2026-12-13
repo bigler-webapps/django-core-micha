@@ -27,7 +27,8 @@ class CompletionResult:
 async def acomplete(user, *, prompt, system="", entry=None, source=None, driver=None, model=None,
                     provider=None, family=None, effort=None, purpose="completion", response_schema=None,
                     reference="", resolved=None):
-    from .disclosure import DisclosureSession, contains_protected
+    from . import disclosure as disclosure_module
+    from .disclosure import contains_protected
     protected = contains_protected(prompt) or contains_protected(system)
     if not protected and (not isinstance(prompt, str) or not prompt.strip()): raise DriverError("invalid_output")
     if not protected and len(prompt.encode("utf-8")) + len((system or "").encode("utf-8")) > get_limit("max_prompt_bytes"):
@@ -57,11 +58,19 @@ async def acomplete(user, *, prompt, system="", entry=None, source=None, driver=
         except ValueError as exc: raise DriverError("invalid_selection") from exc
         credential, _billing = resolve_credential(user, driver)
     if driver != "claude_cli" and not credential: raise DriverError("not_configured")
+    from .masking_contract import MODES, masking_contract
     disclosure = None
+    try:
+        if masking_contract() == MODES:
+            disclosure = disclosure_module.open_session(user, workload="completion", route=driver)
+            disclosure.mode()
+    except Exception:
+        raise DriverError("protected_content_unavailable") from None
     if protected:
         if driver not in ("openai_api", "anthropic_api"):
             raise DriverError("protected_content_unavailable")
-        disclosure = DisclosureSession(user)
+        if disclosure is None:
+            disclosure = disclosure_module.open_session(user, workload="completion", route=driver)
         from .drivers.base import prepare_provider_text
 
         prompt = await prepare_provider_text(prompt, disclosure)
@@ -99,6 +108,8 @@ async def acomplete(user, *, prompt, system="", entry=None, source=None, driver=
             round_reported = False
             payload = json.dumps({"system":system,"message":current_prompt},ensure_ascii=False)
             async with asyncio.timeout(get_limit("provider_timeout")):
+                if disclosure is not None:
+                    await disclosure.recheck()
                 provider_started = True
                 round_in_progress = True
                 async for event in provider.stream(model=model, prompt=payload, messages=current_messages,
