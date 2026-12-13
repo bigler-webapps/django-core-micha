@@ -9,7 +9,8 @@
       "select": [
         "tests/test_operator_route_dispatch.py",
         "tests/test_operator_route_recheck_and_summary.py",
-        "src/django_core_micha/assistant/tests/test_chat_masking_modes.py"
+        "src/django_core_micha/assistant/tests/test_chat_masking_modes.py",
+        "src/django_core_micha/assistant/tests/test_subscription_capability.py"
       ]
     },
     {
@@ -20,7 +21,8 @@
         "src/django_core_micha/assistant/tests/test_chat_masking_modes.py",
         "src/django_core_micha/assistant/tests/test_cli_bridge_answer.py",
         "src/django_core_micha/assistant/tests/test_tool_result_validity_cli_bridge.py",
-        "src/django_core_micha/assistant/tests/test_chat_selection_boundaries.py"
+        "src/django_core_micha/assistant/tests/test_chat_selection_boundaries.py",
+        "src/django_core_micha/assistant/tests/test_subscription_chat_protection.py"
       ]
     },
     {
@@ -31,7 +33,9 @@
         "src/django_core_micha/assistant/tests/test_completion.py",
         "src/django_core_micha/assistant/tests/test_completion_structured.py",
         "src/django_core_micha/assistant/tests/test_mcp_masking_modes.py",
-        "tests/test_masking_field_selection.py"
+        "tests/test_masking_field_selection.py",
+        "src/django_core_micha/assistant/tests/test_subscription_completion_protection.py",
+        "tests/test_mcp_egress_structure_masking.py"
       ]
     }
   ]

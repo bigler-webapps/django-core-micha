@@ -483,6 +483,10 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
             raise DriverError("protected_content_unavailable") from None
         disclosure = None
         mode = None
+        # Providers that may receive protected text. The subscription route is one only under modes.
+        protectable = ("openai_api", "anthropic_api") + (("claude_cli",) if contract == MODES else ())
+        cli_modes = contract == MODES and turn.driver == "claude_cli"
+        subscription_guard = None
         if contract == MODES:
             from .disclosure import DisclosureSession
             try:
@@ -492,12 +496,15 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
                     if input_spec is None:
                         raise ValueError
                     disclosure.bind_context(input_spec)
+                if cli_modes:
+                    from .subscription_route import open_guard
+                    subscription_guard = await open_guard(user, "chat", current)
             except Exception:
                 protected = True
                 raise DriverError("protected_content_unavailable") from None
         if input_spec is not None:
             protected = True
-            if turn.driver not in ("openai_api", "anthropic_api"):
+            if turn.driver not in protectable:
                 raise DriverError("protected_content_unavailable")
         if not policy_enabled():
             credential, billing = resolve_credential(user, turn.driver)
@@ -519,12 +526,19 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
             protected = True
             await emit({"type": "notice", "code": "protected_history_unverified"})
             raise DriverError("protected_content_unavailable")
+        if cli_modes and any(old_turn.protected_replay is not None and not isinstance(old_turn.protected_input, dict)
+                             for old_turn in history_turns):
+            # A turn made protected by a tool result or context carries no grant binding, so it is never
+            # replayed to the subscription route (turns with a protected input are bound by their digest).
+            protected = True
+            await emit({"type": "notice", "code": "protected_history_unverified"})
+            raise DriverError("protected_content_unavailable")
         declared_protected_tools = any(getattr(tool, "protected", False) for tool in tools)
-        if declared_protected_tools and turn.driver not in ("openai_api", "anthropic_api"):
+        if declared_protected_tools and turn.driver not in protectable:
             raise DriverError("protected_content_unavailable")
         if protected:
             await sync_to_async(AssistantTurn.objects.filter(pk=turn.pk).update)(protected_replay=[])
-            if turn.driver not in ("openai_api", "anthropic_api"):
+            if turn.driver not in protectable:
                 raise DriverError("protected_content_unavailable")
         if disclosure is None and (categories or protected):
             disclosure = disclosure_module.open_session(user, current, workload="chat", route=turn.driver)
@@ -539,6 +553,9 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
                 selection_options = ({"mode": mode, "exclusions": {
                     "category": category_config.exclusions, "message": input_spec.exclude_message,
                     "context": input_spec.exclude_context}} if contract == MODES else {})
+                if cli_modes:
+                    # History written under another grant revision or route is never replayed to the CLI.
+                    selection_options["route"] = {"driver": "claude_cli", "evidence": subscription_guard.revision}
                 selection = (selection_digest(contract, input_spec.category, input_spec.message_kind,
                     category_config.fields, **selection_options) if selection_contract(contract) else None)
                 if await sync_to_async(latest_summary)(current):
@@ -584,6 +601,14 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
                                                                           input_spec.source_version, context_text))
             if not isinstance(context_text, str):
                 context_text = json.dumps(context_text, ensure_ascii=False)
+        if cli_modes and contains_protected(prompt):
+            # The CLI receives one serialized prompt: wrapped system text is prepared before it is built.
+            from .drivers.base import prepare_provider_text
+            protected = True
+            await sync_to_async(AssistantTurn.objects.filter(pk=turn.pk).update)(protected_replay=[])
+            prompt = await prepare_provider_text(prompt, disclosure)
+            if not isinstance(prompt, str):
+                raise DriverError("protected_content_unavailable")
         new_summary = None if protected else await _summarize_if_needed(current, user, message, turn)
         session_discarded = bool(new_summary and turn.driver == "claude_cli" and current.session_reference)
         summary = await sync_to_async(latest_summary)(current)
@@ -610,6 +635,14 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
                 session_file = resumed = False
             if configured_version and current.session_prompt_version != configured_version:
                 session_file = resumed = False
+        if cli_modes:
+            # A CLI session is never resumed under the modes contract: it would carry text prepared under
+            # other scope, grants, rules, releases or modes. Every turn rebuilds from the verified history.
+            session_file = resumed = False
+            if current.session_driver or current.session_reference:
+                current.session_driver, current.session_reference, current.session_tokens = "", "", 0
+                await sync_to_async(AssistantChat.objects.filter(pk=current.pk).update)(
+                    session_driver="", session_reference="", session_tokens=0)
         if session_file:
             prior_refs = await sync_to_async(lambda: list(AssistantTurn.objects.filter(chat=current, sequence__lt=turn.sequence, driver="claude_cli", state="completed").order_by("-sequence").values_list("tool_validity_references", flat=True).first() or []))()
             from .tool_validity import valid_references
@@ -664,7 +697,7 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
             "billing_reference": str(turn.pk), "billing_purpose": "chat", "source_id": turn.source_id}
         if turn.driver == "claude_cli":
             kwargs["validity_references"] = tool_validity_references
-        if disclosure and turn.driver in ("openai_api", "anthropic_api"):
+        if disclosure and (turn.driver in ("openai_api", "anthropic_api") or cli_modes):
             kwargs["disclosure"] = disclosure
         async def access_ok():
             try:
@@ -674,11 +707,13 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
                 if turn.driver == "claude_cli":
                     from .tool_validity import valid_references
                     session_ok = session_ok and all(await valid_references(current, user, tool_validity_references))
+                if subscription_guard is not None:
+                    session_ok = session_ok and await subscription_guard.ok()
             except Exception:
                 log.exception("Assistant live access check failed")
                 return False
             return bool(allowed and valid and session_ok)
-        if disclosure and turn.driver in ("openai_api", "anthropic_api"):
+        if disclosure and (turn.driver in ("openai_api", "anthropic_api") or cli_modes):
             kwargs["authorize"] = access_ok
         async def watch_access():
             nonlocal access_lost
@@ -828,7 +863,12 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
             protected_repair = protected or (disclosure and disclosure.active)
             feedback = "Please correct your previous answer and try again." if protected_repair else result.repair
             if len(feedback.encode("utf-8")) > get_limit("max_prompt_bytes"): raise DriverError("prompt_too_long")
-            if turn.driver == "claude_cli":
+            if cli_modes:
+                # No session to resume: the repair repeats the prepared prompt with the feedback, never the answer.
+                repair_prompt = json.dumps({**json.loads(kwargs["prompt"]), "message": f"{message}\n\n{feedback}"}, ensure_ascii=False)
+                if len(repair_prompt.encode("utf-8")) > get_limit("max_prompt_bytes"): raise DriverError("prompt_too_long")
+                kwargs = {**kwargs, "prompt": repair_prompt, "session_id": None}
+            elif turn.driver == "claude_cli":
                 kwargs = {**kwargs, "prompt": json.dumps({"message": feedback}, ensure_ascii=False), "session_id": session_id}
             else:
                 if protected_repair:

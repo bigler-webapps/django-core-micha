@@ -18,7 +18,7 @@ def _mac(turn, text, release, selection=None):
     return hmac.new(key, data, hashlib.sha256).hexdigest()
 
 
-def selection_digest(contract, category, message_kind, rules, *, mode=None, exclusions=None):
+def selection_digest(contract, category, message_kind, rules, *, mode=None, exclusions=None, route=None):
     if rules is None:
         rules = {}
     if not isinstance(rules, dict) or any(
@@ -36,6 +36,9 @@ def selection_digest(contract, category, message_kind, rules, *, mode=None, excl
             "category": [list(path) for path in sorted(validate_exclusions(exclusions["category"]))],
             "message": exclusions["message"],
             "context": [list(path) for path in sorted(validate_exclusions(exclusions["context"]))]})
+        if route is not None:
+            # Only the subscription route adds this: its history is bound to the grant revision it ran under.
+            value["route"] = route
     canonical = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
     return hashlib.sha256(canonical.encode()).hexdigest()
 

@@ -106,7 +106,7 @@ Set `DCM_ASSISTANT_MASKING_CONTRACT = "modes"` explicitly to adopt these semanti
 
 Standard is the default opt-in mode: typed rules replace values directly and only mandatory `free_text` reaches the detector. An empty selection needs no profile and makes zero detector calls. Context is opt-out: the same mandatory rules apply, and all other eligible text is detected unless trusted app code excludes it. Exclusions are path tuples, with `"*"` for list positions and `()` for the root. An exclusion overlapping a mandatory rule is invalid, even when the field is absent; Standard validates exclusions too. Never accept rules, mode or exclusions from a client, model or tool result.
 
-Context examines chat messages, plain context and tool output, and MCP content and sources. It does not examine system prompts, keys or assistant history text; chat citations are shown in the interface only and are never sent to the provider, so they are outside the outgoing payload (MCP sources, which leave the server, are examined). One-shot completion supports Standard only. Both modes preserve release and profile checks, authorization and sensitivity limits; names are never restored at MCP egress. Invalid declarations or structures, incompatible profiles, unavailable or revoked capabilities or releases, detector failures, timeouts, oversized inputs and invalid spans fail closed.
+Context examines chat messages, plain context and tool output, and MCP content and sources. It does not examine system prompts, keys or assistant history text; chat citations are shown in the interface only and are never sent to the provider, so they are outside the outgoing payload (MCP sources, which leave the server, are examined). One-shot completion supports Standard on the paid API routes; Context completion exists only on the Claude subscription route (see below). Both modes preserve release and profile checks, authorization and sensitivity limits; names are never restored at MCP egress. Invalid declarations or structures, incompatible profiles, unavailable or revoked capabilities or releases, detector failures, timeouts, oversized inputs and invalid spans fail closed.
 
 A tool's declared mandatory rules (`ToolSpec.masking`) give the same minimum protection in both modes, for native and serialized JSON results alike; a serialized result is parsed before masking, so keys never reach the detector. In Context a chat turn is bound to the category of its protected input: a tool selection for another category, or an outer rule that reaches a nested `ProtectedPayload`, is refused instead of being weakened to detection.
 
@@ -138,6 +138,72 @@ settings.DCM_ASSISTANT_MASKING_CAPABILITY = MaskingCapability(1, "example-app", 
 })
 report = masking_capability_report("mcp", "mcp")
 assert report["ready"] and report["mode"] == "context"
+```
+
+### Claude subscription route (DCM-PRIV-14, DCM 3.71.0 and later)
+
+The Claude subscription (`claude_cli`) can carry protected chat and one-shot completion under the `modes` contract. It is off by default and never implied: the older contracts still refuse protected content on it, and a capability declared before 3.71.0 keeps exactly its earlier routes (`openai_api` and `anthropic_api` for chat and completion, `mcp` for MCP). Upgrading the pin adopts nothing.
+
+**Opt in, per workload.** Name `claude_cli` in `WorkloadMasking.routes` and set `subscription_support=1`. Chat and completion are declared independently, so enabling one never enables the other. The optional `route_modes` tuple of `(route, mode)` pairs lets the subscription route differ from the workload default (for example paid API routes stay Standard while `claude_cli` runs Context); a route without an entry uses the workload mode. Context completion is available only on `claude_cli`. An unknown `subscription_support` version, a missing route or an unreviewed Context exclusion set makes the route unavailable, and `masking_capability_report(workload, "claude_cli")` reports `ready: False`; the report for `claude_cli` always carries `grant_required: True` (the report of every other route is unchanged).
+
+**Per-call evidence.** Technical capability is not a grant. Every chat turn and every completion needs current evidence from trusted app code, returned by `DCM_ASSISTANT_SUBSCRIPTION_EVIDENCE(user, workload, chat)` (a callable or dotted path) as a `SubscriptionEvidence`: the authenticated Operator (`operator=True`), a personal workspace owned by that same user, a non-empty `revision` string, and for chat the chat id (completion has no chat). A chat that is not owned by the user, uses a shared or team scope, or is delegated is refused. A role, superuser flag, request parameter, model output or the presence of the CLI proves nothing. The evidence is read again before each disclosure, around every bridge tool call, before a structured repair, and before an answer is returned; revoked evidence, a hook error or a changed revision refuses the call with `protected_content_unavailable` and no CLI call. The chat's owner and scope are read from the database at each check, so a transfer or a shared scope ends the grant mid-call. The `revision` must change whenever the Operator, the workspace or the grant scope changes, and stay stable otherwise (never a timestamp or counter): protected chat history is bound to it, so after a change the earlier protected history is refused (`protected_history_unverified`) and a fresh protected chat is needed.
+
+**What reaches the CLI.** Standard and Context apply to the same prepared prompt as on the paid routes: message, context, history, system text and bridge tool results (`ToolSpec.masking`, native or serialized, and `ProtectedPayload` results). Context completion requires the whole prompt to be one `ProtectedPayload`: a plain-text prompt, or a container that mixes a payload with other strings, is refused before anything is sent, while trusted system text stays exempt. The release and profile are checked again before an answer is returned. The grant and every release are checked again immediately before the prompt is written to the CLI, so a lapse during start-up sends nothing. Protected history that was written under another mode, route set or declaration, or that is covered by a summary, is refused instead of replayed. Protected inputs are bound to the evidence revision; a turn made protected only by a tool result or context carries no such binding and is therefore not replayed to the subscription route (the follow-up is refused with `protected_history_unverified`; start a fresh chat). The CLI is never resumed (`--resume`) under `modes`: every call starts a fresh ephemeral directory that is removed afterwards, and a stored session reference is cleared. A structured repair rebuilds the prepared prompt with generic feedback and never repeats the failed answer. The CLI's stderr is logged by size only, and no diagnostic carries a protected value.
+
+**No paid fallback.** A quota or rate-limit result ends the call: there is no retry on another route, no reroute to a paid provider, no extra usage and no credit debit from DCM on this route. Usage is recorded as before; DCM's metering and your settlement hook are unchanged, and a managed subscription source records no charge.
+
+**Rollback.** Remove `claude_cli` from `routes` (or set `subscription_support=0`, or remove the evidence hook) to switch the route off immediately; every new call is refused. Protected history written on the subscription route is not accepted by another configuration or an earlier DCM version (`protected_history_unverified`); start a fresh protected chat.
+
+Synthetic adoption examples (both are checked by the test suite):
+
+```python
+# doc-example
+from django.conf import settings
+from django_core_micha.assistant.masking_modes import MaskingCapability, WorkloadMasking, masking_capability_report
+from django_core_micha.assistant.subscription_route import SubscriptionEvidence
+
+OPERATORS = {1}  # stand-in for the app's own trusted Operator and personal-workspace records
+
+
+def subscription_evidence(user, workload, chat):
+    if user.pk not in OPERATORS:
+        return None
+    return SubscriptionEvidence(user.pk, workload, "workspace-revision-1", True, user.pk,
+                                chat.pk if workload == "chat" else None)
+
+
+settings.DCM_ASSISTANT_MASKING_CONTRACT = "modes"
+settings.DCM_AI_POLICY_APP_ID = "example-app"
+settings.DCM_AI_POLICY_ENVIRONMENT = "test"
+settings.DCM_ASSISTANT_SUBSCRIPTION_EVIDENCE = subscription_evidence
+# Chat: paid API routes stay Standard; the subscription route runs Context.
+settings.DCM_ASSISTANT_MASKING_CAPABILITY = MaskingCapability(1, "example-app", "test", {
+    "chat": WorkloadMasking(ready=True, mode="standard", exclusions_reviewed=True,
+                            routes=("openai_api", "anthropic_api", "claude_cli"),
+                            route_modes=(("claude_cli", "context"),), subscription_support=1),
+})
+report = masking_capability_report("chat", "claude_cli")
+assert report["ready"] and report["mode"] == "context" and report["grant_required"]
+assert masking_capability_report("chat", "openai_api")["mode"] == "standard"
+assert not masking_capability_report("completion", "claude_cli")["ready"]  # completion stays off
+```
+
+```python
+# doc-example
+from django.conf import settings
+from django_core_micha.assistant.masking_modes import MaskingCapability, WorkloadMasking, masking_capability_report
+
+settings.DCM_ASSISTANT_MASKING_CONTRACT = "modes"
+settings.DCM_AI_POLICY_APP_ID = "example-app"
+settings.DCM_AI_POLICY_ENVIRONMENT = "test"
+# Completion only, Standard mode, subscription route only; the evidence hook is configured as above.
+settings.DCM_ASSISTANT_MASKING_CAPABILITY = MaskingCapability(1, "example-app", "test", {
+    "completion": WorkloadMasking(ready=True, mode="standard", exclusions_reviewed=True,
+                                  routes=("claude_cli",), subscription_support=1),
+})
+report = masking_capability_report("completion", "claude_cli")
+assert report["ready"] and report["mode"] == "standard" and report["grant_required"]
+assert not masking_capability_report("chat", "claude_cli")["ready"]  # chat stays off
 ```
 
 ## Chat display (UCM-CHAT-24)

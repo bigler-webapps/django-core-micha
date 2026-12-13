@@ -28,8 +28,8 @@ async def acomplete(user, *, prompt, system="", entry=None, source=None, driver=
                     provider=None, family=None, effort=None, purpose="completion", response_schema=None,
                     reference="", resolved=None):
     from . import disclosure as disclosure_module
-    from .disclosure import contains_protected
-    protected = contains_protected(prompt) or contains_protected(system)
+    from .disclosure import ProtectedPayload, contains_protected
+    protected =contains_protected(prompt) or contains_protected(system)
     if not protected and (not isinstance(prompt, str) or not prompt.strip()): raise DriverError("invalid_output")
     if not protected and len(prompt.encode("utf-8")) + len((system or "").encode("utf-8")) > get_limit("max_prompt_bytes"):
         raise DriverError("prompt_too_long")
@@ -60,14 +60,25 @@ async def acomplete(user, *, prompt, system="", entry=None, source=None, driver=
     if driver != "claude_cli" and not credential: raise DriverError("not_configured")
     from .masking_contract import MODES, masking_contract
     disclosure = None
+    guard = None
+    modes = False
     try:
         if masking_contract() == MODES:
+            modes = True
             disclosure = disclosure_module.open_session(user, workload="completion", route=driver)
-            disclosure.mode()
+            # Context examines every eligible string, so the whole prompt must be one declared payload: plain
+            # text, or a container that mixes a payload with other strings, would bypass the detector and is
+            # refused. System text stays trusted.
+            if disclosure.mode() == "context" and not isinstance(prompt, ProtectedPayload):
+                raise ValueError
     except Exception:
         raise DriverError("protected_content_unavailable") from None
+    if modes and driver == "claude_cli":
+        # The subscription route needs a trusted per-call grant, with or without protected content.
+        from .subscription_route import open_guard
+        guard = await open_guard(user, "completion")
     if protected:
-        if driver not in ("openai_api", "anthropic_api"):
+        if driver not in ("openai_api", "anthropic_api") and not (modes and driver == "claude_cli"):
             raise DriverError("protected_content_unavailable")
         if disclosure is None:
             disclosure = disclosure_module.open_session(user, workload="completion", route=driver)
@@ -110,6 +121,8 @@ async def acomplete(user, *, prompt, system="", entry=None, source=None, driver=
             async with asyncio.timeout(get_limit("provider_timeout")):
                 if disclosure is not None:
                     await disclosure.recheck()
+                if guard is not None:
+                    await guard.recheck()
                 provider_started = True
                 round_in_progress = True
                 async for event in provider.stream(model=model, prompt=payload, messages=current_messages,
@@ -118,7 +131,8 @@ async def acomplete(user, *, prompt, system="", entry=None, source=None, driver=
                         billing_reference=billing_reference, billing_purpose=purpose,
                         cancel_event=None, session_id=None, max_tool_calls=get_limit("max_tool_calls"),
                         response_schema=response_schema,
-                        **({"disclosure": disclosure} if disclosure else {})):
+                        **({"disclosure": disclosure} if disclosure else {}),
+                        **({"authorize": guard.ok} if guard is not None else {})):
                     if event.get("type")=="delta":
                         chunks.append(event.get("text", ""))
                         if sum(len(part.encode("utf-8")) for part in chunks)>get_limit("max_output_bytes"):
@@ -171,10 +185,18 @@ async def acomplete(user, *, prompt, system="", entry=None, source=None, driver=
             if protected:
                 repair = "Your previous answer did not match the required JSON schema. Answer again with only the JSON object."
                 current_messages = [{"role": "user", "content": f"{prompt}\n\n{repair}"}]
+                if driver == "claude_cli":
+                    # The CLI reads `current_prompt`; a protected repair repeats the prepared prompt, never the answer.
+                    current_prompt = f"{prompt}\n\n{repair}"
             elif driver == "claude_cli":
                 current_prompt = f"{prompt}\n\n{previous}\n\n{repair}"
             else:
                 current_messages = [{"role": "user", "content": prompt}, {"role": "assistant", "content": previous}, {"role": "user", "content": repair}]
+        if guard is not None:
+            # An answer produced after the grant or a release lapsed is never returned.
+            await guard.recheck()
+            if disclosure is not None:
+                await disclosure.recheck()
         return CompletionResult(text, usage, structured_data if response_schema is None else data,
             usage_reported=usage_reported)
     except TimeoutError as exc: raise DriverError("timeout") from exc

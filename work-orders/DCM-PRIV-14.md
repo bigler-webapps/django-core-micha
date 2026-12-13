@@ -95,7 +95,21 @@ Shared-core Tier 3 with independent general and security reviews. Run T1–T3, a
 
 ## Completion
 
-Unverified. No release or runtime evidence yet.
+Implemented 2026-12-13 by the Orchestrator (Claude Sonnet 5.5); version 3.71.0. PyPI and clean-install evidence: see the release note below once published.
+
+**What landed.** `masking_modes.py`: `claude_cli` joins the chat and completion routes only by explicit declaration (never in the implicit route set), new `WorkloadMasking.subscription_support` (version 1) and `route_modes`; Context completion only on the subscription route; the `claude_cli` report carries `grant_required`. New `subscription_route.py`: per-call evidence hook `DCM_ASSISTANT_SUBSCRIPTION_EVIDENCE(user, workload, chat)` (authenticated Operator, personal workspace owner, revision, chat binding; owner, scope and account state read fresh at each check). `turns.py`, `completion.py`, `drivers/claude_cli.py`, `protected_input.py`: ephemeral CLI directory per call, no resume, bridge tool output through `invoke_tool` with disclosure plus recheck, repair rebuilds the prepared prompt, stderr by size only, history bound to mode and the evidence revision. Docs: `assistant-masking.md` (both workload examples are executed by `tests/test_mcp_egress_structure_masking.py`), `assistant-chat.md`, CHANGELOG with the full DCM-BILL-18 delta (migration `0010_ai_metering`, upgrade steps, `debit_tokens`/`reverse_debit` behaviour change).
+
+**Implementation routing.** Codex implementer BLOCKED three times (unverified remote state, then size/complexity, once at high effort); the Orchestrator verified the baseline and implemented directly (documented fallback; author is the Orchestrator, so every lens ran independent of it). Reviews: envelope, regression, tests, sec_review on openai/gpt-6.1-terra, duplication on openai/gpt-6-luna, fresh instances.
+
+**Tests.** T1 `test_subscription_capability.py` (capability matrix, evidence, guard), T2 `test_subscription_chat_protection.py` (Standard and Context chat, bridge results, retry, resume, history, detector failures, logs, quota, ordinary declared turns), T3 `test_subscription_completion_protection.py` (Standard and Context completion, lapse, repair, cancellation, accounting), run through `tests.py` (126 tests in the three suites). Whole shared-core gate on the final tree: see the release note. Pre-existing red: none (one existing exact-report assertion in `tests/test_masking_profiles.py` caught an added key on every route; the key is now `claude_cli`-only).
+
+**Compatibility.** Under 3.70.0 `claude_cli` was refused for every chat and completion under `modes` (not in the route tables); that stays the default, so upgrading changes nothing. Ordinary turns without protected data run on `claude_cli` once an app declares it (Maana/cockpit finding). `legacy` and `field_selection` are unchanged. Billing: the central path creates no wallet entries (cost record with `settlement_status = not_required`; a managed subscription source records no charge); `record_ai_call` is unchanged.
+
+**Review.** Round 1: 6 raised, all accepted (worst: blocker: absent `is_authenticated`/`is_active` defaulted to true), fixed. Round 2: 6 raised, all accepted, none a blocker, fixed. Operator review of 2026-12-13 (R1 to R5, released as an extra round): Context completion on plain text (now the whole prompt must be one `ProtectedPayload`, mixed containers refused), grant check before transmission, history binding (turns made protected by a tool result or context are never replayed to the subscription route), acceptance protocol lists the new suites, final `disclosure.recheck()` before a completion answer is returned. Round 3 (full diff after those fixes): 5 raised, 5 accepted, worst blocker (unbound tool history replay; the follow-up case was already refused by the input verification, the refusal is now unconditional and pinned by a test); a real-account-only actor check, the paid-route history test and the follow-up-with-input test were added. The last two fixes (whole-prompt Context, final release recheck) are small Orchestrator-inspected corrections with their own tests; no further round. `review: 17 raised by lenses · 17 accepted · worst accepted: blocker`, plus the 5 operator-review findings, all fixed.
+
+**Part B: errors: it named no files for the new modules and tests, found by the Orchestrator.**
+
+**Release note.** Pending: workflow run, PyPI version and clean-install evidence.
 
 ## Gate record
 

@@ -78,14 +78,44 @@ class ClaudeCliDriver:
         from ..disclosure import contains_protected
 
         disclosure = kwargs.get("disclosure")
-        if ((disclosure is not None and disclosure.active) or contains_protected(prompt)
+        authorize = kwargs.get("authorize")
+        # Under the modes contract the caller hands in a resolved session whose mode, releases and
+        # grants are rechecked here; every other protected input stays refused.
+        modes = disclosure is not None and disclosure.mode() is not None
+        if ((disclosure is not None and disclosure.active and not modes) or contains_protected(prompt)
                 or contains_protected(kwargs.get("messages")) or contains_protected(kwargs.get("system"))):
             raise DriverError("protected_content_unavailable")
+        if modes:
+            # No resumed session and no persisted CLI state: it would outlive the checks below.
+            session_id = None
+            dir_id = f"{getattr(chat, 'pk', 'adhoc')}-{uuid.uuid4().hex}"
+            try:
+                await disclosure.recheck()
+                if authorize is not None and not await authorize():
+                    raise DriverError("access_lost")
+                if cancel_event is not None and cancel_event.is_set():
+                    raise DriverError("cancelled")
+                async for frame in self._run(prompt=prompt, model=model, tools=tools, credential=credential,
+                        effort=effort, chat=chat, cancel_event=cancel_event, session_id=None,
+                        response_schema=response_schema, dir_id=dir_id, modes=True, **kwargs):
+                    if frame.get("type") != "session":
+                        yield frame
+            finally:
+                shutil.rmtree(_session_dirs(dir_id)[0], ignore_errors=True)
+            return
+        async for frame in self._run(prompt=prompt, model=model, tools=tools, credential=credential, effort=effort,
+                chat=chat, cancel_event=cancel_event, session_id=session_id, response_schema=response_schema,
+                dir_id=getattr(chat, "pk", "adhoc"), modes=False, **kwargs):
+            yield frame
+
+    async def _run(self, *, prompt, model, tools, credential, effort, chat, cancel_event, session_id,
+                   response_schema, dir_id, modes, **kwargs):
         binary = shutil.which("claude")
         if not binary or not credential:
             raise DriverError("not_configured")
-        chat_id = getattr(chat, "pk", "adhoc")
-        root, config, sessions = _session_dirs(chat_id, True)
+        disclosure = kwargs.get("disclosure") if modes else None
+        authorize = kwargs.get("authorize") if modes else None
+        root, config, sessions = _session_dirs(dir_id, True)
         names = [t.name for t in tools]
         bridge_config = root / "bridge.json"
         env = safe_environment(credential, config)
@@ -108,7 +138,16 @@ class ClaudeCliDriver:
                         from .base import invoke_tool
                         tool_events.append({"type":"tool","phase":"start","name":found.name,"label":found.label})
                         references = []
-                        content, sources = await invoke_tool(found, kwargs.get("user"), chat, request.get("arguments", {}), "cloud", validity_references=references)
+                        if disclosure is not None and authorize is not None and not await authorize():
+                            raise DriverError("access_lost")
+                        content, sources = await invoke_tool(found, kwargs.get("user"), chat, request.get("arguments", {}), "cloud",
+                                                             validity_references=references,
+                                                             **({"disclosure": disclosure} if disclosure is not None else {}))
+                        if disclosure is not None:
+                            # Protected tool output reaches the bridge only while every release and grant still holds.
+                            await disclosure.recheck()
+                            if authorize is not None and not await authorize():
+                                raise DriverError("access_lost")
                         collector = kwargs.get("validity_references")
                         if collector is not None:
                             collector.extend(references)
@@ -149,7 +188,10 @@ class ClaudeCliDriver:
             start_new_session=(os.name != "nt"), limit=get_limit("max_output_bytes"))
         async def stderr_log():
             data = await proc.stderr.read()
-            if data:
+            if data and modes:
+                # The CLI may echo protected text; only the size is diagnostic.
+                log.warning("Claude CLI stderr withheld (%d bytes)", len(data))
+            elif data:
                 log.warning("Claude CLI stderr: %s", data.decode("utf-8", "replace")[-4000:])
         err_task = asyncio.create_task(stderr_log())
         saw_init = False
@@ -168,6 +210,14 @@ class ClaudeCliDriver:
                     prompt = json.dumps(payload, ensure_ascii=False)
                 except (TypeError, ValueError):
                     prompt += "\n\nAnswer with only a JSON object matching this schema:\n" + json.dumps(response_schema, ensure_ascii=False)
+            if modes:
+                # The last gate before the text leaves this process: releases, capability and the grant must
+                # still hold after the asynchronous start-up steps above.
+                await disclosure.recheck()
+                if authorize is not None and not await authorize():
+                    raise DriverError("access_lost")
+                if cancel_event is not None and cancel_event.is_set():
+                    raise DriverError("cancelled")
             proc.stdin.write(prompt.encode("utf-8"))
             await asyncio.wait_for(proc.stdin.drain(), get_limit("idle_timeout")); proc.stdin.close()
             await asyncio.wait_for(proc.stdin.wait_closed(), get_limit("idle_timeout"))

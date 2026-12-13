@@ -8,7 +8,11 @@ from django.utils.module_loading import import_string
 from .masking_detector import MaskingError
 
 STANDARD, CONTEXT, CAPABILITY_SCHEMA = "standard", "context", 1
-WORKLOAD_ROUTES = {"chat": ("openai_api", "anthropic_api"),
+SUBSCRIPTION_ROUTE, SUBSCRIPTION_SUPPORT = "claude_cli", 1
+WORKLOAD_ROUTES = {"chat": ("openai_api", "anthropic_api", SUBSCRIPTION_ROUTE),
+                   "completion": ("openai_api", "anthropic_api", SUBSCRIPTION_ROUTE), "mcp": ("mcp",)}
+# Routes a declaration that omits `routes` covers. The subscription route is never implicit.
+IMPLICIT_ROUTES = {"chat": ("openai_api", "anthropic_api"),
                    "completion": ("openai_api", "anthropic_api"), "mcp": ("mcp",)}
 
 
@@ -17,8 +21,13 @@ class WorkloadMasking:
     ready: bool = False
     mode: str = STANDARD
     exclusions_reviewed: bool = False
-    # None: every supported route of the workload. A tuple: only these routes are ready.
+    # None: the paid API routes (and MCP) of the workload, never the subscription route.
+    # A tuple: only these routes are ready; `claude_cli` is ready only when named here.
     routes: object = None
+    # Optional per-route modes as ((route, mode), ...); a route not listed uses `mode`.
+    route_modes: object = ()
+    # The subscription route additionally needs the app to declare this support version.
+    subscription_support: int = 0
 
 
 @dataclass(frozen=True)
@@ -93,13 +102,29 @@ def _resolve(workload, route):
                 return None, "capability_invalid"
             if route not in entry.routes:
                 return None, "route_unsupported"
+        elif route not in IMPLICIT_ROUTES[workload]:
+            return None, "route_unsupported"
+        route_modes = entry.route_modes
+        if (not isinstance(route_modes, tuple)
+                or any(type(pair) is not tuple or len(pair) != 2 or pair[0] not in WORKLOAD_ROUTES[workload]
+                       or pair[1] not in (STANDARD, CONTEXT) for pair in route_modes)
+                or len({pair[0] for pair in route_modes}) != len(route_modes)
+                or (entry.routes is not None and any(pair[0] not in entry.routes for pair in route_modes))
+                or (entry.routes is None and any(pair[0] not in IMPLICIT_ROUTES[workload] for pair in route_modes))):
+            return None, "capability_invalid"
+        if type(entry.subscription_support) is not int:
+            return None, "capability_invalid"
         if entry.ready is not True:
             return None, "not_ready"
-        if entry.mode not in (STANDARD, CONTEXT) or (workload == "completion" and entry.mode == CONTEXT):
+        if route == SUBSCRIPTION_ROUTE and entry.subscription_support != SUBSCRIPTION_SUPPORT:
+            return None, "subscription_unsupported"
+        mode = dict(route_modes).get(route, entry.mode)
+        if entry.mode not in (STANDARD, CONTEXT) or mode not in (STANDARD, CONTEXT) or (
+                workload == "completion" and mode == CONTEXT and route != SUBSCRIPTION_ROUTE):
             return None, "mode_unsupported"
-        if entry.mode == CONTEXT and entry.exclusions_reviewed is not True:
+        if mode == CONTEXT and entry.exclusions_reviewed is not True:
             return None, "exclusions_unreviewed"
-        return entry.mode, None
+        return mode, None
     except Exception:
         return None, "capability_invalid"
 
@@ -118,5 +143,10 @@ def masking_capability_report(workload, route):
     except Exception:
         contract = "invalid"
     mode, reason = (None, "contract_not_modes") if contract != MODES else _resolve(workload, route)
-    return {"schema": CAPABILITY_SCHEMA, "contract": contract, "workload": workload,
-            "route": route, "mode": mode, "ready": reason is None, "reason": reason}
+    # `ready` is technical capability only. The subscription route also needs a trusted per-call
+    # grant (see subscription_route), which this report never evaluates or implies.
+    result = {"schema": CAPABILITY_SCHEMA, "contract": contract, "workload": workload,
+              "route": route, "mode": mode, "ready": reason is None, "reason": reason}
+    if route == SUBSCRIPTION_ROUTE:
+        result["grant_required"] = True  # the report shape of every other route is unchanged
+    return result
