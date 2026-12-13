@@ -27,8 +27,16 @@ def object_access_state(*, user, object_key, authorize):
         sub = subscriptions.filter(withdrawn_purchase=False, withdrawn_contract=False).first() or subscriptions.first()
     grant = subject and subject.grants.filter(revoked_at__isnull=True).exists()
     withdrawn = bool(sub and (sub.withdrawn_purchase or sub.withdrawn_contract))
-    paid = bool(sub and not withdrawn and sub.current_period_end and sub.current_period_end > timezone.now())
     plan = next((p for p in cfg.plans if sub and p.key == sub.plan_key and p.kind == "object_subscription"), None)
+    contract = None
+    if sub:
+        contract = Contract.objects.select_related("published_price").filter(app=cfg.app,
+            stripe_object_id=sub.stripe_subscription_id, published_price__isnull=False).first()
+        if contract:
+            from .published_fulfilment import resolve_published_sale
+            plan = resolve_published_sale(contract.published_price.price_ref, {})
+    paid = bool(sub and not withdrawn and sub.current_period_end and sub.current_period_end > timezone.now()
+                and not (contract and (sub.status == "canceled" or sub.ended_at)))
     return {"source": "operator_grant" if grant else ("subscription" if paid else "none"),
             "plan_key": sub.plan_key if sub else None, "plan_name": plan.name if plan else None,
             "member_limit": None if grant else (plan.member_limit if paid and plan else None),

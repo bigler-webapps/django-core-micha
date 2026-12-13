@@ -23,6 +23,11 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         from django.conf import settings
         app = getattr(settings, "DCM_BILLING_APP", "")
+        from django_core_micha.billing.config import central_payments_enabled
+        if central_payments_enabled():  # apps without a billing config keep the legacy reconciliation
+            from django_core_micha.billing.central_reconcile import reconcile_central
+            self.stdout.write(str(reconcile_central()))
+            return
         try:
             stripe = _stripe()
             since = parse_datetime(options["since"]) if options["since"] else django_timezone.now() - timedelta(days=7)
@@ -47,6 +52,11 @@ class Command(BaseCommand):
                 event = {"type": "customer.subscription.updated", "data": {"object": data}}
                 with transaction.atomic():
                     process_stripe_event(event)
+                    from django_core_micha.billing.models import Subscription
+                    from django_core_micha.billing.installments import issue_due_installments
+                    local = Subscription.objects.filter(stripe_subscription_id=data.get("id")).first()
+                    if local:
+                        issue_due_installments(local)
                 count += 1
             for event in stripe.Event.list(created={"gte": int(since.timestamp())}, limit=100).auto_paging_iter():
                 data = _dict(event)

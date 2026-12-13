@@ -16,6 +16,8 @@ class Subscription(models.Model):
     plan_key=models.CharField(max_length=40); stripe_subscription_id=models.CharField(max_length=255,unique=True)
     status=models.CharField(max_length=32); current_period_start=models.DateTimeField(null=True,blank=True); current_period_end=models.DateTimeField(null=True,blank=True)
     cancel_at_period_end=models.BooleanField(default=False); ended_at=models.DateTimeField(null=True,blank=True)
+    stripe_price_id=models.CharField(max_length=255,blank=True,default="")
+    paid_term_start=models.DateTimeField(null=True,blank=True); paid_term_end=models.DateTimeField(null=True,blank=True)
 class TeamPackage(models.Model):
     owner=models.ForeignKey(User,on_delete=models.CASCADE,related_name="billing_team_packages"); plan_key=models.CharField(max_length=40)
     seats=models.PositiveIntegerField(); starts_at=models.DateTimeField(); ends_at=models.DateTimeField(); stripe_ref=models.CharField(max_length=255,unique=True)
@@ -66,6 +68,28 @@ class FxRateSnapshot(ImmutableMeteringModel):
 
     class Meta:
         constraints=[models.UniqueConstraint(fields=("provider", "quote_date", "revision"), name="dcm_bill_fx_revision_unique")]
+
+class PublishedCatalogue(ImmutableMeteringModel):
+    app=models.CharField(max_length=80)
+    scope=models.CharField(max_length=16)
+    revision=models.PositiveIntegerField()
+    content=models.JSONField()
+    content_id=models.CharField(max_length=64)
+    created_at=models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        constraints=[models.UniqueConstraint(fields=("app", "scope", "revision"), name="dcm_bill_catalogue_revision_uq")]
+
+class PublishedPriceIdentity(ImmutableMeteringModel):
+    catalogue=models.ForeignKey(PublishedCatalogue, on_delete=models.PROTECT, related_name="prices")
+    offer_key=models.CharField(max_length=40)
+    term=models.CharField(max_length=16)
+    currency=models.CharField(max_length=3)
+    amount_minor=models.PositiveIntegerField()
+    price_ref=models.CharField(max_length=255)
+
+    class Meta:
+        constraints=[models.UniqueConstraint(fields=("catalogue", "offer_key", "term", "currency"), name="dcm_bill_published_price_uq")]
 
 class AIReservation(models.Model):
     account=models.ForeignKey(TokenAccount, on_delete=models.CASCADE, related_name="ai_reservations")
@@ -155,6 +179,29 @@ class CheckoutAttempt(models.Model):
                      models.UniqueConstraint(fields=("stripe_session_id",),condition=~Q(stripe_session_id=""),name="dcm_bill_attempt_session_unique")]
 
 
+class PaymentDelivery(models.Model):
+    STATUSES=[(x,x) for x in ("pending", "applied", "rejected", "duplicate")]
+    delivery_id=models.CharField(max_length=255, unique=True)
+    contract_ref=models.CharField(max_length=255, db_index=True)
+    purchase_ref=models.CharField(max_length=64)
+    sequence=models.PositiveBigIntegerField()
+    kind=models.CharField(max_length=32)
+    effect_key=models.CharField(max_length=64, unique=True, null=True, blank=True)
+    payload=models.JSONField()
+    status=models.CharField(max_length=16, choices=STATUSES, default="pending")
+    reason=models.TextField(blank=True, default="")
+    received_at=models.DateTimeField(default=timezone.now)
+    applied_at=models.DateTimeField(null=True, blank=True)
+    acknowledged_at=models.DateTimeField(null=True, blank=True)
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            original=type(self).objects.only("payload").get(pk=self.pk)
+            if original.payload != self.payload:
+                raise ValueError("immutable_payload")
+        return super().save(*args, **kwargs)
+
+
 def _reference():
     import secrets
     return secrets.token_urlsafe(9)
@@ -172,6 +219,7 @@ class Contract(models.Model):
     kind=models.CharField(max_length=24,choices=KINDS)
     plan_key=models.CharField(max_length=40)
     purchase=models.OneToOneField(Purchase,null=True,blank=True,on_delete=models.SET_NULL,related_name="contract")
+    published_price=models.ForeignKey(PublishedPriceIdentity,null=True,blank=True,on_delete=models.PROTECT)
     stripe_object_id=models.CharField(max_length=255,db_index=True)
     reference=models.CharField(max_length=32,unique=True,default=_reference)
     terms_version=models.CharField(max_length=80,blank=True,default="")
@@ -209,6 +257,8 @@ class ContractPayment(models.Model):
     refunded_cents=models.PositiveBigIntegerField(default=0)
     currency=models.CharField(max_length=8)
     paid_at=models.DateTimeField(default=timezone.now)
+    term_start=models.DateTimeField(null=True,blank=True)
+    term_end=models.DateTimeField(null=True,blank=True)
     billing_reason=models.CharField(max_length=16,choices=REASONS,default="initial")
     class Meta:
         constraints=[models.UniqueConstraint(fields=("stripe_invoice_id",),condition=~Q(stripe_invoice_id=""),name="dcm_bill_invoice_unique")]
@@ -258,6 +308,7 @@ class Declaration(models.Model):
     decision_note=models.TextField(blank=True,default="")
     actor_label=models.CharField(max_length=200,blank=True,default="")
     decision_refund_cents=models.PositiveBigIntegerField(null=True,blank=True)
+    central_withdrawal=models.JSONField(default=dict, blank=True)
     ack_email_status=models.CharField(max_length=12,choices=ACK,default="pending")
     ack_attempts=models.PositiveIntegerField(default=0)
     ack_sent_at=models.DateTimeField(null=True,blank=True)
@@ -365,3 +416,16 @@ class ObjectAccessGrant(models.Model):
             models.CheckConstraint(condition=~Q(reason=""), name="dcm_bill_obj_grant_reason_nonempty"),
             models.CheckConstraint(condition=(Q(revoked_at__isnull=True, revoked_by__isnull=True, revocation_reason="") | (Q(revoked_at__isnull=False, revoked_by__isnull=False) & ~Q(revocation_reason=""))), name="dcm_bill_obj_revoke_audit"),
         ]
+
+class AnnualInstallment(models.Model):
+    subscription = models.ForeignKey(Subscription, on_delete=models.PROTECT, related_name="installments")
+    term_start = models.DateTimeField()
+    index = models.PositiveSmallIntegerField()
+    due_at = models.DateTimeField()
+    expires_at = models.DateTimeField()
+    amount = models.PositiveBigIntegerField()
+    status = models.CharField(max_length=8, choices=[(x, x) for x in ("granted", "missed", "ended")])
+    grant = models.ForeignKey(TokenEntry, null=True, blank=True, on_delete=models.PROTECT)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=("subscription", "term_start", "index"), name="dcm_bill_installment_unique")]

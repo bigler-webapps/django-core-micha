@@ -105,7 +105,7 @@ def withdrawal_key(app, purchase_pk):
     return f"dcm-withdrawal:{app}:{purchase_pk}"
 
 
-def complete_withdrawal(purchase_pk, *, now, refund_cents, refund_id, calc=None, note=None, event=False):
+def complete_withdrawal(purchase_pk, *, now, refund_cents, refund_id, calc=None, note=None, event=False, provider_cancel=True):
     """Apply the local effects of a confirmed refund while holding the purchase lock."""
     with transaction.atomic():
         purchase = Purchase.objects.select_for_update().select_related("user").get(pk=purchase_pk)
@@ -118,13 +118,17 @@ def complete_withdrawal(purchase_pk, *, now, refund_cents, refund_id, calc=None,
         if purchase.kind in ("subscription", "object_subscription"):
             model = ObjectSubscription if purchase.kind == "object_subscription" else Subscription
             sub = model.objects.select_for_update().filter(stripe_subscription_id=purchase.stripe_object_id).first()
-            try:
-                from .stripe_service import _stripe
-                _stripe().Subscription.cancel(purchase.stripe_object_id)
-            except Exception as exc:
-                if "already canceled" not in str(exc).lower() and getattr(exc, "http_status", None) != 404:
-                    raise
+            if provider_cancel:
+                try:
+                    from .stripe_service import _stripe
+                    _stripe().Subscription.cancel(purchase.stripe_object_id)
+                except Exception as exc:
+                    if "already canceled" not in str(exc).lower() and getattr(exc, "http_status", None) != 404:
+                        raise
             if sub:
+                if purchase.kind == "subscription" and purchase.term_start == sub.current_period_start:
+                    from .installments import end_installments
+                    end_installments(sub, now)
                 sub.status = "canceled"
                 sub.ended_at = now
                 sub.current_period_end = now
@@ -166,6 +170,10 @@ def complete_withdrawal(purchase_pk, *, now, refund_cents, refund_id, calc=None,
 
 
 def withdraw(purchase, now=None):
+    from .models import Contract
+    if Contract.objects.filter(purchase=purchase, published_price__isnull=False).exists():
+        from .central_withdrawal import request_purchase_withdrawal
+        return request_purchase_withdrawal(purchase, now=now)
     now = now or timezone.now()
     with transaction.atomic():
         purchase = Purchase.objects.select_for_update().select_related("user").get(pk=purchase.pk)

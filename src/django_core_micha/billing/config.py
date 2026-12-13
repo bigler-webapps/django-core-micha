@@ -21,17 +21,28 @@ class Plan:
     continuation: str | None = None
     available: bool = True
     member_limit: int | None = None
+    prices: dict | None = None
+    offer_revision: int | None = None
+    cadence: str | None = None
 
 @dataclass(frozen=True)
 class BillingConfig:
     app: str
-    currency: str
+    currency: str | None
     plans: tuple[Plan, ...]
     token_rates: dict
     contract: dict | None = None
 
 _FIELDS = {"object_subscription": {"key","kind","name","amount_cents","interval","member_limit","tax_code","available"}, "subscription": {"key","kind","name","amount_cents","interval","token_allowance","tax_code","continuation","available"}, "continuation": {"key","kind","name","amount_cents","interval","token_allowance","tax_code"}, "team_package": {"key","kind","name","amount_cents","term_months","seats","token_allowance","tax_code","available"}, "token_package": {"key","kind","name","amount_cents","tokens","tax_code","available"}}
-def load_billing_config():
+def central_payments_enabled():
+    """True for an app that opted into the published catalogue (central BCO payments); False without a billing file."""
+    try:
+        return getattr(load_billing_config(), "currency", False) is None
+    except FileNotFoundError:
+        return False
+
+
+def load_billing_config(*, include_published_plans=True):
     try:
         import yaml
     except ImportError as exc:
@@ -39,13 +50,18 @@ def load_billing_config():
     base_dir = getattr(settings, "BASE_DIR", Path.cwd())
     path = Path(getattr(settings, "DCM_BILLING_FILE", Path(base_dir) / "billing.yaml"))
     with path.open("r", encoding="utf-8") as f: raw = yaml.safe_load(f)
-    if not isinstance(raw, dict) or set(raw) - {"app","currency","plans","token_rates","contract"} or not {"app","currency","plans","token_rates"} <= set(raw): raise ValueError("billing.yaml must contain app, currency, plans, token_rates, and optional contract")
+    if not isinstance(raw, dict): raise ValueError("billing.yaml must be a mapping")
+    published = raw.get("catalogue") == "published"
+    if "catalogue" in raw and not published: raise ValueError("catalogue must be published")
+    allowed = {"app", "token_rates", "contract", "catalogue"} if published else {"app", "currency", "plans", "token_rates", "contract"}
+    required = {"app", "token_rates", "catalogue"} if published else {"app", "currency", "plans", "token_rates"}
+    if set(raw) - allowed or not required <= set(raw): raise ValueError("billing.yaml has unknown or missing fields")
     app = getattr(settings, "DCM_BILLING_APP", "")
     if not app or raw["app"] != app: raise ValueError("billing.yaml app must match DCM_BILLING_APP")
-    if raw["currency"] not in ("usd", "chf"): raise ValueError("only usd and chf currencies are supported")
-    if not isinstance(raw["plans"], list) or not raw["plans"]: raise ValueError("plans must be a non-empty list")
+    if not published and raw["currency"] not in ("usd", "chf"): raise ValueError("only usd and chf currencies are supported")
+    if not published and (not isinstance(raw["plans"], list) or not raw["plans"]): raise ValueError("plans must be a non-empty list")
     plans, keys = [], set()
-    for item in raw["plans"]:
+    for item in raw.get("plans", []):
         if not isinstance(item, dict) or item.get("kind") not in _FIELDS: raise ValueError("plan has invalid kind or shape")
         kind = item["kind"]
         optional={"available"}
@@ -85,7 +101,10 @@ def load_billing_config():
         guard=contract.get("transition_guard_days",7)
         if type(guard) is not int or not 1 <= guard <= 60: raise ValueError("contract.transition_guard_days must be 1..60")
         contract={"terms_version":contract["terms_version"],"seller":contract["seller"],"withdrawal_refund":contract.get("withdrawal_refund","prorated"),"public_declarations":contract.get("public_declarations",False),"transition_guard_days":guard}
-    return BillingConfig(app,raw["currency"],tuple(plans),rates,contract)
+    if published and include_published_plans:
+        from .offer_catalogue import load_published_plans
+        plans = load_published_plans(app)
+    return BillingConfig(app,raw.get("currency"),tuple(plans),rates,contract)
 
 def _hook(setting):
     value = getattr(settings,setting,None)
@@ -113,3 +132,10 @@ def load_checkout_contexts():
             if not valid: errors.append(f"{prefix}{field} must be an absolute HTTP(S) URL without checkout_attempt."); valid_entry=False
         if valid_entry: result[key]=value.copy()
     return (result if not errors else {}), errors
+
+
+def central_payment_settings():
+    """Read the central payment connection lazily."""
+    return (getattr(settings, "BCO_PAYMENTS_URL", ""),
+            getattr(settings, "BCO_PAYMENTS_TOKEN", ""),
+            getattr(settings, "BCO_PAYMENTS_ENVIRONMENT", ""))

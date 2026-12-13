@@ -48,15 +48,15 @@ def withdrawal_deadline(contract):
     return _add_months(contract.started_at,12)+timedelta(days=14)
 
 
-def create_contract_for_purchase(purchase, plan, *, info_delivered=False):
+def create_contract_for_purchase(purchase, plan, *, info_delivered=False, published_price=None):
     cfg=load_billing_config(); policy=cfg.contract or {}
-    continuation=next((p for p in cfg.plans if p.key==getattr(plan,"continuation",None)),None)
+    continuation=next((p for p in cfg.plans if p.key==getattr(plan,"continuation",None)),None) if published_price is None else None
     opted=bool(policy and continuation)
     continuation_price=StripePrice.objects.filter(app=cfg.app,plan_key=continuation.key).order_by("-version").first() if opted else None
     country=purchase.billing_country or ""
     consumer="consumer" if country in EU_EEA_COUNTRIES and not purchase.has_business_tax_id else "unknown"
     contract,created=Contract.objects.get_or_create(purchase=purchase,defaults={
-        "user":purchase.user,"app":cfg.app,"kind":purchase.kind,"plan_key":purchase.plan_key,
+        "user":purchase.user,"app":cfg.app,"kind":purchase.kind,"plan_key":purchase.plan_key,"published_price":published_price,
         "stripe_object_id":purchase.stripe_object_id,"terms_version":policy.get("terms_version", ""),
         "seller":policy.get("seller", ""),"withdrawal_policy":policy.get("withdrawal_refund","prorated"),
         "consumer_status":consumer,"billing_country":country,"started_at":purchase.term_start or purchase.purchased_at,
@@ -87,13 +87,22 @@ def contract_summary(contract, now=None):
     now=now or timezone.now()
     cfg=load_billing_config(); plans={p.key:p for p in cfg.plans}
     plan=plans.get(contract.plan_key)
+    currency=cfg.currency
+    if contract.published_price_id:
+        from .offer_catalogue import validate_offer_snapshot
+        from .published_prices import term_for
+        identity=contract.published_price
+        catalogue=identity.catalogue
+        plan=next(p for p in validate_offer_snapshot(catalogue.content,catalogue.scope,catalogue.revision)
+                  if p.key==identity.offer_key and term_for(p)==identity.term)
+        currency=identity.currency
     sub_model=ObjectSubscription if contract.kind=="object_subscription" else Subscription
     sub=sub_model.objects.filter(stripe_subscription_id=contract.stripe_object_id).first() if contract.kind in ("subscription","object_subscription") else None
     current_end=sub.current_period_end if sub else contract.initial_term_end
     if contract.continuation_plan_key and contract.phase in ("initial","continuation"):
         amount=contract.continuation_amount_cents; allowance=contract.continuation_token_allowance
     else:
-        amount=plan.amount_cents if plan else None; allowance=plan.token_allowance if plan else None
+        amount=contract.published_price.amount_minor if contract.published_price_id else (plan.amount_cents if plan else None); allowance=plan.token_allowance if plan else None
     deadline=withdrawal_deadline(contract)
     if contract.withdrawal_policy=="full":
         elig=withdrawal_eligibility(contract,now)
@@ -110,7 +119,7 @@ def contract_summary(contract, now=None):
         "plan_name":plan.name if plan else "","phase":contract.phase,"status":contract.status,
         "started_at":contract.started_at.isoformat(),"initial_term_end":contract.initial_term_end.isoformat() if contract.initial_term_end else None,
         "current_period_end":current_end.isoformat() if current_end else None,
-        "next_charge":{"amount_cents":amount,"currency":cfg.currency,"date":current_end.isoformat(),
+        "next_charge":{"amount_cents":amount,"currency":currency,"date":current_end.isoformat(),
             "token_allowance":allowance} if can_charge and amount is not None else None,
         "cancel_effective_at":contract.cancel_effective_at.isoformat() if contract.cancel_effective_at else None,
         "withdrawal":{"eligible":elig.eligible,"reason":elig.reason,"deadline":elig.deadline.isoformat()},
@@ -158,6 +167,7 @@ def _schedule_phase(schedule):
 def create_continuation_schedule(contract_id):
     contract=Contract.objects.select_related("purchase").get(pk=contract_id)
     if not contract.continuation_plan_key or contract.schedule_status == "created": return contract
+    if contract.published_price_id: raise ValueError("central_contract_requires_bco")
     from .stripe_service import _latest_price,_stripe
     try:
         price_id=contract.continuation_stripe_price_id
@@ -240,6 +250,11 @@ def _apply_cancellation(declaration, *, operator_accepted=False):
         contract.save(update_fields=("needs_review","review_reason","updated_at"))
         declaration.status="needs_review"; declaration.save(update_fields=("status",))
         return declaration
+    if contract.published_price_id:
+        from .central_payments import CentralPaymentClient
+        CentralPaymentClient(contract.app).cancel_at_term_end(contract.stripe_object_id,
+            str(declaration.user_id or contract.user_id))
+        return declaration
     now=timezone.now()
     if effective > (sub.current_period_end or now):
         declaration.status="scheduled"; declaration.effective_at=effective
@@ -289,6 +304,8 @@ def _contract_grants(contract):
 
 
 def _stop_future_charges(contract, now):
+    if contract.published_price_id:
+        raise ValueError("central_contract_requires_bco")
     if contract.kind in ("subscription", "object_subscription"):
         from .stripe_service import _stripe
         stripe=_stripe()
@@ -300,6 +317,11 @@ def _stop_future_charges(contract, now):
             except Exception as exc:
                 if getattr(exc,"http_status",None)!=404 and "released" not in str(exc).lower() and "canceled" not in str(exc).lower(): raise
             Contract.objects.filter(pk=contract.pk).update(schedule_status="released")
+        if contract.kind == "subscription":
+            from .installments import end_installments
+            sub = Subscription.objects.filter(stripe_subscription_id=contract.stripe_object_id).first()
+            if sub:
+                end_installments(sub, now)
         model=ObjectSubscription if contract.kind=="object_subscription" else Subscription
         values=dict(status="canceled",ended_at=now,current_period_end=now,cancel_at_period_end=False)
         if contract.kind=="object_subscription": values["blocks_purchase"]=False
@@ -309,6 +331,8 @@ def _stop_future_charges(contract, now):
 
 
 def _stripe_refunded_cents(payment):
+    if payment.contract.published_price_id:
+        raise ValueError("central_contract_requires_bco")
     amount=int(payment.refunded_cents or 0)
     if not payment.stripe_payment_intent_id: return amount
     from .stripe_service import _dict,_stripe
@@ -346,6 +370,7 @@ def _refund_row(declaration,payment,refunded,amount_override=None):
 def process_refund(refund_id):
     with transaction.atomic():
         row=Refund.objects.select_for_update().select_related("payment","contract").get(pk=refund_id)
+        if row.contract.published_price_id: raise ValueError("central_contract_requires_bco")
         if row.status in ("succeeded","cancelled"): return row
         row.attempts+=1; row.status="pending"; row.last_error_code=""
         row.save(update_fields=("attempts","status","last_error_code","updated_at"))
@@ -374,6 +399,8 @@ def process_refund(refund_id):
                 payment=type(locked.payment).objects.select_for_update().get(pk=locked.payment_id)
                 payment.refunded_cents=int(payment.refunded_cents or 0)+locked.amount_cents
                 payment.save(update_fields=("refunded_cents",))
+                from .installments import end_refunded_payment
+                end_refunded_payment(payment, timezone.now())
             locked.status=next_status; locked.stripe_refund_id=refund_id_remote or locked.stripe_refund_id
             locked.last_error_code=error_code or ("refund_failed" if next_status=="failed" else "")
             locked.save(update_fields=("stripe_refund_id","status","last_error_code","updated_at"))
@@ -383,6 +410,9 @@ def process_refund(refund_id):
 def apply_withdrawal(declaration, *, operator_accepted=False):
     contract=declaration.contract
     if not contract: return declaration
+    if contract.published_price_id:
+        from .central_withdrawal import request_declaration_withdrawal
+        return request_declaration_withdrawal(declaration, operator_accepted=operator_accepted)
     eligible=withdrawal_eligibility(contract,declaration.received_at)
     if not eligible.eligible and not operator_accepted:
         contract.needs_review=True; contract.review_reason=eligible.reason
@@ -413,7 +443,10 @@ def _perform_withdrawal(declaration_id):
         return
     with transaction.atomic():
         list(_owner_accounts(contract).select_for_update().values_list("pk",flat=True))
-        for entry in _contract_grants(contract).select_for_update().filter(remaining__gt=0):
+        grants = _contract_grants(contract)
+        if contract.kind == "subscription" and contract.published_price_id and contract.purchase_id:
+            grants = grants.filter(reference__in=contract.purchase.grant_references)
+        for entry in grants.select_for_update().filter(remaining__gt=0):
             left=int(entry.remaining or 0)
             if left:
                 entry.remaining=0; entry.save(update_fields=("remaining",))
@@ -453,6 +486,7 @@ def apply_due_cancellations(now=None):
     for declaration in Declaration.objects.filter(app=_app(),kind="cancellation",status="scheduled").select_related("contract"):
         contract=declaration.contract
         if not contract: continue
+        if contract.published_price_id: continue
         if contract.kind not in ("subscription", "object_subscription"): continue
         model=ObjectSubscription if contract.kind=="object_subscription" else Subscription
         sub=model.objects.filter(stripe_subscription_id=contract.stripe_object_id).first()
@@ -481,7 +515,7 @@ def apply_due_cancellations(now=None):
 
 def run_transition_guard(now=None):
     now=now or timezone.now()
-    created=list(Contract.objects.filter(app=_app(),kind="subscription",phase="initial",continuation_plan_key__gt="",schedule_status="created",status="active"))
+    created=list(Contract.objects.filter(app=_app(),kind="subscription",phase="initial",continuation_plan_key__gt="",schedule_status="created",status="active",published_price__isnull=True))
     for contract in created:
         if not contract.initial_term_end or contract.initial_term_end>now+timedelta(days=contract.transition_guard_days): continue
         try:
@@ -492,7 +526,7 @@ def run_transition_guard(now=None):
         except Exception as exc:
             contract.schedule_status="failed"; contract.save(update_fields=("schedule_status","updated_at"))
             log.error("Continuation schedule lookup failed contract=%s error=%s",contract.pk,type(exc).__name__)
-    qs=Contract.objects.filter(app=_app(),kind="subscription",phase="initial",continuation_plan_key__gt="",schedule_status__in=("pending","failed"),status="active")
+    qs=Contract.objects.filter(app=_app(),kind="subscription",phase="initial",continuation_plan_key__gt="",schedule_status__in=("pending","failed"),status="active",published_price__isnull=True)
     count=0
     for contract in qs:
         if not contract.initial_term_end or contract.initial_term_end>now+timedelta(days=contract.transition_guard_days): continue
@@ -554,6 +588,8 @@ def apply_extraordinary_termination(declaration, effective_date=None, refund_cen
     """Operator-accepted extraordinary termination: end the contract on `effective_date` (today or earlier = now) and refund
     `refund_cents` of prepaid time. The declaration keeps its receipt time."""
     contract=declaration.contract
+    if contract.published_price_id:
+        raise ValueError("central_contract_requires_bco")
     now=timezone.now()
     effective=timezone.make_aware(datetime.combine(effective_date,time.min)) if effective_date else now
     immediate=effective<=now

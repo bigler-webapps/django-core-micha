@@ -1,0 +1,309 @@
+"""Validate and apply centrally delivered payment effects."""
+import hashlib
+
+from django.conf import settings
+from django.contrib.auth import get_user_model
+from django.db import models, transaction
+from django.db.models import Max
+from django.utils import timezone
+from django.utils.dateparse import parse_datetime
+
+from .contracts import create_contract_for_purchase
+from .fulfilment_core import fulfil_team_package, grant_period, record_payment
+from .installment_schedule import boundary, windows
+from .installments import end_installments, issue_due_installments
+from .models import (CheckoutAttempt, ObjectCheckoutAttempt, ObjectBillingSubject, ObjectSubscription, Contract, ContractPayment, PaymentDelivery, PublishedPriceIdentity,
+                     Purchase, Subscription)
+from .published_fulfilment import PublishedFulfilmentError, resolve_published_sale
+from .services import credit_purchase
+
+
+def _validate(payload):
+    if type(payload.get("version")) is not int or payload["version"] != 1:
+        return "version", None, None, None
+    app = getattr(settings, "DCM_BILLING_APP", "")
+    if payload.get("app") != app:
+        return "app", None, None, None
+    if payload.get("environment") != getattr(settings, "BCO_PAYMENTS_ENVIRONMENT", None):
+        return "environment", None, None, None
+    attempt = CheckoutAttempt.objects.select_related("user").filter(
+        reference=payload.get("purchase_ref"), app=app).first()
+    if not attempt:
+        attempt = ObjectCheckoutAttempt.objects.select_related("payer", "subject").filter(
+            reference=payload.get("purchase_ref"), subject__app=app).first()
+    if not attempt:
+        return "purchase", None, None, None
+    is_object = isinstance(attempt, ObjectCheckoutAttempt)
+    payer_id = attempt.payer_id if is_object else attempt.user_id
+    if str(payload.get("payer_ref")) != str(payer_id):
+        return "payer", attempt, None, None
+    identities = list(PublishedPriceIdentity.objects.select_related("catalogue").filter(
+        price_ref=attempt.stripe_price_id, catalogue__app=app)[:2])
+    if len(identities) != 1:
+        return "identity", attempt, None, None
+    identity = identities[0]
+    try:
+        plan = resolve_published_sale(identity.price_ref, {})
+    except PublishedFulfilmentError:
+        plan = None
+    if not plan or attempt.plan_key != identity.offer_key:
+        return "identity", attempt, None, None
+    beneficiary = payload.get("beneficiary")
+    if (not isinstance(beneficiary, dict) or
+            beneficiary.get("type") != ({"team_package": "team", "object_subscription": "project"}.get(plan.kind, "personal")) or
+            is_object != (plan.kind == "object_subscription") or
+            beneficiary.get("id") != (attempt.subject.object_key if is_object else str(payer_id))):
+        return "beneficiary_mismatch", attempt, identity, plan
+    price = payload.get("price")
+    expected = {"offer_key": identity.offer_key, "term": identity.term,
+                "currency": identity.currency, "offer_revision": identity.catalogue.revision,
+                "price_ref": identity.price_ref, "amount_minor": identity.amount_minor}
+    if (not isinstance(price, dict) or any(price.get(k) != v or type(price.get(k)) is not type(v)
+                                            for k, v in expected.items())
+            or type(payload.get("amount_paid_minor")) is not int
+            or payload.get("amount_paid_minor") != identity.amount_minor
+            or (payload.get("currency") != identity.currency and payload.get("kind") not in ("refund_confirmed", "withdrawal_confirmed"))):
+        return "price", attempt, identity, plan
+    ref = payload.get("contract_ref")
+    if PaymentDelivery.objects.filter(purchase_ref=attempt.reference,
+            kind="payment_confirmed", status="applied").exclude(contract_ref=ref).exists():
+        return "contract_binding", attempt, identity, plan
+    if is_object and attempt.subject.subscriptions.filter(blocks_purchase=True).exclude(stripe_subscription_id=ref).exists():
+        return "contract_binding", attempt, identity, plan
+    contract = Contract.objects.filter(stripe_object_id=ref).first()
+    sub = Subscription.objects.filter(stripe_subscription_id=ref).first()
+    purchase = Purchase.objects.filter(stripe_object_id=ref).first()
+    object_sub = ObjectSubscription.objects.filter(stripe_subscription_id=ref).first()
+    if is_object and sub:
+        return "contract_binding", attempt, identity, plan
+    if object_sub and (not is_object or object_sub.subject_id != attempt.subject_id or object_sub.payer_id != payer_id):
+        return "contract_binding", attempt, identity, plan
+    if ((sub or object_sub or purchase or contract) and (not contract or not contract.published_price_id)):
+        return "legacy_contract", attempt, identity, plan
+    if contract and (contract.user_id != payer_id or contract.app != app
+                     or contract.published_price_id != identity.pk):
+        return "contract_binding", attempt, identity, plan
+    try:
+        start = parse_datetime(payload.get("term_start") or "")
+        end = parse_datetime(payload.get("term_end") or "")
+        occurred = parse_datetime(payload.get("occurred_at") or "")
+        if (not all((start, end, occurred)) or any(timezone.is_naive(x) for x in (start, end, occurred))
+                or end <= start):
+            raise ValueError
+        if identity.term == "year":
+            windows(start, end)
+        if identity.term == "month" and end != boundary(start, 1):
+            raise ValueError
+        if plan.kind == "team_package" and end != boundary(start, plan.term_months):
+            raise ValueError
+        if identity.term == "once" and plan.kind not in ("token_package", "team_package"):
+            raise ValueError
+    except (ValueError, TypeError, OverflowError):
+        return "term", attempt, identity, plan
+    if (not isinstance(ref, str) or not ref or len(ref) > 255
+            or not isinstance(payload.get("payment_ref"), str) or not payload["payment_ref"]
+            or not isinstance(payload.get("kind"), str) or len(payload["kind"]) > 32
+            or type(payload.get("sequence")) is not int or payload["sequence"] < 1):
+        return "payload", attempt, identity, plan
+    if (payload["kind"] == "payment_confirmed" and payload["sequence"] > 1 and contract
+            and contract.status not in ("ended", "withdrawn")
+            and payload["sequence"] == _last_sequence(ref) + 1  # later sequences stay pending and are checked in order
+            and not PaymentDelivery.objects.filter(effect_key=_effect(payload), status="applied").exists()):
+        latest_end = ContractPayment.objects.filter(contract=contract).aggregate(v=Max("term_end"))["v"]
+        if latest_end and (start != latest_end or end <= latest_end):
+            return "term_gap", attempt, identity, plan
+    return "", attempt, identity, plan
+
+
+def _row(payload, status, reason="", effect_key=None):
+    sequence = payload.get("sequence")
+    return PaymentDelivery.objects.create(
+        delivery_id=str(payload.get("delivery_id") or "")[:255],
+        contract_ref=str(payload.get("contract_ref") or "")[:255],
+        purchase_ref=str(payload.get("purchase_ref") or "")[:64],
+        sequence=sequence if type(sequence) is int and 0 <= sequence <= 9223372036854775807 else 0,
+        kind=str(payload.get("kind") or "")[:32], payload=payload,
+        status=status, reason=reason, effect_key=effect_key)
+
+
+def _effect(payload):
+    keys = ("contract_ref", "kind", "term_start", "payment_ref")
+    parts = [str(payload[k]) for k in keys]
+    if payload["kind"] in ("refund_confirmed", "withdrawal_confirmed"):
+        parts.extend((str(payload.get("refund_minor")), str(payload.get("refund_id") or "")))
+    return hashlib.sha256("|".join(parts).encode()).hexdigest()
+
+
+def _apply(row, attempt, identity, plan):
+    if plan.kind == "object_subscription":
+        from .central_object_delivery import apply_object_payment
+        return apply_object_payment(row, attempt, identity, plan)
+    p = row.payload
+    start, end, occurred = (parse_datetime(p[k]) for k in ("term_start", "term_end", "occurred_at"))
+    ref = p["contract_ref"]
+    is_team = plan.kind == "team_package"
+    grant_ref = f"stripe:team:{ref}" if is_team else f"stripe:checkout:{ref}"
+    tokens = plan.token_allowance if is_team else (plan.tokens or 0 if identity.term == "once" else 0)
+    purchase, _ = Purchase.objects.get_or_create(stripe_object_id=ref, defaults={
+        "user": attempt.user, "kind": plan.kind,
+        "plan_key": plan.key, "stripe_payment_intent_id": p["payment_ref"],
+        "amount_paid_cents": identity.amount_minor, "currency": identity.currency,
+        "purchased_at": occurred, "term_start": start, "term_end": end,
+        "tokens_granted": tokens,
+        "grant_references": [grant_ref] if identity.term == "once" and tokens else [],
+    })
+    contract, _ = create_contract_for_purchase(purchase, plan, published_price=identity)
+    if is_team:
+        fulfil_team_package(attempt.user, plan.key, ref, plan.seats, tokens, start, end)
+    elif identity.term == "once":
+        credit_purchase(attempt.user, plan.tokens, reference=f"stripe:checkout:{ref}")
+    else:
+        sub, _ = Subscription.objects.update_or_create(stripe_subscription_id=ref, defaults={
+            "user": attempt.user, "plan_key": plan.key, "stripe_price_id": identity.price_ref,
+            "status": "active", "current_period_start": start, "current_period_end": end,
+            "paid_term_start": start, "paid_term_end": end})
+        if identity.term == "year":
+            issue_due_installments(sub, plan=plan)
+        else:
+            grant_period(attempt.user, plan, ref, start.timestamp(), end.timestamp())
+    record_payment(contract, invoice_id="", payment_ref=p["payment_ref"], charge="",
+                   amount=identity.amount_minor, currency=identity.currency, paid_at=occurred,
+                   term_start=start, term_end=end,
+                   billing_reason="initial" if row.sequence == 1 else "renewal")
+    attempt.status = "paid"
+    attempt.save(update_fields=("status", "updated_at"))
+    row.status, row.applied_at = "applied", timezone.now()
+    row.save(update_fields=("status", "applied_at"))
+
+
+def _lifecycle(row, attempt):
+    if isinstance(attempt, ObjectCheckoutAttempt):
+        from .central_object_delivery import apply_object_lifecycle
+        return apply_object_lifecycle(row, attempt)
+    p = row.payload
+    sub = Subscription.objects.select_for_update().filter(stripe_subscription_id=row.contract_ref).first()
+    contract = Contract.objects.select_for_update().filter(stripe_object_id=row.contract_ref).first()
+    if row.kind in ("payment_failed", "payment_expired"):
+        if sub and sub.status == "active" and not sub.ended_at and (not contract or contract.status not in ("ended", "withdrawn")):
+            sub.status = "past_due"
+            sub.save(update_fields=("status",))
+        if not sub and attempt.status != "paid":
+            attempt.status = "failed" if row.kind == "payment_failed" else "expired"
+            attempt.save(update_fields=("status", "updated_at"))
+    elif row.kind == "cancellation_scheduled":
+        if sub and not sub.ended_at and sub.status != "canceled" and contract and contract.status not in ("ended", "withdrawn"):
+            sub.cancel_at_period_end = True
+            sub.save(update_fields=("cancel_at_period_end",))
+            contract.status = "cancellation_scheduled"
+            contract.cancel_effective_at = sub.current_period_end
+            contract.save(update_fields=("status", "cancel_effective_at", "updated_at"))
+    elif row.kind == "entitlement_ended":
+        occurred = parse_datetime(p["occurred_at"])
+        if sub and not sub.ended_at:
+            end_installments(sub, occurred)
+            sub.status, sub.ended_at, sub.cancel_at_period_end = "canceled", occurred, False
+            sub.save(update_fields=("status", "ended_at", "cancel_at_period_end"))
+        if contract and contract.status != "withdrawn":
+            contract.status = "ended"
+            contract.save(update_fields=("status", "updated_at"))
+    row.status, row.applied_at = "applied", timezone.now()
+    row.save(update_fields=("status", "applied_at"))
+
+
+def _last_sequence(contract_ref):
+    return PaymentDelivery.objects.filter(contract_ref=contract_ref).filter(
+        models.Q(status="applied") | models.Q(status="duplicate", reason="effect_consumed")
+    ).aggregate(v=Max("sequence"))["v"] or 0
+
+
+def _advance(row, attempt, identity, plan):
+    last = _last_sequence(row.contract_ref)
+    if row.sequence <= last:
+        row.status, row.reason = "duplicate", "sequence"
+    elif row.sequence > last + 1:
+        return "pending"
+    elif row.kind == "payment_confirmed":
+        ended = Contract.objects.filter(stripe_object_id=row.contract_ref, status__in=("ended", "withdrawn")).exists()
+        ended = ended or Subscription.objects.filter(stripe_subscription_id=row.contract_ref).filter(
+            models.Q(status="canceled") | models.Q(ended_at__isnull=False)).exists()
+        ended = ended or ObjectSubscription.objects.filter(stripe_subscription_id=row.contract_ref).filter(
+            models.Q(status="canceled") | models.Q(ended_at__isnull=False)).exists()
+        if ended:
+            row.status, row.reason = "rejected", "contract_ended"
+        else:
+            _apply(row, attempt, identity, plan)
+            return "applied"
+    elif row.kind in ("payment_failed", "payment_expired", "cancellation_scheduled", "entitlement_ended"):
+        _lifecycle(row, attempt)
+        return "applied"
+    elif row.kind in ("refund_confirmed", "withdrawal_confirmed"):
+        from .payment_delivery_refunds import apply_confirmed_refund
+        reason = apply_confirmed_refund(row)
+        if not reason:
+            row.status, row.applied_at = "applied", timezone.now()
+            row.save(update_fields=("status", "applied_at"))
+            return "applied"
+        row.status, row.reason = "rejected", reason
+    else:
+        row.status, row.reason = "rejected", "unsupported_kind"
+    row.save(update_fields=("status", "reason"))
+    return row.status
+
+
+@transaction.atomic
+def apply_delivery(payload):
+    reason, attempt, identity, plan = _validate(payload)
+    if PaymentDelivery.objects.filter(delivery_id=payload.get("delivery_id")).exists():
+        return "duplicate"
+    if reason:
+        _row(payload, "rejected", reason)
+        return "rejected"
+    if isinstance(attempt, ObjectCheckoutAttempt):
+        ObjectBillingSubject.objects.select_for_update().get(pk=attempt.subject_id)
+    else:
+        get_user_model().objects.select_for_update().get(pk=attempt.user_id)
+    # Recheck after acquiring the lock, including legacy/binding and deduplication.
+    reason, attempt, identity, plan = _validate(payload)
+    if PaymentDelivery.objects.filter(delivery_id=payload.get("delivery_id")).exists():
+        return "duplicate"
+    if reason:
+        _row(payload, "rejected", reason)
+        return "rejected"
+    effect = _effect(payload)
+    if PaymentDelivery.objects.filter(effect_key=effect).exists():
+        consumed = payload["sequence"] == _last_sequence(payload["contract_ref"]) + 1
+        _row(payload, "duplicate", "effect_consumed" if consumed else "effect")
+        if consumed:
+            apply_pending(payload["contract_ref"])
+        return "duplicate"
+    row = _row(payload, "pending", effect_key=effect)
+    result = _advance(row, attempt, identity, plan)
+    if result == "applied":
+        apply_pending(row.contract_ref)
+    return result
+
+
+@transaction.atomic
+def apply_pending(contract_ref):
+    while True:
+        last = _last_sequence(contract_ref)
+        row = PaymentDelivery.objects.select_for_update().filter(
+            contract_ref=contract_ref, sequence=last + 1, status="pending").order_by("pk").first()
+        if not row:
+            return
+        reason, attempt, identity, plan = _validate(row.payload)
+        if reason:
+            row.status, row.reason = "rejected", reason
+            row.save(update_fields=("status", "reason"))
+            return
+        if isinstance(attempt, ObjectCheckoutAttempt):
+            ObjectBillingSubject.objects.select_for_update().get(pk=attempt.subject_id)
+        else:
+            get_user_model().objects.select_for_update().get(pk=attempt.user_id)
+        reason, attempt, identity, plan = _validate(row.payload)
+        if reason:
+            row.status, row.reason = "rejected", reason
+            row.save(update_fields=("status", "reason"))
+            return
+        if _advance(row, attempt, identity, plan) != "applied":
+            return

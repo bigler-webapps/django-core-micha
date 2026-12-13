@@ -22,7 +22,8 @@ class ObjectCheckoutConflict(Exception):
 
 
 def start_object_checkout(*, user, object_key, plan_key, idempotency_key, authorize,
-                          success_url, cancel_url):
+                          success_url, cancel_url, term=None, currency=None,
+                          offer_revision=None, locale=None, return_context="default"):
     """Return an attempt; callers must use trusted, server-configured return URLs.
 
     No browser return changes billing state. Ambiguous provider failures stay reserved.
@@ -36,6 +37,12 @@ def start_object_checkout(*, user, object_key, plan_key, idempotency_key, author
     if not isinstance(idempotency_key, str) or not re.fullmatch(r"[A-Za-z0-9_-]{16,64}", idempotency_key, flags=re.ASCII):
         raise ValueError("invalid_idempotency_key")
     cfg = load_billing_config()
+    from .config import central_payments_enabled
+    if central_payments_enabled():
+        from .central_object_checkout import start_central_object_checkout
+        return start_central_object_checkout(user=user, object_key=object_key, plan_key=plan_key,
+            idempotency_key=idempotency_key, term=term, currency=currency,
+            offer_revision=offer_revision, locale=locale, return_context=return_context, cfg=cfg)
     plan = next ( (p for p in cfg.plans if p.key == plan_key and p.kind == "object_subscription" and p.available), None)
     if plan is None:
         raise LookupError("unknown_plan")
@@ -184,6 +191,10 @@ def _terminal(attempt, session_id=None):
 def reconcile_object_attempt(attempt_id):
     """Recheck an unresolved session without trusting event delivery order."""
     attempt = ObjectCheckoutAttempt.objects.select_related("subject").get(pk=attempt_id)
+    from .models import PublishedPriceIdentity
+    if PublishedPriceIdentity.objects.filter(catalogue__app=attempt.subject.app,
+                                             price_ref=attempt.stripe_price_id).exists():
+        return False
     if not attempt.stripe_session_id:
         # A lost create response cannot safely be retried after Stripe's
         # idempotency retention. Recover only a uniquely identified session;

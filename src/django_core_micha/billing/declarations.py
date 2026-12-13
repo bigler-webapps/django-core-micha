@@ -229,6 +229,9 @@ def create_owner_declaration(contract,kind,*,cancellation_type="",requested_end_
 
 def apply_withdrawal_declaration(declaration):
     contract=declaration.contract
+    if contract.published_price_id:
+        from .central_withdrawal import request_declaration_withdrawal
+        return request_declaration_withdrawal(declaration)
     if contract.withdrawal_policy=="full" or contract.kind=="object_subscription":
         from .contracts import apply_withdrawal
         return apply_withdrawal(declaration)

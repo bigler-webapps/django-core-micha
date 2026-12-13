@@ -18,6 +18,7 @@ from .config import load_billing_config
 from .models import (BillingCustomer, StripePrice, Subscription, TeamPackage, Purchase, TokenEntry, CheckoutAttempt,
                      Contract, ContractPayment, Declaration, Refund)
 from .services import credit_purchase, grant_tokens
+from .fulfilment_core import fulfil_team_package, grant_period as _grant_period, record_payment
 
 log = logging.getLogger(__name__)
 
@@ -166,6 +167,8 @@ def sync_plans(*, dry_run=False):
     cfg = load_billing_config()
     if dry_run:
         return [(p.key, "would_sync") for p in cfg.plans]
+    if cfg.currency is None:
+        return [(p.key, "central") for p in cfg.plans]
     stripe = _stripe()
     app = cfg.app
     result = []
@@ -407,7 +410,7 @@ def _bought(metadata, key, fallback):
 
 
 def _plan(plan_key):
-    return next((p for p in load_billing_config().plans if p.key == plan_key), None)
+    return next((p for p in load_billing_config().plans if p.key == plan_key and getattr(p, "prices", None) is None), None)
 
 
 def _contract_policy():
@@ -416,14 +419,6 @@ def _contract_policy():
         return load_billing_config().contract
     except FileNotFoundError:
         return None
-
-
-def _grant_period(user, plan, subscription_id, period_start, period_end):
-    if not user or not plan or plan.token_allowance <= 0 or not period_end:
-        return
-    start_key = str(int(period_start or period_end))
-    grant_tokens(user, plan.token_allowance, expires_at=_utc(period_end),
-        reference=f"stripe:{subscription_id}:{start_key}", purpose=f"plan:{plan.key}")
 
 
 def _upsert_subscription(obj, *, user=None, allow_grant=True):
@@ -443,6 +438,9 @@ def _upsert_subscription(obj, *, user=None, allow_grant=True):
     if items:
         price=items[0].get("price") or {}
         price_id=price.get("id") if isinstance(price,dict) else price
+    from .published_fulfilment import references_published_offer
+    if references_published_offer([price_id], metadata):
+        return None  # published offers are fulfilled from central deliveries only
     price_row=StripePrice.objects.filter(app=getattr(settings,"DCM_BILLING_APP",""),stripe_price_id=price_id).first() if price_id else None
     plan_key=(price_row.plan_key if price_row else "") or metadata.get("plan_key") or ""
     status = data.get("status", "incomplete")
@@ -455,7 +453,13 @@ def _upsert_subscription(obj, *, user=None, allow_grant=True):
     cancel_at_period_end=bool(data.get("cancel_at_period_end"))
     if contract and contract.status=="cancellation_scheduled" and contract.cancel_effective_at and _utc(end)==contract.cancel_effective_at:
         cancel_at_period_end=True
-    values = {"user": user, "plan_key": plan_key, "status": status,
+    if status in ("canceled", "unpaid", "incomplete_expired"):
+        previous = Subscription.objects.filter(stripe_subscription_id=sid).first()
+        ended = _utc(data.get("ended_at")) or timezone.now()
+        if previous and previous.current_period_end and ended < previous.current_period_end:
+            from .installments import end_installments
+            end_installments(previous, ended)
+    values = {"user": user, "plan_key": plan_key, "status": status, "stripe_price_id": price_id or "",
         "current_period_start": _utc(start), "current_period_end": _utc(end),
         "cancel_at_period_end": cancel_at_period_end,
         "ended_at": _utc(data.get("ended_at") or data.get("canceled_at")) if status in ("canceled", "unpaid", "incomplete_expired") else None}
@@ -483,6 +487,20 @@ def _add_months(value, months):
     year = value.year + month // 12
     month = month % 12 + 1
     return value.replace(year=year, month=month, day=min(value.day, monthrange(year, month)[1]))
+
+
+def _event_price_ids(obj):
+    """Every price id an event object carries (session line items, subscription items, invoice lines)."""
+    data = _dict(obj)
+    rows = []
+    for container in (data.get("line_items"), data.get("items"), data.get("lines")):
+        if isinstance(container, dict):
+            rows.extend(container.get("data") or [])
+    ids = []
+    for row in rows:
+        price = row.get("price") if isinstance(row, dict) else None
+        ids.append(price.get("id") if isinstance(price, dict) else price)
+    return [value for value in ids if value]
 
 
 def _event_app_and_metadata(event_type, obj):
@@ -531,9 +549,19 @@ def _record_contract_payment(contract,invoice,billing_reason):
     try: paid=max(0,int(invoice.get("amount_paid") or 0))
     except (TypeError,ValueError): paid=0
     timestamp=((invoice.get("status_transitions") or {}).get("paid_at") or invoice.get("created"))
-    return ContractPayment.objects.create(contract=contract,stripe_invoice_id=invoice_id,
-        stripe_payment_intent_id=str(payment_intent),stripe_charge_id=str(charge),amount_paid_cents=paid,
-        currency=(invoice.get("currency") or _contract_currency(contract)).lower(),paid_at=_utc(timestamp) or timezone.now(),billing_reason=billing_reason)
+    lines=((invoice.get("lines") or {}).get("data") or [])
+    period=next((line.get("period") for line in lines if isinstance(line,dict) and
+                 (line.get("period") or {}).get("start") and (line.get("period") or {}).get("end")), {})
+    start,end=period.get("start"),period.get("end")
+    if not start or not end:
+        start,end=invoice.get("period_start"),invoice.get("period_end")
+    term_start,term_end=_utc(start),_utc(end)
+    if (not term_start or not term_end) and billing_reason=="initial" and contract.purchase_id:
+        term_start,term_end=contract.purchase.term_start,contract.purchase.term_end
+    return record_payment(contract, invoice_id=invoice_id, payment_ref=str(payment_intent),
+        charge=str(charge), amount=paid, currency=(invoice.get("currency") or _contract_currency(contract)).lower(),
+        paid_at=_utc(timestamp) or timezone.now(), term_start=term_start, term_end=term_end,
+        billing_reason=billing_reason)
 
 
 def _withdrawal_purchase_pk(app, *candidates):
@@ -623,6 +651,10 @@ def complete_contract_refund(refund, idempotency_key=None, event_kind="refund.up
     row.status=next_status; row.stripe_refund_id=data.get("id") or row.stripe_refund_id
     row.last_error_code="" if next_status!="failed" else "refund_failed"  # the code retry_refund looks for (not the event name)
     row.save(update_fields=("status","stripe_refund_id","last_error_code","updated_at"))
+    if next_status == "succeeded":
+        row.payment.refresh_from_db()
+        from .installments import end_refunded_payment
+        end_refunded_payment(row.payment, _utc(data.get("created")) or timezone.now())
     return True
 
 
@@ -643,6 +675,8 @@ def reconcile_provider_refunds(charge, payment_intent):
             foreign=min(int(payment.amount_paid_cents),amount-open_ours)
             if foreign>int(payment.refunded_cents or 0):
                 payment.refunded_cents=foreign; payment.save(update_fields=("refunded_cents",))
+                from .installments import end_refunded_payment
+                end_refunded_payment(payment, timezone.now())
 
 
 def process_stripe_event(event):
@@ -673,6 +707,9 @@ def process_stripe_event(event):
     metadata = _event_app_and_metadata(kind, obj)
     if metadata.get("app") != getattr(settings, "DCM_BILLING_APP", ""):
         return "ignored"
+    from .published_fulfilment import references_published_offer
+    if references_published_offer(_event_price_ids(obj), metadata):
+        return "ignored"  # published offers are fulfilled from central deliveries only
     if metadata.get("object_checkout_attempt"):
         from .object_lifecycle import handle_object_event
         return "processed" if handle_object_event(kind, obj, metadata, event) else "ignored"
@@ -723,11 +760,7 @@ def process_stripe_event(event):
             seats = _bought(metadata, "seats", plan.seats)
             allowance = _bought(metadata, "token_allowance", plan.token_allowance)
             ends = _add_months(starts, _bought(metadata, "term_months", plan.term_months))
-            package, created = TeamPackage.objects.get_or_create(stripe_ref=str(ref), defaults={
-                "owner": user, "plan_key": plan.key, "seats": seats, "starts_at": starts, "ends_at": ends})
-            if created and allowance:
-                grant_tokens(package, allowance, expires_at=ends,
-                    reference=f"stripe:team:{ref}", purpose=f"plan:{plan.key}")
+            fulfil_team_package(user, plan.key, ref, seats, allowance, starts, ends)
             _create_purchase(obj,event,user,plan,"team_package",str(ref),payment_intent=obj.get("payment_intent"),term_start=starts,term_end=ends,grant_refs=[f"stripe:team:{ref}"] if allowance else [],tokens=allowance)
         else:
             if obj.get("payment_status") in ("paid", "no_payment_required"):
@@ -738,7 +771,8 @@ def process_stripe_event(event):
     elif kind == "invoice.paid":
         sub_id = _invoice_subscription_id(obj)
         if sub_id:
-            sub=_upsert_subscription(_stripe().Subscription.retrieve(sub_id),allow_grant=True)
+            remote=_dict(_stripe().Subscription.retrieve(sub_id))
+            sub=_upsert_subscription(remote,allow_grant=True)
             contract=Contract.objects.filter(stripe_object_id=sub_id,app=getattr(settings,"DCM_BILLING_APP","")).first()
             if contract and contract.status not in ("withdrawn","ended"):
                 invoice_start=(obj.get("period_start") or next((line.get("period",{}).get("start") for line in ((obj.get("lines") or {}).get("data") or []) if line.get("period",{}).get("start")),None))

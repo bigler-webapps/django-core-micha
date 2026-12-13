@@ -20,6 +20,12 @@ class AccessState:
 def access_state(user):
     now=timezone.now(); candidates=[]; ends=[]
     for s in Subscription.objects.filter(user=user):
+        if s.status in ("active", "trialing", "past_due") and s.current_period_end and s.current_period_end > now:
+            try:
+                from .installments import issue_due_installments
+                issue_due_installments(s, now)
+            except Exception as exc:
+                log.error("Installment catch-up failed (%s)", type(exc).__name__)
         end=s.current_period_end
         if end and s.status in ("active","trialing","past_due") and end>now: candidates.append((end,"subscription"))
         elif s.ended_at: ends.append(s.ended_at)

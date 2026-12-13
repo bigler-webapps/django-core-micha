@@ -55,6 +55,13 @@ def _target(payment, period, now, policy):
 
 def object_withdrawal_preview(contract, now):
     """Recover the same payments and provider refund balances used by execution."""
+    if contract.published_price_id:
+        payments = list(contract.payments.filter(paid_at__lte=now).order_by("paid_at", "pk"))
+        total = sum(max(0, _target(p, (p.term_start.timestamp(), p.term_end.timestamp()), now,
+                                   contract.withdrawal_policy) - p.refunded_cents) for p in payments)
+        return {"amount_paid_cents": sum(p.amount_paid_cents for p in payments),
+                "refunded_cents": sum(p.refunded_cents for p in payments), "refund_cents": total,
+                "currency": payments[0].currency if payments else contract.purchase.currency}
     from .contracts import _stripe_refunded_cents
 
     periods = _invoices(contract, now)
@@ -70,6 +77,16 @@ def object_withdrawal_preview(contract, now):
 
 
 def perform_object_withdrawal(declaration):
+    if declaration.contract.published_price_id:
+        from .central_payments import CentralPaymentClient, CentralUnavailable, CentralRefused
+        contract = declaration.contract
+        calculation = object_withdrawal_preview(contract, declaration.received_at)
+        try:
+            CentralPaymentClient(contract.app).withdraw(contract.stripe_object_id, calculation,
+                f"dcm-withdrawal:{contract.app}:{declaration.reference}")
+        except (CentralUnavailable, CentralRefused):
+            log.warning("Central object withdrawal remains pending declaration=%s", declaration.pk)
+        return
     from .contracts import _refund_row, _stop_future_charges, _stripe_refunded_cents, retry_refund
 
     contract = declaration.contract
