@@ -30,14 +30,88 @@ class FreeAccess(models.Model):
 class TokenAccount(models.Model):
     user=models.ForeignKey(User,null=True,blank=True,on_delete=models.CASCADE,related_name="billing_token_accounts")
     team_package=models.ForeignKey(TeamPackage,null=True,blank=True,on_delete=models.CASCADE,related_name="billing_token_accounts")
+    fractional_carry_pico=models.BigIntegerField(default=0)
     class Meta:
-        constraints=[models.CheckConstraint(condition=(Q(user__isnull=False,team_package__isnull=True)|Q(user__isnull=True,team_package__isnull=False)),name="dcm_bill_account_one_owner"),models.UniqueConstraint(fields=("user",),condition=Q(user__isnull=False),name="dcm_bill_account_user_unique"),models.UniqueConstraint(fields=("team_package",),condition=Q(team_package__isnull=False),name="dcm_bill_account_team_unique")]
+        constraints=[models.CheckConstraint(condition=(Q(user__isnull=False,team_package__isnull=True)|Q(user__isnull=True,team_package__isnull=False)),name="dcm_bill_account_one_owner"),models.UniqueConstraint(fields=("user",),condition=Q(user__isnull=False),name="dcm_bill_account_user_unique"),models.UniqueConstraint(fields=("team_package",),condition=Q(team_package__isnull=False),name="dcm_bill_account_team_unique"),models.CheckConstraint(condition=Q(fractional_carry_pico__gte=0, fractional_carry_pico__lt=10**10),name="dcm_bill_carry_range")]
 class TokenEntry(models.Model):
     KINDS=[(x,x) for x in ("grant","purchase","debit","expiry","adjustment")]
     account=models.ForeignKey(TokenAccount,on_delete=models.CASCADE,related_name="entries"); kind=models.CharField(max_length=16,choices=KINDS); amount=models.BigIntegerField()
     expires_at=models.DateTimeField(null=True,blank=True); remaining=models.BigIntegerField(null=True,blank=True); purpose=models.CharField(max_length=120,blank=True); reference=models.CharField(max_length=255,blank=True); app=models.CharField(max_length=80,blank=True,default=""); created_at=models.DateTimeField(default=timezone.now)
     class Meta:
         constraints=[models.UniqueConstraint(fields=("account","kind","reference"),condition=~Q(reference=""),name="dcm_bill_ledger_ref_unique")]
+
+class ImmutableMeteringModel(models.Model):
+    """Prevent instance-level edits or deletion of recorded financial facts."""
+    class Meta:
+        abstract = True
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise ValueError("immutable_record")
+        return super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValueError("immutable_record")
+
+class FxRateSnapshot(ImmutableMeteringModel):
+    provider=models.CharField(max_length=80)
+    published_at=models.DateTimeField()
+    quote_date=models.DateField()
+    effective_at=models.DateTimeField()
+    base=models.CharField(max_length=3, default="USD")
+    rates=models.JSONField()
+    revision=models.PositiveIntegerField()
+    content_id=models.CharField(max_length=64, unique=True)
+    created_at=models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        constraints=[models.UniqueConstraint(fields=("provider", "quote_date", "revision"), name="dcm_bill_fx_revision_unique")]
+
+class AIReservation(models.Model):
+    account=models.ForeignKey(TokenAccount, on_delete=models.CASCADE, related_name="ai_reservations")
+    reference=models.CharField(max_length=255)
+    purpose=models.CharField(max_length=120)
+    source_id=models.CharField(max_length=192, blank=True)
+    model=models.CharField(max_length=120)
+    status=models.CharField(max_length=16, choices=[(x, x) for x in ("reserved", "settled", "released", "uncertain")])
+    request_fingerprint=models.CharField(max_length=64)
+    reserved_pico=models.BigIntegerField()
+    precedence=models.CharField(max_length=24)
+    source_currency=models.CharField(max_length=3)
+    tariff_version=models.CharField(max_length=80)
+    pinned_rates=models.JSONField()
+    fx_snapshot=models.ForeignKey(FxRateSnapshot, null=True, on_delete=models.PROTECT)
+    hold_expires_at=models.DateTimeField()
+    created_at=models.DateTimeField(default=timezone.now)
+    resolved_at=models.DateTimeField(null=True)
+    release_reason=models.CharField(max_length=120, blank=True)
+
+    class Meta:
+        constraints=[models.UniqueConstraint(fields=("account", "reference"), name="dcm_bill_ai_hold_unique")]
+        indexes=[models.Index(fields=("account", "status"), name="dcm_bill_hold_status_idx")]
+
+class AISettlement(ImmutableMeteringModel):
+    reservation=models.OneToOneField(AIReservation, on_delete=models.CASCADE, related_name="settlement")
+    usage=models.JSONField()
+    usage_fingerprint=models.CharField(max_length=64)
+    source_amount=models.CharField(max_length=64)
+    actual_pico=models.BigIntegerField()
+    charged_pico=models.BigIntegerField()
+    overrun_pico=models.BigIntegerField()
+    tokens_debited=models.BigIntegerField()
+    carry_before_pico=models.BigIntegerField()
+    carry_after_pico=models.BigIntegerField()
+    debit_entry=models.ForeignKey(TokenEntry, null=True, on_delete=models.SET_NULL, related_name="ai_settlements")
+    created_at=models.DateTimeField(default=timezone.now)
+
+class AISettlementReversal(ImmutableMeteringModel):
+    settlement=models.OneToOneField(AISettlement, on_delete=models.CASCADE, related_name="reversal")
+    reason=models.CharField(max_length=120)
+    tokens_restored=models.BigIntegerField()
+    carry_before_pico=models.BigIntegerField()
+    carry_after_pico=models.BigIntegerField()
+    restore_entry=models.ForeignKey(TokenEntry, null=True, on_delete=models.SET_NULL, related_name="ai_settlement_reversals")
+    created_at=models.DateTimeField(default=timezone.now)
 class StripeEvent(models.Model):
     event_id=models.CharField(max_length=255,unique=True); type=models.CharField(max_length=120); status=models.CharField(max_length=24); received_at=models.DateTimeField(default=timezone.now); processed_at=models.DateTimeField(null=True,blank=True); error_text=models.CharField(max_length=120,blank=True)
 class AICostRecord(models.Model):

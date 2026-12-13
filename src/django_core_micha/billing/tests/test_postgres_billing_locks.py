@@ -189,3 +189,68 @@ def test_contract_refund_updates_payment_once(contract, monkeypatch):
     assert process_refund(refund.pk).status == "succeeded"
     payment.refresh_from_db()
     assert payment.refunded_cents == 100
+
+@pytest.mark.django_db(transaction=True)
+def test_parallel_ai_holds_and_settlement(owner, settings):
+    _require_postgresql()
+    from django_core_micha.billing.metering import reserve_ai_cost, ai_balance
+    from django_core_micha.billing.metering_settlement import settle_ai_reservation
+    from django_core_micha.billing.services import InsufficientTokens
+    from django_core_micha.billing.models import AISettlement, TokenEntry
+    settings.AI_MODEL_PRICES_USD_PER_MILLION = {'cheap': {'input': '8000', 'output': '0', 'currency': 'CHF'}, 'small': {'input': '2000', 'output': '0', 'currency': 'CHF'}}
+    grant_tokens(owner, 1, reference='parallel', purpose='test')
+    reserve_ai_cost(owner, reference='prior', purpose='test', model='small', max_input_tokens=1, max_output_tokens=1)
+    settle_ai_reservation(owner, 'prior', input_tokens=1, output_tokens=0)
+    def run(fn):
+        close_old_connections()
+        try:
+            return fn()
+        except InsufficientTokens:
+            return None
+        finally:
+            close_old_connections()
+    def reserve(ref):
+        return reserve_ai_cost(owner, reference=ref, purpose='test', model='cheap', max_input_tokens=1, max_output_tokens=1)
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        results = list(pool.map(lambda n: run(lambda: reserve(f'claim-{n}')), range(6)))
+    winners = [x for x in results if x is not None]
+    assert len(winners) == 1
+    assert ai_balance(owner)['open_holds_chf'] == '0.008'
+    ref = winners[0].reference
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        ids = list(pool.map(lambda _: run(lambda: reserve(ref)).pk, range(6)))
+    assert set(ids) == {winners[0].pk}
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        ids = list(pool.map(lambda _: run(lambda: settle_ai_reservation(owner, ref, input_tokens=1, output_tokens=0)).pk, range(6)))
+    assert len(set(ids)) == 1 and AISettlement.objects.count() == 2
+    assert TokenEntry.objects.filter(kind='debit').count() == 1
+
+
+@pytest.mark.django_db(transaction=True)
+def test_parallel_fx_import_is_idempotent_and_conflicts(settings):
+    _require_postgresql()
+    from django_core_micha.billing.fx import FxError, accept_fx_snapshot
+    from django_core_micha.billing.models import FxRateSnapshot
+    now = timezone.now()
+    base = {'provider': 'concurrent', 'base': 'USD', 'quote_date': now.date().isoformat(),
+            'published_at': now.isoformat(), 'effective_at': now.isoformat(), 'revision': 1,
+            'rates': {'CHF': '0.9', 'EUR': '0.75'}}
+    def run(payload):
+        close_old_connections()
+        try:
+            try:
+                return accept_fx_snapshot(payload, now=now)[0].pk
+            except FxError as exc:
+                return str(exc)
+        finally:
+            close_old_connections()
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        replay_ids = list(pool.map(run, [base] * 6))
+    stored = FxRateSnapshot.objects.get(provider='concurrent')
+    assert all(result == stored.pk for result in replay_ids)
+    candidates = [dict(base, revision=2, rates={'CHF': f'0.{n}', 'EUR': '0.75'}) for n in range(1, 7)]
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        results = list(pool.map(run, candidates))
+    assert results.count('fx_conflicting_revision') == 5
+    assert FxRateSnapshot.objects.filter(provider='concurrent', revision=2).count() == 1
+

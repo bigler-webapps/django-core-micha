@@ -72,7 +72,7 @@ def credit_purchase(owner,amount,*,reference):
         row,created=TokenEntry.objects.get_or_create(account=account,kind="purchase",reference=reference,defaults={"amount":amount,"remaining":amount})
         return row
 
-def debit_tokens(owner,amount,*,purpose,reference,precedence="expiration_first"):
+def debit_tokens(owner,amount,*,purpose,reference,precedence="expiration_first",_skip_hold_check=False):
     if type(amount) is not int or amount<=0: raise ValueError("amount must be positive")
     if not reference: raise ValueError("a debit needs a reference")
     if precedence not in ("expiration_first","trial_first"): raise ValueError("unsupported_debit_precedence")
@@ -95,7 +95,12 @@ def debit_tokens(owner,amount,*,purpose,reference,precedence="expiration_first")
         else:
             credits_query=credits_query.order_by(F("expires_at").asc(nulls_last=True),"created_at","pk")
         credits=list(credits_query)
-        if sum(x.remaining for x in credits)<amount: raise InsufficientTokens("insufficient_tokens")
+        available=sum(x.remaining for x in credits)
+        if not _skip_hold_check:
+            from .models import AIReservation
+            holds=AIReservation.objects.filter(account=account,status__in=("reserved","uncertain")).aggregate(v=Sum("reserved_pico"))["v"] or 0
+            if amount*10**10 > available*10**10-account.fractional_carry_pico-holds: raise InsufficientTokens("insufficient_tokens")
+        if available<amount: raise InsufficientTokens("insufficient_tokens")
         left=amount
         for grant in credits:
             take=min(left,grant.remaining); grant.remaining-=take; grant.save(update_fields=("remaining",)); left-=take
@@ -107,6 +112,8 @@ def reverse_debit(owner, *, reference, reason):
     account=_account(owner,False)
     debit=TokenEntry.objects.filter(account=account,kind="debit",reference=reference).first() if account else None
     if debit is None: raise ValueError("unknown_debit")
+    from .models import AISettlement
+    if AISettlement.objects.filter(debit_entry=debit).exists(): raise ValueError("use_reverse_ai_settlement")  # one restore path only
     reversal_ref=f"reversal:{reference}"
     with transaction.atomic():
         account=TokenAccount.objects.select_for_update().get(pk=account.pk)

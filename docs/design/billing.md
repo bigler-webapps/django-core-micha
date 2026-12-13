@@ -259,3 +259,83 @@ These helpers scope subjects to the configured billing app and object key; a con
 
 
 
+
+## AI cost metering and token debits (DCM-BILL-18)
+
+A token is CHF 0.01. Amounts are integer pico-CHF (10^-12 CHF); conversion
+rounds once per call at that quantum, never at the cent. Each account retains
+its own fractional carry, which immediately reduces spendable value. CHF 0.004
+plus CHF 0.006 consumes one token with no carry. CHF 0.004 plus CHF 0.009
+consumes one token and leaves CHF 0.003; CHF 0.007 then consumes another token.
+Carry persists across periods and is never transferred between accounts.
+
+`accept_fx_snapshot(payload, now=...)` accepts a USD-base snapshot containing
+`provider`, `base`, `quote_date`, UTC `published_at` and `effective_at`,
+`rates` as decimal strings and a positive `revision`. A content identity is
+computed from the normalized payload. CHF per USD is `rates.CHF`; CHF per EUR
+is `rates.CHF / rates.EUR` from the same snapshot. CHF needs no snapshot.
+BCO production imports the last completed UTC date; staging uses its restored
+snapshot. Per provider and date, lower revisions and conflicting equal revisions
+are rejected. An identical replay is idempotent and never renews publication
+age (BCO-UI-35). Never invent a missing production revision. The latest
+already-effective quote can be used through 72 hours after publication; stale,
+missing, partial, future or unsupported quotes block foreign reservations.
+
+`reserve_ai_cost(owner, reference=..., purpose=..., model=..., max_input_tokens=...,
+max_output_tokens=...)` pins payer, tariff version, currency and snapshot, and
+holds the bounded worst case. Unknown prices and unbounded calls fail before
+dispatch. `settle_ai_reservation(owner, reference, input_tokens=...,
+output_tokens=...)` records immutable actual usage once and debits whole tokens
+through the existing precedence. Repeating identical usage returns the original;
+conflicting usage fails. `release_ai_reservation(owner, reference, reason=...)`
+releases a pre-dispatch failure once. `reconcile_ai_reservations(now=..., owner=...)`
+marks expired holds uncertain without freeing their capacity. Resolve uncertain
+outcomes explicitly. `reverse_ai_settlement(owner, reference, reason=...)` is
+idempotent and retains the original account and pinned costing provenance.
+
+`ai_balance(owner, now=...)` returns JSON-serialisable strings for CHF values.
+For two tokens and a CHF 0.004 hold the response is:
+
+```json
+{"currency":"CHF","token_value_chf":"0.01","tokens":2,"fractional_carry_chf":"0","open_holds_chf":"0.004","spendable_chf":"0.016","settled_chf":"0","overrun_chf":"0","settlements":0}
+```
+
+After settling CHF 0.004 and CHF 0.009 it is:
+
+```json
+{"currency":"CHF","token_value_chf":"0.01","tokens":1,"fractional_carry_chf":"0.003","open_holds_chf":"0","spendable_chf":"0.007","settled_chf":"0.013","overrun_chf":"0","settlements":2}
+```
+
+Stable errors include `insufficient_tokens`, `unpriced_route`, `unbounded_cost`,
+`fx_quote_stale`, `fx_quote_missing`, `fx_currency_unsupported`,
+`fx_snapshot_invalid`, `fx_conflicting_revision`, `fx_revision_regressed`,
+`ai_reservation_reference_reused`, `ai_usage_conflict`, `reservation_released`,
+`reservation_settled`, `unknown_reservation`, `unknown_settlement`,
+`reference_and_purpose_required`, `unsupported_debit_precedence`,
+`reason_required`, `invalid_usage`, `reference_too_long` (reservation
+references are limited to 200 characters because ledger references add a prefix)
+and `ai_debit_reference_conflict` (a foreign debit already uses `ai:<reference>`;
+settlement is refused and the hold stays open). An AI settlement debit can only be
+restored through `reverse_ai_settlement`: the legacy `reverse_debit` refuses it
+with `use_reverse_ai_settlement`, so no path restores the same tokens twice.
+
+An overrun is absorbed, never debited or posted as an adjustment. Supplier
+invoice differences are reviewed manually and never restate a debit or carry.
+There is no automatic top-up, overdraft or cross-account funding. Purchased
+tokens stay in the original app and account, including after cancellation.
+Subscription-billed and internal usage is recorded without a fictional charge.
+The existing `record_ai_call` and settlement hook remain unchanged.
+
+Migration 0010 is additive. Before the first dependent write, abort adoption by not calling the metering functions; the additive schema stays in place. There is no down migration at any point. After use, suspend affected writes and correct forward: `audit_ai_metering(owner)` checks the settlement/carry invariant and reports holds exceeding capacity as a warning; `repair_ai_carry(owner)` repairs the carry and ledger atomically under the account lock, failing if credits are insufficient. Financial history is never rewritten.
+
+The legacy `debit_tokens` also respects open holds and fractional carry; accounts without either are unchanged, and `token_balance` still reports whole tokens only. The single conversion rounding at 1e-12 CHF is at most 0.5e-12 CHF per call, far below any realistic call cost, and is never a per-call minimum or a cent rounding.
+
+Boundaries recorded for the consumers. Snapshot revision checks use the snapshots present in the database; preserving the latest accepted snapshot across a staging restore is the restore procedure's duty (BCO-UI-35), because a row removed by a restore leaves no evidence inside DCM. A reversal restores whole tokens as a non-expiring adjustment on the original account, as `reverse_debit` does, so it does not recreate an expired grant's original expiry. Deleting an account removes its reservations, settlements and ledger rows together with it; `FxRateSnapshot` rows are shared and survive.
+
+The following three dictionaries show the same scenario in order: before any hold; after settling CHF 0.004; and after reversing that first settlement once CHF 0.009 was settled, restoring one token and leaving carry CHF 0.009:
+
+```json
+{"currency":"CHF","token_value_chf":"0.01","tokens":2,"fractional_carry_chf":"0","open_holds_chf":"0","spendable_chf":"0.02","settled_chf":"0","overrun_chf":"0","settlements":0}
+{"currency":"CHF","token_value_chf":"0.01","tokens":2,"fractional_carry_chf":"0.004","open_holds_chf":"0","spendable_chf":"0.016","settled_chf":"0.004","overrun_chf":"0","settlements":1}
+{"currency":"CHF","token_value_chf":"0.01","tokens":2,"fractional_carry_chf":"0.009","open_holds_chf":"0","spendable_chf":"0.011","settled_chf":"0.009","overrun_chf":"0","settlements":2}
+```
