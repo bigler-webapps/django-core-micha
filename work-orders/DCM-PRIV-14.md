@@ -109,7 +109,7 @@ Implemented 2026-12-13 by the Orchestrator (Claude Sonnet 5.5); version 3.71.0. 
 
 **Part B: errors: it named no files for the new modules and tests, found by the Orchestrator.**
 
-**Release note.** Pending: workflow run, PyPI version and clean-install evidence.
+**Release note.** 3.71.0 published from main through the publish workflow (run 49093539318, success; landing commits 57a7656 and 2fd124c). It carries the DCM-BILL-18 code and migration `billing/0010_ai_metering` (additive, no down migration) on top of 3.70.0. Clean-venv `pip install django-core-micha==3.71.0` from PyPI succeeded; the installed package reports 3.71.0, the implicit declaration leaves `claude_cli` refused while paid routes stay ready, a forged evidence actor is refused with `protected_content_unavailable`, and all three documented workload examples (MCP context, chat Claude subscription context, completion standard) report `ready`. Full shared-core gate: 3188 listed tests green on the final tree (trees 0070951+39a38162 and 0070951+e9d2d7fb; the second differs only by two restored test names). `acceptance.py --validate-only`: 3 criteria valid. No billing activation, no consumer pin bumps, no major release.
 
 ## Gate record
 
