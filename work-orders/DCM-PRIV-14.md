@@ -100,3 +100,5 @@ Unverified. No release or runtime evidence yet.
 ## Gate record
 
 2026-12-13 — Operator in the BCO planning chat approved the split, separate completion permission for all apps and one additional DCM minor after BILL-18 (“Gut, bitte alles so anpassen”). Planning only. Gate #1 pending.
+
+Gate #1 approved by the operator 2026-12-13 (BCO Expertenchat, answer "Gate #1 erteilen"). Implementation starts after DCM-BILL-18 has landed on main; this WO publishes the next minor including the BILL-18 changes.
