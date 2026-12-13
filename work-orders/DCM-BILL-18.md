@@ -116,6 +116,8 @@ Use the configured orchestrator workflow and independent review for this snapsho
 
 ## Gate record
 
+Implementation start instructed by the operator 2026-12-13 in the BCO Expertenchat ("Jetzt starten"), after DCM-PRIV-13 was released as 3.70.0. The amended Part A, including the simplified billing scope, is the specification. The version stays unchanged; DCM-BILL-21 owns the release.
+
 2026-12-13 — Operator amendment in the BCO planning chat. Operator decisions 5A and 5B and explicit approval of the simplified billing scope. Purchased tokens survive cancellation in the original app. No automatic top-up. Follow the pilot limits in Part A and bigler-consult/WORK_ORDERS.md. Planning only. No new implementation, handover or promotion approval.
 
 2026-12-13 — Operator amendment in the BCO planning chat. DCM-PRIV-13 must be published and installable first. DCM and BCO billing may then proceed alongside all nine app reviews. No app rollout gates billing development. Planning only. No new implementation, handover or promotion approval.
