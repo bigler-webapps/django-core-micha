@@ -68,7 +68,7 @@ def _validate(payload):
     if PaymentDelivery.objects.filter(purchase_ref=attempt.reference,
             kind="payment_confirmed", status="applied").exclude(contract_ref=ref).exists():
         return "contract_binding", attempt, identity, plan
-    if is_object and attempt.subject.subscriptions.filter(blocks_purchase=True).exclude(stripe_subscription_id=ref).exists():
+    if is_object and payload.get("kind") == "payment_confirmed" and attempt.subject.subscriptions.filter(blocks_purchase=True).exclude(stripe_subscription_id=ref).exists():
         return "contract_binding", attempt, identity, plan
     contract = Contract.objects.filter(stripe_object_id=ref).first()
     sub = Subscription.objects.filter(stripe_subscription_id=ref).first()
@@ -216,6 +216,12 @@ def _last_sequence(contract_ref):
     ).aggregate(v=Max("sequence"))["v"] or 0
 
 
+def _reject(row, reason):
+    """A rejected row never consumes its effect, so a corrected redelivery of the same sequence can apply."""
+    row.status, row.reason, row.effect_key = "rejected", reason, None
+    row.save(update_fields=("status", "reason", "effect_key"))
+
+
 def _advance(row, attempt, identity, plan):
     last = _last_sequence(row.contract_ref)
     if row.sequence <= last:
@@ -229,7 +235,8 @@ def _advance(row, attempt, identity, plan):
         ended = ended or ObjectSubscription.objects.filter(stripe_subscription_id=row.contract_ref).filter(
             models.Q(status="canceled") | models.Q(ended_at__isnull=False)).exists()
         if ended:
-            row.status, row.reason = "rejected", "contract_ended"
+            _reject(row, "contract_ended")
+            return "rejected"
         else:
             _apply(row, attempt, identity, plan)
             return "applied"
@@ -243,9 +250,11 @@ def _advance(row, attempt, identity, plan):
             row.status, row.applied_at = "applied", timezone.now()
             row.save(update_fields=("status", "applied_at"))
             return "applied"
-        row.status, row.reason = "rejected", reason
+        _reject(row, reason)
+        return "rejected"
     else:
-        row.status, row.reason = "rejected", "unsupported_kind"
+        _reject(row, "unsupported_kind")
+        return "rejected"
     row.save(update_fields=("status", "reason"))
     return row.status
 
@@ -293,8 +302,7 @@ def apply_pending(contract_ref):
             return
         reason, attempt, identity, plan = _validate(row.payload)
         if reason:
-            row.status, row.reason = "rejected", reason
-            row.save(update_fields=("status", "reason"))
+            _reject(row, reason)
             return
         if isinstance(attempt, ObjectCheckoutAttempt):
             ObjectBillingSubject.objects.select_for_update().get(pk=attempt.subject_id)
@@ -302,8 +310,7 @@ def apply_pending(contract_ref):
             get_user_model().objects.select_for_update().get(pk=attempt.user_id)
         reason, attempt, identity, plan = _validate(row.payload)
         if reason:
-            row.status, row.reason = "rejected", reason
-            row.save(update_fields=("status", "reason"))
+            _reject(row, reason)
             return
         if _advance(row, attempt, identity, plan) != "applied":
             return

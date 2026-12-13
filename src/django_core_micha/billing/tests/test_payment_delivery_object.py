@@ -44,6 +44,55 @@ def test_wrong_binding_rejected(delivery, field, value):
     assert not ObjectSubscription.objects.exists()
 
 
+def test_second_contract_for_blocked_subject_is_rejected_not_raised(delivery):
+    assert apply_delivery(delivery) == "applied"
+    first = ObjectCheckoutAttempt.objects.get()
+    other = ObjectCheckoutAttempt.objects.create(subject=first.subject, payer=first.payer, reference="object-reference-2",
+        plan_key="project", idempotency_key="y" * 16, stripe_price_id=first.stripe_price_id)
+    second = {**delivery, "delivery_id": "second-contract", "purchase_ref": other.reference, "contract_ref": "object-contract-2",
+              "payment_ref": "payment-2"}
+    assert apply_delivery(second) == "rejected"  # recorded, never a rollback that a retry would repeat
+    assert PaymentDelivery.objects.get(delivery_id="second-contract").reason == "contract_binding"
+    assert apply_delivery(second) == "duplicate"
+    assert ObjectSubscription.objects.count() == 1
+
+
+def test_late_refund_of_ended_contract_applies_while_another_contract_blocks(delivery):
+    assert apply_delivery(delivery) == "applied"
+    ended = {**delivery, "delivery_id": "end-a", "sequence": 2, "kind": "entitlement_ended", "payment_ref": "end-a"}
+    assert apply_delivery(ended) == "applied"
+    first = ObjectCheckoutAttempt.objects.get()
+    other = ObjectCheckoutAttempt.objects.create(subject=first.subject, payer=first.payer, reference="object-reference-b",
+        plan_key="project", idempotency_key="z" * 16, stripe_price_id=first.stripe_price_id)
+    second = {**delivery, "delivery_id": "pay-b", "purchase_ref": other.reference, "contract_ref": "object-contract-b",
+              "payment_ref": "payment-b"}
+    assert apply_delivery(second) == "applied"
+    refund = {**delivery, "delivery_id": "refund-a", "sequence": 3, "kind": "refund_confirmed", "refund_minor": 1000}
+    assert apply_delivery(refund) == "applied"  # not a contract_binding rejection merely because contract B is active
+    assert ObjectSubscription.objects.get(stripe_subscription_id="object-contract-b").blocks_purchase
+
+
+def test_rejected_pending_delivery_is_replaced_by_corrected_redelivery(delivery):
+    assert apply_delivery(delivery) == "applied"
+    renewal = lambda **kw: {**delivery, "kind": "payment_confirmed", **kw}
+    gap = renewal(delivery_id="gap", sequence=3, payment_ref="p3", term_start="2026-03-15T00:00:00+00:00",
+                  term_end="2026-04-15T00:00:00+00:00")
+    assert apply_delivery(gap) == "pending"
+    two = renewal(delivery_id="two", sequence=2, payment_ref="p2", term_start="2026-02-01T00:00:00+00:00",
+                  term_end="2026-03-01T00:00:00+00:00")
+    assert apply_delivery(two) == "applied"
+    rejected = PaymentDelivery.objects.get(delivery_id="gap")
+    assert (rejected.status, rejected.reason, rejected.effect_key) == ("rejected", "term_gap", None)
+    # a replay of the rejected effect is judged again (a rejection consumes nothing), never "duplicate"
+    assert apply_delivery({**gap, "delivery_id": "gap-again"}) == "rejected"
+    assert PaymentDelivery.objects.get(delivery_id="gap-again").reason == "term_gap"
+    # the sequence does not advance past a rejection; an explicit corrected redelivery resumes it
+    fixed = renewal(delivery_id="gap-fixed", sequence=3, payment_ref="p3", term_start="2026-03-01T00:00:00+00:00",
+                    term_end="2026-04-01T00:00:00+00:00")
+    assert apply_delivery(fixed) == "applied"
+    assert ObjectSubscription.objects.get().current_period_end.isoformat() == fixed["term_end"]
+
+
 def test_out_of_order_cancellation(delivery):
     second = deepcopy(delivery)
     second.update(delivery_id="two", sequence=2, kind="cancellation_scheduled", payment_ref="second")

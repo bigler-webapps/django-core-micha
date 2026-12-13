@@ -147,6 +147,19 @@ def test_purchase_reference_cannot_bind_another_contract(team_sale, key):
     assert Purchase.objects.count() == 1
 
 
+def test_full_refund_of_earlier_team_term_keeps_package_when_later_term_paid(team_sale):
+    _, _, make = team_sale
+    first, _ = make()
+    assert apply_delivery(first) == "applied"
+    renewal = {**first, "delivery_id": "renewal", "sequence": 2, "payment_ref": "payment-renewal",
+               "term_start": "2027-04-01T00:00:00+00:00", "term_end": "2027-07-01T00:00:00+00:00"}
+    assert apply_delivery(renewal) == "applied"
+    refund = {**first, "delivery_id": "refund-first", "sequence": 3, "kind": "refund_confirmed", "refund_minor": 3000}
+    assert apply_delivery(refund) == "applied"
+    assert Contract.objects.get(stripe_object_id=first["contract_ref"]).status != "ended"
+    assert TeamPackage.objects.get(stripe_ref=first["contract_ref"]).ends_at.isoformat() != refund["occurred_at"]
+
+
 def test_team_partial_then_full_refund_ends_only_package(team_sale):
     _, _, make = team_sale
     first, _ = make()

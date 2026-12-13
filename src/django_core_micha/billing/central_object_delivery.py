@@ -11,8 +11,8 @@ def apply_object_payment(row, attempt, identity, plan):
     p = row.payload
     start, end, occurred = (parse_datetime(p[k]) for k in ("term_start", "term_end", "occurred_at"))
     ref = p["contract_ref"]
-    if attempt.subject.subscriptions.filter(blocks_purchase=True).exclude(stripe_subscription_id=ref).exists():
-        raise ValueError("object_purchase_blocked")
+    # A second blocking contract for the subject is rejected as contract_binding by
+    # _validate under the same subject lock; nothing here may raise inside the atomic block.
     purchase, _ = Purchase.objects.get_or_create(stripe_object_id=ref, defaults={
         "user": attempt.payer, "kind": "object_subscription", "plan_key": plan.key,
         "stripe_payment_intent_id": p["payment_ref"], "amount_paid_cents": identity.amount_minor,

@@ -106,7 +106,7 @@ def apply_confirmed_refund(delivery):
                 if contract.status not in ("ended", "withdrawn"):
                     contract.status = "ended"
                     contract.save(update_fields=("status", "updated_at"))
-            elif contract.kind == "team_package":
+            elif contract.kind == "team_package" and not later_term_paid:
                 TeamPackage.objects.filter(stripe_ref=contract.stripe_object_id).filter(
                     Q(ends_at__isnull=True) | Q(ends_at__gt=occurred)).update(ends_at=occurred)
                 if contract.status not in ("ended", "withdrawn"):
