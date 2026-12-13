@@ -128,6 +128,8 @@ Gate #1 approved by the operator 2026-12-12 (BCO planning chat, explicit reply a
 
 The operator deferred implementation. Keep this WO planned and wait for an explicit start instruction. All prerequisites and later gates remain in effect.
 
+2026-12-13 — Start instruction by the operator (BCO Expertenchat, answer "Ja, starten"), after DCM-BILL-18 landed (7355037) and DCM-PRIV-14 was published as django-core-micha 3.71.0. Implementation starts on the Part A above; no version bump or publish in this order.
+
 ## Completion
 
 No implementation or acceptance evidence yet.
