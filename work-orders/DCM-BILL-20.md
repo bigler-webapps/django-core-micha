@@ -12,6 +12,10 @@ Support User, Privileged and Operator. Only trusted app identity can establish O
 
 **Pilot billing limits.** Keep separately purchased credits on the same app account after privilege expiry, cancellation or term end. Allow their use without a paid plan wherever the feature is available and within caps. A credit balance cannot grant access. Resolve temporary privileges independently of paid terms and never create an automatic top-up, complimentary credit or renewal on expiry.
 
+### Central Stripe payments
+
+An explicit purchase request needs the current trusted group and effective purchase permission before calling BCO. Re-evaluate on a new attempt, including after privilege expiry. Reject forged or revoked rights. A role change neither starts a purchase nor destroys a confirmed paid term or a payer's management rights. Keep permission decisions independent of the local balance and the browser.
+
 ## Scope + non-goals
 
 - Target: django-core-micha on main. Changes to linked repositories belong to their own orders.
@@ -35,7 +39,7 @@ Incorrect expiry or stale role cache can grant unauthorized access or silently s
 
 ## Required evidence
 
-- DCM-BILL-20-T1 (backend) — Test just before and at expiry, indefinite grant, concurrent revocation, existing paid plan, free access, forged role, hard cap, zero limit, missing group and independent Operator usage. Restore regression under BCO-UI-35. Restore an older privileged rule after revocation. It cannot restore elevated access. Verify compatibility with both the DCM-PRIV-13 and DCM-PRIV-14 baselines and consumers without managed modes. No billing operation may alter an app masking decision. Check surviving purchased credit under a free entitlement, denial on a paid-only feature and no transfer, purchase or cap reset on a role change.
+- DCM-BILL-20-T1 (backend) — Test just before and at expiry, indefinite grant, concurrent revocation, existing paid plan, free access, forged role, hard cap, zero limit, missing group and independent Operator usage. Restore regression under BCO-UI-35. Restore an older privileged rule after revocation. It cannot restore elevated access. Verify compatibility with both the DCM-PRIV-13 and DCM-PRIV-14 baselines and consumers without managed modes. No billing operation may alter an app masking decision. Check surviving purchased credit under a free entitlement, denial on a paid-only feature and no transfer, purchase or cap reset on a role change. A stale or denied purchase permission causes zero checkout calls. An allowed explicit start passes only the effective local payer and subject to BCO.
 
 Use synthetic actors and fixtures. Cover applicable permission and security tests, denial paths and the affected inventories. No real payments, prompts, credentials or personal records in evidence.
 
@@ -104,6 +108,8 @@ Use synthetic actors and fixtures. Cover applicable permission and security test
 Use the configured orchestrator workflow and independent review for this snapshot. Record actual routing, scoped tests, acceptance results per criterion and outstanding findings here. Keep every row unverified until evidence exists.
 
 ## Gate record
+
+2026-12-13 — Operator decision in the BCO planning chat (“Stripe zentral über BCO”): BCO alone handles Stripe for participating apps. DCM handles app authorization and local fulfillment. This amendment supersedes earlier direct payment assumptions. Gate #1 pending for the revised scope. Planning only, no new implementation, deployment or live payment approval.
 
 2026-12-13 — Operator decision in the BCO planning chat (“Gut, bitte alles so anpassen”): split local subscription protection into DCM-PRIV-14 after BILL-18, with separate chat and completion permissions for every app. Central selection stays in CHAT-38/39. This planning amendment supersedes conflicting release and scope notes. No new handover, activation or promotion approval.
 

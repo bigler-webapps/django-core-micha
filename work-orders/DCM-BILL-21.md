@@ -22,6 +22,10 @@ Accept the app-attested billing context and require its package identity at rese
 
 **Pilot billing limits.** Team plans require their own purchase. A personal subscription or package never converts into a team balance. No mid-term tariff recalculation, personal fallback or automatic reload. Seat administration remains independent of tariff changes. Existing confirmed reversals stay on the original payer.
 
+### Central Stripe payments
+
+Consume the DCM-BILL-19 central payment contract for team purchases. Bind the app, environment, original authorized payer, team and package to the confirmed BCO purchase. Only its matching financial effect may establish or renew the paid term. Confirmed refunds adjust the original funding account once, even after seat reassignment. Require current local authority for seat use. A return URL, another team's purchase or a personal balance cannot establish team access. Include central personal, team and object scenarios in the combined release.
+
 ## Scope + non-goals
 
 - Target: django-core-micha on main. Changes to linked repositories belong to their own orders.
@@ -47,7 +51,7 @@ Membership changes or racing members can double-charge or bill the wrong account
 
 ## Required evidence
 
-- DCM-BILL-21-T1 (backend) — Cover two teams and one user, two concurrent members taking the last credit, seat revocation, full team with funded personal wallet, individual ceiling, reversal and retries. Verify personal ledger remains unchanged. Cover unbound, ambiguous and expired packages, mismatched app, missing membership versus missing seat, parallel claims and renewal during settlement. An earlier-expiring funded seat on another team cannot pay. Include the combined compatibility checks for the release and retain legacy consumer coverage. Test upgrade from the preceding schema, pre-write abort and forward correction with populated binding references, member ceilings and team reservations. Restore regression under BCO-UI-35. Replay a prior team binding after a rebind. Deny new reservations against the stale package. Settle existing operations only against their original payer. Verify compatibility with both the DCM-PRIV-13 and DCM-PRIV-14 baselines and consumers without managed modes. No billing operation may alter an app masking decision. Check that an exhausted team triggers no purchase, even when personal purchased credit survives cancellation. A new team contract cannot import personal or other-app balances.
+- DCM-BILL-21-T1 (backend) — Cover two teams and one user, two concurrent members taking the last credit, seat revocation, full team with funded personal wallet, individual ceiling, reversal and retries. Verify personal ledger remains unchanged. Cover unbound, ambiguous and expired packages, mismatched app, missing membership versus missing seat, parallel claims and renewal during settlement. An earlier-expiring funded seat on another team cannot pay. Include the combined compatibility checks for the release and retain legacy consumer coverage. Test upgrade from the preceding schema, pre-write abort and forward correction with populated binding references, member ceilings and team reservations. Restore regression under BCO-UI-35. Replay a prior team binding after a rebind. Deny new reservations against the stale package. Settle existing operations only against their original payer. Verify compatibility with both the DCM-PRIV-13 and DCM-PRIV-14 baselines and consumers without managed modes. No billing operation may alter an app masking decision. Check that an exhausted team triggers no purchase, even when personal purchased credit survives cancellation. A new team contract cannot import personal or other-app balances. Simulate concurrent central delivery, delayed renewal, wrong-team confirmation and refund after seat reassignment. Verify exactly one matching team effect and no personal debit.
 
 Use synthetic actors and fixtures. Cover applicable permission and security tests, denial paths and the affected inventories. No real payments, prompts, credentials or personal records in evidence.
 
@@ -118,6 +122,8 @@ Use synthetic actors and fixtures. Cover applicable permission and security test
 Use the configured orchestrator workflow and independent review for this snapshot. Record actual routing, scoped tests, acceptance results per criterion and outstanding findings here. Keep every row unverified until evidence exists.
 
 ## Gate record
+
+2026-12-13 — Operator decision in the BCO planning chat (“Stripe zentral über BCO”): BCO alone handles Stripe for participating apps. DCM handles app authorization and local fulfillment. This amendment supersedes earlier direct payment assumptions. Gate #1 pending for the revised scope. Planning only, no new implementation, deployment or live payment approval.
 
 2026-12-13 — Operator decision in the BCO planning chat (“Gut, bitte alles so anpassen”): split local subscription protection into DCM-PRIV-14 after BILL-18, with separate chat and completion permissions for every app. Central selection stays in CHAT-38/39. This planning amendment supersedes conflicting release and scope notes. No new handover, activation or promotion approval.
 

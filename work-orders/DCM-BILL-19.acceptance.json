@@ -21,7 +21,22 @@
         "src/django_core_micha/billing/tests/test_withdrawal_execution.py",
         "src/django_core_micha/billing/tests/test_billing_migrations.py",
         "src/django_core_micha/billing/tests/test_withdrawal_refund_event.py",
-        "src/django_core_micha/billing/tests/test_domain.py"
+        "src/django_core_micha/billing/tests/test_domain.py",
+        "src/django_core_micha/billing/tests/test_central_payments.py",
+        "src/django_core_micha/billing/tests/test_payment_delivery.py",
+        "src/django_core_micha/billing/tests/test_object_checkout.py",
+        "src/django_core_micha/billing/tests/test_object_customer_portal.py",
+        "src/django_core_micha/billing/tests/test_object_checkout_concurrency.py",
+        "src/django_core_micha/billing/tests/test_object_lifecycle.py",
+        "src/django_core_micha/billing/tests/test_offer_catalogue.py",
+        "src/django_core_micha/billing/tests/test_published_catalogue_revisions.py",
+        "src/django_core_micha/billing/tests/test_annual_installments.py",
+        "src/django_core_micha/billing/tests/test_installment_catchup.py",
+        "src/django_core_micha/billing/tests/test_installment_schedule.py",
+        "src/django_core_micha/billing/tests/test_installment_reconstruction.py",
+        "src/django_core_micha/billing/tests/test_installment_lifecycle_triggers.py",
+        "src/django_core_micha/billing/tests/test_installment_refund_terms.py",
+        "src/django_core_micha/billing/tests/test_purchased_token_limits.py"
       ]
     }
   ]
