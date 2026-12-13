@@ -35,7 +35,7 @@ Tier 3 · Effort: 7/10 · shared core.
 
 Contract partner of BCO-AI-3. Release before MAANA-AI-8. Preserve the existing grant order including DCM-BILL-12 and object subscriptions.
 
-**Release role.** Contributor to the pilot release owned by DCM-BILL-21. No version bump, separate publish or consumer pin in this order. No major release is authorized. A major requires separate Operator approval naming the exact version.
+**Release role.** Land without a version bump, publish or consumer edit. The next DCM-PRIV-14 minor will include these changes and migration on main. No billing activation. BILL-21 owns the later pilot release. No major release is authorized.
 
 **Schema recovery.** Keep migrations additive. Before the first dependent write, abort adoption and leave the compatible schema in place. After use, suspend affected writes and repair forward, preserving reservations, settlements and fractional balances. No down migration, database rewind or recreation of financial history.
 
@@ -115,6 +115,8 @@ Use synthetic actors and fixtures. Cover applicable permission and security test
 Use the configured orchestrator workflow and independent review for this snapshot. Record actual routing, scoped tests, acceptance results per criterion and outstanding findings here. Keep every row unverified until evidence exists.
 
 ## Gate record
+
+2026-12-13 — Operator decision in the BCO planning chat (“Gut, bitte alles so anpassen”): split local subscription protection into DCM-PRIV-14 after BILL-18, with separate chat and completion permissions for every app. Central selection stays in CHAT-38/39. This planning amendment supersedes conflicting release and scope notes. No new handover, activation or promotion approval.
 
 Implementation start instructed by the operator 2026-12-13 in the BCO Expertenchat ("Jetzt starten"), after DCM-PRIV-13 was released as 3.70.0. The amended Part A, including the simplified billing scope, is the specification. The version stays unchanged; DCM-BILL-21 owns the release.
 

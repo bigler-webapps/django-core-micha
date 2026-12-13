@@ -31,13 +31,13 @@ Accept the app-attested billing context and require its package identity at rese
 
 ## Tier and prerequisites
 
-DCM-PRIV-13 must be published and installable first. DCM and BCO billing may then proceed alongside all nine app reviews. No app rollout gates billing development. Own only the later billing minor. Preserve the published Privacy API and do not bundle a second Privacy migration.
+DCM-PRIV-13 is available. DCM-BILL-18 lands first, DCM-PRIV-14 publishes the intervening minor including the BILL-18 baseline, then DCM-BILL-19 and DCM-BILL-20 precede CHAT-38/39 and BILL-21. No consumer rollout gates billing development. BCO work may continue in parallel.
 
 Tier 3 · Effort: 7/10 · shared core.
 
 BCO-AI-7, DCM-BILL-18 and DCM-BILL-20. Consumer contracts for UCM-BILL-13 and MAANA-AI-9.
 
-**Release role.** Release owner. After the other ready contributions, review the accumulated diff and changelog and run combined compatibility checks against both cores. Publish one DCM minor to PyPI after UCM has tested the contract. UCM needs only the tested response fixtures to prepare its controls. Verify the exact artifact and record the version and workflow evidence for MAANA-AI-7 and BCO-AI-9. No app pin here. No major release is authorized. A major requires separate Operator approval naming the exact version.
+**Release role.** Release owner of the later pilot only. Verify upgrades from either Privacy minor, including consumers already migrated by BILL-18. Never reapply metering data or re-enable a disabled grant. After the other ready contributions, review the accumulated diff and changelog and run combined compatibility checks against both cores. Publish one DCM minor to PyPI after UCM has tested the contract. UCM needs only the tested response fixtures to prepare its controls. Verify the exact artifact and record the version and workflow evidence for MAANA-AI-7 and BCO-AI-9. No app pin here. No major release is authorized. A major requires separate Operator approval naming the exact version.
 
 **Schema recovery.** Keep migrations additive. Before the first dependent write, abort adoption and leave the compatible schema in place. After use, suspend affected writes and repair forward, preserving binding references, member ceilings and team reservations. No down migration, database rewind or recreation of financial history.
 
@@ -47,7 +47,7 @@ Membership changes or racing members can double-charge or bill the wrong account
 
 ## Required evidence
 
-- DCM-BILL-21-T1 (backend) — Cover two teams and one user, two concurrent members taking the last credit, seat revocation, full team with funded personal wallet, individual ceiling, reversal and retries. Verify personal ledger remains unchanged. Cover unbound, ambiguous and expired packages, mismatched app, missing membership versus missing seat, parallel claims and renewal during settlement. An earlier-expiring funded seat on another team cannot pay. Include the combined compatibility checks for the release and retain legacy consumer coverage. Test upgrade from the preceding schema, pre-write abort and forward correction with populated binding references, member ceilings and team reservations. Restore regression under BCO-UI-35. Replay a prior team binding after a rebind. Deny new reservations against the stale package. Settle existing operations only against their original payer. Verify compatibility with the released DCM-PRIV-13 baseline and consumers without managed modes. No billing operation may alter an app masking decision. Check that an exhausted team triggers no purchase, even when personal purchased credit survives cancellation. A new team contract cannot import personal or other-app balances.
+- DCM-BILL-21-T1 (backend) — Cover two teams and one user, two concurrent members taking the last credit, seat revocation, full team with funded personal wallet, individual ceiling, reversal and retries. Verify personal ledger remains unchanged. Cover unbound, ambiguous and expired packages, mismatched app, missing membership versus missing seat, parallel claims and renewal during settlement. An earlier-expiring funded seat on another team cannot pay. Include the combined compatibility checks for the release and retain legacy consumer coverage. Test upgrade from the preceding schema, pre-write abort and forward correction with populated binding references, member ceilings and team reservations. Restore regression under BCO-UI-35. Replay a prior team binding after a rebind. Deny new reservations against the stale package. Settle existing operations only against their original payer. Verify compatibility with both the DCM-PRIV-13 and DCM-PRIV-14 baselines and consumers without managed modes. No billing operation may alter an app masking decision. Check that an exhausted team triggers no purchase, even when personal purchased credit survives cancellation. A new team contract cannot import personal or other-app balances.
 
 Use synthetic actors and fixtures. Cover applicable permission and security tests, denial paths and the affected inventories. No real payments, prompts, credentials or personal records in evidence.
 
@@ -118,6 +118,8 @@ Use synthetic actors and fixtures. Cover applicable permission and security test
 Use the configured orchestrator workflow and independent review for this snapshot. Record actual routing, scoped tests, acceptance results per criterion and outstanding findings here. Keep every row unverified until evidence exists.
 
 ## Gate record
+
+2026-12-13 — Operator decision in the BCO planning chat (“Gut, bitte alles so anpassen”): split local subscription protection into DCM-PRIV-14 after BILL-18, with separate chat and completion permissions for every app. Central selection stays in CHAT-38/39. This planning amendment supersedes conflicting release and scope notes. No new handover, activation or promotion approval.
 
 2026-12-13 — Operator amendment in the BCO planning chat. Operator decisions 5A and 5B and explicit approval of the simplified billing scope. Purchased tokens survive cancellation in the original app. No automatic top-up. Follow the pilot limits in Part A and bigler-consult/WORK_ORDERS.md. Planning only. No new implementation, handover or promotion approval.
 

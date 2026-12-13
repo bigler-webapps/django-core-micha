@@ -31,7 +31,7 @@ Keep the legacy lump-sum schedule for any already paid annual term. Never issue 
 
 ## Tier and prerequisites
 
-DCM-PRIV-13 must be published and installable first. DCM and BCO billing may then proceed alongside all nine app reviews. No app rollout gates billing development.
+DCM-PRIV-13 is available. DCM-BILL-18 lands first, DCM-PRIV-14 publishes the intervening minor including the BILL-18 baseline, then DCM-BILL-19 and DCM-BILL-20 precede CHAT-38/39 and BILL-21. No consumer rollout gates billing development. BCO work may continue in parallel.
 
 Tier 3 · Effort: 6/10 · shared core.
 
@@ -47,7 +47,7 @@ A stale or modified client could pay a lower amount or receive the wrong grant.
 
 ## Required evidence
 
-- DCM-BILL-19-T1 (backend) — Prove legacy compatibility, unsupported keys, immutable subscriptions, tampering, stale revision, remote amount mismatch, annual versus monthly terms and duplicate webhook replay with fake Stripe. Verify independent EUR prices for monthly, annual and package offers, unchanged credits, missing EUR, tampered currency and an annual price clearly paired with monthly credits. Exercise January 31, leap day, delayed job, webhook replay, all twelve windows, cancellation, refund, legacy single grant and transition at the next eligible term. Test upgrade from the preceding schema, pre-write abort and forward correction with populated offer versions, price identities and existing subscriptions. Restore regression under BCO-UI-35. Replay an older offer after a price change. Reject stale checkout and keep existing paid terms. Verify compatibility with the released DCM-PRIV-13 baseline and consumers without managed modes. No billing operation may alter an app masking decision. Test a cancellation during a paid annual term with unused monthly and purchased credits, followed by term end and a fresh purchase. Prove purchased tokens remain usable on eligible free features and isolated from another app and team. Deny a mid-term change. Replay a confirmed Stripe refund and verify only the affected purchase changes once. Exhaustion creates no payment.
+- DCM-BILL-19-T1 (backend) — Prove legacy compatibility, unsupported keys, immutable subscriptions, tampering, stale revision, remote amount mismatch, annual versus monthly terms and duplicate webhook replay with fake Stripe. Verify independent EUR prices for monthly, annual and package offers, unchanged credits, missing EUR, tampered currency and an annual price clearly paired with monthly credits. Exercise January 31, leap day, delayed job, webhook replay, all twelve windows, cancellation, refund, legacy single grant and transition at the next eligible term. Test upgrade from the preceding schema, pre-write abort and forward correction with populated offer versions, price identities and existing subscriptions. Restore regression under BCO-UI-35. Replay an older offer after a price change. Reject stale checkout and keep existing paid terms. Verify compatibility with both the DCM-PRIV-13 and DCM-PRIV-14 baselines and consumers without managed modes. No billing operation may alter an app masking decision. Test a cancellation during a paid annual term with unused monthly and purchased credits, followed by term end and a fresh purchase. Prove purchased tokens remain usable on eligible free features and isolated from another app and team. Deny a mid-term change. Replay a confirmed Stripe refund and verify only the affected purchase changes once. Exhaustion creates no payment.
 
 Use synthetic actors and fixtures. Cover applicable permission and security tests, denial paths and the affected inventories. No real payments, prompts, credentials or personal records in evidence.
 
@@ -117,6 +117,8 @@ Use synthetic actors and fixtures. Cover applicable permission and security test
 Use the configured orchestrator workflow and independent review for this snapshot. Record actual routing, scoped tests, acceptance results per criterion and outstanding findings here. Keep every row unverified until evidence exists.
 
 ## Gate record
+
+2026-12-13 — Operator decision in the BCO planning chat (“Gut, bitte alles so anpassen”): split local subscription protection into DCM-PRIV-14 after BILL-18, with separate chat and completion permissions for every app. Central selection stays in CHAT-38/39. This planning amendment supersedes conflicting release and scope notes. No new handover, activation or promotion approval.
 
 2026-12-13 — Operator amendment in the BCO planning chat. Operator decisions 5A and 5B and explicit approval of the simplified billing scope. Purchased tokens survive cancellation in the original app. No automatic top-up. Follow the pilot limits in Part A and bigler-consult/WORK_ORDERS.md. Planning only. No new implementation, handover or promotion approval.
 

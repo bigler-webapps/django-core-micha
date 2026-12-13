@@ -4,9 +4,9 @@
 
 ## Goal and expected outcome
 
-Resolve the Operator subscription default and explicit model subset independently of paid API selection. Honor the effective masking mode and required technical profile on the final outbound request.
+Resolve the Operator subscription default and explicit model subset independently of paid API choices. Apply the managed BCO-AI-2 grants independently for chat and one-shot completion. The common CLI protection and independent local workload permissions ship earlier in DCM-PRIV-14. This order binds managed selection to that capability.
 
-Require a server-confirmed eligible private project. The selected model must be both app-approved and subscription-approved. Missing or exhausted eligible routes end with an explicit unavailable result. Never retry against a paid driver. Preserve existing metering and suppress private route details for other actors.
+Require server-confirmed Operator ownership of an eligible personal workspace on every request. A completion has its own grant and scope even without a chat. Neither grant implies the other. No team, delegated, customer or unattended access. Resolve only models approved for the app, workload and subscription. Refuse unavailable or exhausted routes without paid fallback, extra spend or a wallet debit. Hide private route details from other actors.
 
 ### Source-aware selection contract
 
@@ -16,7 +16,7 @@ An eligible Operator can see “Sonnet · Claude-Abo” and “Sonnet · Anthrop
 
 **Restore contract (BCO-UI-35).** For subscription grants and selection IDs, preserve the latest accepted value per scope across a BCO staging restore. Reject lower revisions and conflicting equal versions. Identical replays are idempotent. Never mint a replacement for a missing production revision.
 
-**Subscription boundary.** Apply DCM-PRIV-13 per app, trusted group and exact funding route. Standard (default) preserves mandatory direct replacements and detector text. Context additionally detects every other eligible outbound text field, including new ones, except app exclusions. The app owns these rules. No Operator bypass, client override or silent downgrade. Use the mode resolved by DCM-CHAT-38 for Claude-Abo independently of Anthropic API. Preserve the legacy and PRIV-12 contracts, restrictions on protected CLI input and the ban on paid fallback.
+**Subscription boundary.** Use DCM-PRIV-14 on top of DCM-PRIV-13 per app, trusted group and exact funding route. Standard (default) preserves mandatory direct replacements and detector text. Context additionally detects every other eligible outbound text field, including new ones, except app exclusions. The app owns these rules. No Operator bypass, client override or silent downgrade. Use the mode resolved by DCM-CHAT-38 for Claude-Abo independently of Anthropic API. Preserve the legacy and PRIV-12 contracts, the PRIV-14 disclosure checks and the ban on paid fallback.
 
 ## Scope + non-goals
 
@@ -29,7 +29,7 @@ An eligible Operator can see “Sonnet · Claude-Abo” and “Sonnet · Anthrop
 
 Tier 3 · Effort: 6/10 · shared core.
 
-Build on DCM-CHAT-27 and DCM-CHAT-38. Coordinate BCO-AI-2, MAANA-AI-3 and MAANA-AI-7.
+Build on DCM-CHAT-27, verified DCM-PRIV-14 and DCM-CHAT-38. Coordinate BCO-AI-2 and UCM-CHAT-33. MAANA-AI-3 and MAANA-AI-7 constrain Maana activation only.
 
 **Release role.** Contributor to the pilot release owned by DCM-BILL-21. No version bump, separate publish or consumer pin in this order. No major release is authorized. A major requires separate Operator approval naming the exact version.
 
@@ -41,7 +41,7 @@ A stale explicit selection could switch to a paid source or expose private conte
 
 - DCM-CHAT-39-T1 (backend) — Use a fake driver to test revoked eligibility, invalid model, protected content, unsupported CLI model, timeout and exhaustion. Confirm no paid calls after an eligible failure and no subscription costs posted to personal credit. DCM-CHAT-38 owns the common selection matrix. Test subscription-only profile enforcement at the driver boundary and zero paid retries after exhaustion or revocation. Restore regression under BCO-UI-35. Replay a stale subscription grant after restore. Keep a revoked selection invalid and make zero provider calls.
 
-- DCM-CHAT-39-T1 also covers both contracts in the operator-route dispatch tests. Capture synthetic detector inputs and the final fake subscription request. Preserve legacy protection. Under Standard with `field_selection`, cover empty selection and direct replacement with zero detector calls, plus mixed text where only the selected string may reach detection. Assert unselected siblings remain unchanged on allowed requests. For any unsupported protected route, incompatible profile, required detector failure or revoked grant, assert zero outbound provider calls and zero paid retries. Do not enable a previously forbidden route to obtain a success case. Retain the DCM-PRIV-12 refusal tests. Where eligible, prove Context adds undeclared text but leaves exclusions intact. Test different modes for paid and subscription Sonnet and revoked capability before retry.
+- DCM-CHAT-39-T1 also verifies managed chat-only, completion-only, both and neither for two apps with the same model. Verify that older consumers receive no unsupported grant. Treat legacy and `field_selection` as compatibility cases only. Under `modes`, prove independent selection of Standard and Context for paid API, subscription chat and subscription completion at the final fake driver. Revoke a single grant or change its revision before retry. Verify the other workload is unchanged and no rejected request reaches either provider. Reuse the PRIV-14 disclosure matrix.
 
 Use synthetic actors and fixtures. Cover applicable permission and security tests, denial paths and the affected inventories. No real payments, prompts, credentials or personal records in evidence.
 
@@ -112,6 +112,8 @@ Use synthetic actors and fixtures. Cover applicable permission and security test
 Use the configured orchestrator workflow and independent review for this snapshot. Record actual routing, scoped tests, acceptance results per criterion and outstanding findings here. Keep every row unverified until evidence exists.
 
 ## Gate record
+
+2026-12-13 — Operator decision in the BCO planning chat (“Gut, bitte alles so anpassen”): split local subscription protection into DCM-PRIV-14 after BILL-18, with separate chat and completion permissions for every app. Central selection stays in CHAT-38/39. This planning amendment supersedes conflicting release and scope notes. No new handover, activation or promotion approval.
 
 2026-12-13 — Operator amendment in the BCO planning chat. Use app-owned Standard opt-in and Context opt-out after the standalone DCM-PRIV-13 release. Existing provider holds remain. Planning only. No new implementation, handover or promotion approval.
 

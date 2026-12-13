@@ -14,6 +14,8 @@
       "scope": "backend",
       "select": [
         "src/django_core_micha/assistant/tests/test_managed_policy.py",
+        "src/django_core_micha/assistant/tests/test_chat_masking_modes.py",
+        "src/django_core_micha/assistant/tests/test_completion.py",
         "src/django_core_micha/assistant/tests/test_chat_selection_boundaries.py",
         "src/django_core_micha/assistant/tests/test_cli_bridge_answer.py",
         "tests/test_operator_route_dispatch.py",
