@@ -146,6 +146,8 @@ The operator deferred implementation. Keep this WO planned and wait for an expli
 
 2026-12-13 — Start instruction by the operator (BCO Expertenchat, answer "Ja, starten"), after DCM-BILL-18 landed (7355037) and DCM-PRIV-14 was published as django-core-micha 3.71.0. Implementation starts on the Part A above; no version bump or publish in this order.
 
+2026-12-13 — Operator decision in the Orchestrator chat ("Approved, proceed"), after the Orchestrator paused landing: Gate #1 approved for the revised scope (central BCO payments, Part A at 2c91af7). Preserve the existing working tree, reuse compatible catalogue, installment and validation logic, replace app-side Stripe dependencies for published offers with the central BCO payment contract, keep legacy consumers compatible, review and land the complete revised WO together. No version bump, publish or consumer pin.
+
 ## Completion
 
 No implementation or acceptance evidence yet.
