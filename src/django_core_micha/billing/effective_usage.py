@@ -24,14 +24,14 @@ def managed_policy(owner, feature, paid_plan, now):
 
 
 def enforce_limits(account, policy, reserved, now):
-    """Count all open holds and this month's unreversed usage across role changes."""
+    """Count open holds and unreversed usage within the current role's pool."""
     if policy.request_chf is not None and reserved > policy.request_chf * TOKEN_PICO:
         raise PermissionDenied("Billing request limit exceeded")
     month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-    holds = account.ai_reservations.filter(status__in=("reserved", "uncertain")).aggregate(
+    holds = account.ai_reservations.filter(status__in=("reserved", "uncertain"), internal_usage=policy.internal_usage).aggregate(
         value=Sum("reserved_pico"))["value"] or 0
     settled = AISettlement.objects.filter(reservation__account=account, created_at__gte=month_start,
-        created_at__lte=now, reversal__isnull=True).aggregate(value=Sum("actual_pico"))["value"] or 0
+        created_at__lte=now, reversal__isnull=True, reservation__internal_usage=policy.internal_usage).aggregate(value=Sum("actual_pico"))["value"] or 0
     total = holds + settled + reserved
     for limit in (policy.monthly_chf,):
         if limit is not None and total > limit * TOKEN_PICO:

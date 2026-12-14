@@ -14,7 +14,7 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from django.utils.module_loading import import_string
 
-from .models import BillingRuleSnapshot, Subscription, TeamPackage, TeamSeat
+from .models import BillingRuleSnapshot, FreeAccess, Subscription, TeamPackage, TeamSeat
 
 LIMITS = ("monthly_tokens", "monthly_chf", "request_chf", "warning")
 FIELDS = set(LIMITS) | {"purchase_allowed", "plan", "group", "expires_at", "reason", "caps"}
@@ -156,18 +156,37 @@ def resolve_effective_billing(*, app, user, paid_plan=None, now=None, _purchase_
             return None
         base = rule.payload
         personal = account.payload if _active(account, now) and not operator and not expired_privileged_rule else {}
-        plan = base.get("plan") if group in ("privileged", "operator") else _underlying_plan(user, now)
+        underlying = _underlying_plan(user, now)
+        plan = base.get("plan") if group in ("privileged", "operator") else underlying
         if not isinstance(plan, str) or not plan:
             return None
-        features = features_for(app, plan)
-        if not isinstance(features, (set, frozenset, list, tuple)) or any(not isinstance(x, str) or not x for x in features):
+        plans = {plan}
+        if group == "privileged":
+            plans.add(underlying)
+        if FreeAccess.objects.filter(user=user, revoked_at__isnull=True, granted_at__lte=now).exists():
+            plans.add("free")
+        features = set()
+        for feature_plan in plans:
+            mapped = features_for(app, feature_plan)
+            if not isinstance(mapped, (set, frozenset, list, tuple)) or any(not isinstance(x, str) or not x for x in mapped):
+                return None
+            features.update(mapped)
+        user_rule = next((r for r in rows if r.scope_type == "group" and r.scope_key == "user"), None)
+        has_paid_base = group == "privileged" and underlying != "free"
+        if has_paid_base and not _active(user_rule, now):
             return None
+        paid_base = user_rule.payload if has_paid_base else {}
         values = {}
         for key in LIMITS:
             value = personal.get(key)
             if value is None:
                 value = base.get(key)
-            caps = [c[key] for c in (base.get("caps", {}), personal.get("caps", {})) if key in c]
+            paid_value = paid_base.get(key)
+            if has_paid_base and key in ("monthly_chf", "request_chf") and paid_value is None:
+                value = None
+            elif key != "warning" and paid_value is not None:
+                value = max(value, paid_value) if value is not None else paid_value
+            caps = [c[key] for c in (base.get("caps", {}), personal.get("caps", {}), paid_base.get("caps", {})) if key in c]
             if caps:
                 value = min([value] + caps) if value is not None else min(caps)
             values[key] = value

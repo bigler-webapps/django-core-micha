@@ -168,7 +168,7 @@ def test_effective_billing_revision_expiry_caps_and_purchase_guard():
         payload = {"group": "privileged", "monthly_tokens": 0, "expires_at": (now + timedelta(seconds=1)).isoformat(), "reason": "trial"}
         store("account", str(actor.pk), 1, payload)
         result = resolve_effective_billing(app="example", user=actor, paid_plan="paid", now=now)
-        assert (result.group, result.plan, result.monthly_tokens, result.features) == ("privileged", "free", 0, frozenset({"chat"}))
+        assert (result.group, result.plan, result.monthly_tokens, result.features) == ("privileged", "free", 5, frozenset({"chat", "paid"}))
         assert require_purchase_permission(app="example", user=actor, now=now) == result
         expired = resolve_effective_billing(app="example", user=actor, paid_plan="paid", now=now + timedelta(seconds=1))
         assert (expired.group, expired.plan, expired.features) == ("user", "paid", frozenset({"chat", "paid"}))

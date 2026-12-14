@@ -37,8 +37,15 @@ Accepted findings of a closing review pass that were deliberately not fixed. One
 | 2026-12-14 | DCM-BILL-19 | `src/django_core_micha/billing/tests/test_central_acknowledge_outcomes.py` | the transport wrapper duplicates the ack capture of `Queue` in `test_payment_pull.py`; no test for a rejected row with an empty reason | nit |
 | 2026-12-14 | DCM-BILL-19 | test_central_withdrawal_resubmit.py | Add mismatched amount and currency cases with a valid refund withdrawal_ref. | defect |
 | 2026-12-14 | DCM-BILL-19 | test_central_withdrawal_resubmit.py | Exercise correction limits for the amount_paid_cents calculation shape. | defect |
-| 2026-12-14 | DCM-BILL-20 | effective.py | A temporary assigned plan can narrow paid feature keys until expiry. The underlying agreement survives. | defect |
-| 2026-12-14 | DCM-BILL-20 | effective_usage.py | Legacy FreeAccess still grants app access but does not add independent feature keys to the managed plan. | defect |
-| 2026-12-14 | DCM-BILL-20 | effective_usage.py | Operator usage counts toward CHF caps but leaves the personal monthly token allowance untouched after a role change. | defect |
-| 2026-12-14 | DCM-BILL-20 | test_effective_usage.py | Add an allowance-only settlement with zero purchased balance. | defect |
-| 2026-12-14 | DCM-BILL-20 | test_central_payments.py | Inject revocation between attempt creation and the second permission check for both subject paths. | defect |
+| 2026-12-14 | DCM-BILL-20 | effective.py | A privilege's personal override, even zero, cannot lower a paid benefit. An uncapped paid CHF limit therefore wins over a finite override. Mandatory caps still bind. Confirm this distinction when configuring the pilot. | defect |
+| 2026-12-14 | DCM-BILL-20 | effective.py | During a privilege the displayed expiry can outlast the required User rule. Access is rechecked and denied when that rule expires. | defect |
+
+## Resolved
+
+| Resolved | Key | Source WO | Resolved by | Finding |
+| --- | --- | --- | --- | --- |
+| 2026-12-14 | de1ce130 | DCM-BILL-20 | DCM-BILL-20 | A temporary assigned plan can narrow paid feature keys until expiry. The underlying agreement survives. |
+| 2026-12-14 | 66f25ee9 | DCM-BILL-20 | DCM-BILL-20 | Legacy FreeAccess still grants app access but does not add independent feature keys to the managed plan. |
+| 2026-12-14 | 50c183a7 | DCM-BILL-20 | DCM-BILL-20 | Operator usage counts toward CHF caps but leaves the personal monthly token allowance untouched after a role change. |
+| 2026-12-14 | 74f42925 | DCM-BILL-20 | DCM-BILL-20 | Add an allowance-only settlement with zero purchased balance. |
+| 2026-12-14 | 652f164c | DCM-BILL-20 | DCM-BILL-20 | Inject revocation between attempt creation and the second permission check for both subject paths. |

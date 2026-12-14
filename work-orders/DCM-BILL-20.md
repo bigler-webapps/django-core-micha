@@ -139,13 +139,30 @@ The operator deferred implementation. Keep this WO planned and wait for an expli
 
 ## Completion
 
+### Corrections before the pilot release, 2026-12-14
+
+Part B: accurate for the amendment. The stale T1 domain expectation now includes paid benefits. No checkout production change was needed. No release or consumer change.
+
+- de1ce130 resolved by combining paid and privilege features and taking higher allowances and CHF limits under mandatory caps. A current paid User rule is required.
+- 66f25ee9 resolved by including active FreeAccess features and excluding revoked and future grants.
+- 50c183a7 resolved by separating holds and settlements by the reservation's internal usage flag across role changes.
+- 74f42925 resolved by settling entirely against allowance without purchased credit.
+- 652f164c resolved by injecting revocation at the second permission check and asserting zero personal and project checkout calls.
+
+The approved 2026-12-14 amendment authorized rounds 3 and 4. Codex gpt-6.1-terra medium implemented and fixed the change. Both rounds used Codex gpt-6.1-terra for envelope, regression, tests and sec_review and gpt-6-luna for duplication. Round 3 duplication recovered on reattachment. No fallback. The original round 2 identified all five issues. Three new round 3 findings were fixed, covering missing paid policy, inactive free grants and open holds. Round 4 raised four findings. Two defects remain in carried.md covering paid precedence over personal privilege overrides and displayed expiry if the User rule ends first. Two test nits were rejected because the higher-privilege and inactive-grant assertions protect existing behavior alongside paired narrower-privilege and active-grant cases. Amendment total 7 raised, 5 accepted, worst defect.
+
+Orchestrator checked the scoped diff for actor and app isolation, trusted group selection, caps, revocation and exposure. No new route, WebSocket or identity source. Synthetic evidence on PostgreSQL with the test environment first on PATH ran `python -I .claude/scripts/acceptance.py --repo django-core-micha --wo DCM-BILL-20 --ids DCM-BILL-20-T1 DCM-BILL-20-T2` (67 and 34 tests, overlapping) and `python -I .claude/scripts/tests.py --repo django-core-micha --wo DCM-BILL-20 --scope backend --select src/django_core_micha/billing/tests` (755 passed, none skipped, tree 571ef24+89f7f0cf). Test role transitions with both settled and pending usage.
+
+### Original implementation
+
 
 <!-- acceptance:begin -->
 Acceptance (local-stack, ; derived cause: none)
 
 | ID | Type | Status | Run time | Evidence | Reason |
 |---|---|---|---|---|---|
-| DCM-BILL-20-T1 | T | pass | 2026-12-14 14:48 | .claude/scratch/acceptance-DCM-BILL-20 @0278c54+fab80219; scope backend, 65 tests; wall 15.08s; reported test time 12.00s; files/classes: src.django_core_micha.billing.tests.test_effective_usage 12.00s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup; wall 30.31s; reported test time 11.87s; files/classes: src.django_core_micha.billing.tests.test_billing_privacy_isolation 11.87s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup; wall 44.85s; reported test time 11.50s; files/classes: src.django_core_micha.billing.tests.test_operator_endpoints 11.50s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup; wall 57.83s; reported test time 9.99s; files/classes: src.django_core_micha.billing.tests.test_me_details 9.99s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup; wall 72.67s; reported test time 11.62s; files/classes: src.django_core_micha.billing.tests.test_domain 11.62s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup; wall 89.14s; reported test time 12.84s; files/classes: src.django_core_micha.billing.tests.test_central_payments 12.84s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup |  |
+| DCM-BILL-20-T1 | T | pass | 2026-12-14 15:56 | .claude/scratch/acceptance-DCM-BILL-20 @571ef24+c640de8d; scope backend, 67 tests, batched x2; shared batch wall 22.14s; reported test time 18.94s; files/classes: src.django_core_micha.billing.tests.test_billing_privacy_isolation 1.47s, src.django_core_micha.billing.tests.test_central_payments 3.35s, src.django_core_micha.billing.tests.test_domain 0.84s, src.django_core_micha.billing.tests.test_effective_corrections 0.88s, src.django_core_micha.billing.tests.test_effective_usage 9.78s, src.django_core_micha.billing.tests.test_me_details 1.30s, src.django_core_micha.billing.tests.test_operator_endpoints 1.31s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup |  |
+| DCM-BILL-20-T2 | T | pass | 2026-12-14 15:56 | .claude/scratch/acceptance-DCM-BILL-20 @571ef24+c640de8d; scope backend, 34 tests, batched x2; shared batch wall 22.14s; reported test time 18.94s; files/classes: src.django_core_micha.billing.tests.test_billing_privacy_isolation 1.47s, src.django_core_micha.billing.tests.test_central_payments 3.35s, src.django_core_micha.billing.tests.test_domain 0.84s, src.django_core_micha.billing.tests.test_effective_corrections 0.88s, src.django_core_micha.billing.tests.test_effective_usage 9.78s, src.django_core_micha.billing.tests.test_me_details 1.30s, src.django_core_micha.billing.tests.test_operator_endpoints 1.31s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup |  |
 <!-- acceptance:end -->
 Part B: errors: Orchestrator found central checkout now in published_checkout and central_object_checkout, with separate metering modules. Added their coverage, privacy isolation and effective usage. The last dated start approval governs.
 

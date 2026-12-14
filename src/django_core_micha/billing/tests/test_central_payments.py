@@ -215,3 +215,50 @@ def test_central_permission_is_required_without_feature_mapper(catalogue, monkey
     with pytest.raises(PermissionDenied):
         start_object_checkout(**args)
     assert len(fake.calls) == count
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("subject", ["personal", "project"])
+def test_revocation_between_attempt_and_checkout(catalogue, monkeypatch, settings, django_user_model, subject):
+    from django_core_micha.billing import effective
+    from django_core_micha.billing.object_checkout import start_object_checkout
+
+    fake = install(monkeypatch, settings)
+    settings.DCM_BILLING_OPERATOR_ATTESTATION = None
+    user = django_user_model.objects.create_user(username="synthetic-revocation")
+    def store(scope, key, revision, payload, revoked=False):
+        effective.store_billing_snapshot(app="sample", scope_type=scope, scope_key=key,
+            revision=revision, revoked=revoked, payload=payload)
+    store("group", "user", 1, {"purchase_allowed": True})
+    store("account", str(user.pk), 1, {"group": "user"})
+    project = {"key": "project", "kind": "object_subscription", "name": "Project", "tax_code": "tx",
+        "member_limit": 5, "prices": {"month": {"chf": 1000}}}
+    accept_validated_catalogue_snapshot(app="sample", scope="offers", revision=2, content={"offers": [catalogue[1], project]})
+    calls = []
+    def check(**kwargs):
+        calls.append(True)
+        if len(calls) == 2:
+            store("account", str(user.pk), 2, {}, revoked=True)
+        return effective.require_purchase_permission(**kwargs)
+    module = "published_checkout" if subject == "personal" else "central_object_checkout"
+    monkeypatch.setattr(f"django_core_micha.billing.{module}.require_purchase_permission", check, raising=False)
+    if subject == "personal":
+        # The personal path imports the function inside the checkout call.
+        original = effective.require_purchase_permission
+        def personal_check(**kwargs):
+            calls.append(True)
+            if len(calls) == 2:
+                store("account", str(user.pk), 2, {}, revoked=True)
+            return original(**kwargs)
+        monkeypatch.setattr(effective, "require_purchase_permission", personal_check)
+        request = RequestFactory().post("/checkout", json.dumps({"plan_key": "personal", "term": "month",
+            "currency": "chf", "offer_revision": 2}), content_type="application/json")
+        request.user = user
+        with pytest.raises(PermissionDenied):
+            checkout(request)
+    else:
+        with pytest.raises(PermissionDenied):
+            start_object_checkout(user=user, object_key="synthetic-project", plan_key="project", idempotency_key="c" * 16,
+                authorize=lambda u, k: True, success_url="https://app.test/ok", cancel_url="https://app.test/no",
+                term="month", currency="chf", offer_revision=2)
+    assert len(calls) == 2 and not fake.calls
