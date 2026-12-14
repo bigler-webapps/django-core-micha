@@ -20,6 +20,16 @@
         "src/django_core_micha/billing/tests/test_domain.py",
         "src/django_core_micha/billing/tests/test_central_payments.py"
       ]
+    },
+    {
+      "id": "DCM-BILL-20-T2",
+      "type": "T",
+      "scope": "backend",
+      "select": [
+        "src/django_core_micha/billing/tests/test_effective_usage.py",
+        "src/django_core_micha/billing/tests/test_effective_corrections.py",
+        "src/django_core_micha/billing/tests/test_central_payments.py"
+      ]
     }
   ]
 }

@@ -16,18 +16,26 @@ Support User, Privileged and Operator. Only trusted app identity can establish O
 
 An explicit purchase request needs the current trusted group and effective purchase permission before calling BCO. Re-evaluate on a new attempt, including after privilege expiry. Reject forged or revoked rights. A role change neither starts a purchase nor destroys a confirmed paid term or a payer's management rights. Keep permission decisions independent of the local balance and the browser.
 
+### Corrections before the pilot release (2026-12-14)
+
+The landed resolver (f00a2fe) deviates from the outcome above in three places. Correct them before DCM-CHAT-38 builds on it.
+
+- **A privilege only adds.** While a time-limited privilege applies, the effective feature keys are the union of the paid agreement's and the privilege's. Allowance and cost limits are the higher of the two, still under the mandatory caps. A privilege never narrows what the paid agreement grants, and its expiry returns exactly the paid agreement.
+- **Legacy free access keeps its features.** An existing free grant or benefit source (including legacy `FreeAccess`) contributes its feature keys to the effective plan in the managed resolution, as it did before managed resolution.
+- **Operator usage stays separate.** Usage made under Operator status counts only against the Operator limits. It never consumes the account's personal monthly token allowance or its personal CHF limits, before or after a role change, and a role change resets no counter.
+
 ## Scope + non-goals
 
 - Target: django-core-micha on main. Changes to linked repositories belong to their own orders.
 - Existing capabilities: DCM already has Stripe checkout, grants, team seats, an append-only ledger and AI cost recording. UCM consumes billing responses.
 - Non-goals: No client-supplied elevation, automatic purchase, plan cancellation, role creation in an identity provider or changes to seat ownership.
-- Carried: none
+- Carried: de1ce130 (DCM-BILL-20), 66f25ee9 (DCM-BILL-20), 50c183a7 (DCM-BILL-20), 74f42925 (DCM-BILL-20), 652f164c (DCM-BILL-20)
 
 ## Tier and prerequisites
 
 DCM-PRIV-13 is available. DCM-BILL-18 lands first, DCM-PRIV-14 publishes the intervening minor including the BILL-18 baseline, then DCM-BILL-19 and DCM-BILL-20 precede CHAT-38/39 and BILL-21. No consumer rollout gates billing development. BCO work may continue in parallel.
 
-Tier 3 · Effort: 7/10 · shared core.
+Tier 3 · Effort: 7/10 · shared core. The 2026-12-14 corrections alone: Effort 3/10.
 
 BCO-AI-5 contract. Depends on DCM-BILL-18 and DCM-BILL-19. Own the trusted group resolver. Combine app-attested identity and Operator status with approved grants and expiry, then supply the scoped result to DCM-CHAT-38. Chat alone applies model eligibility.
 
@@ -40,6 +48,7 @@ Incorrect expiry or stale role cache can grant unauthorized access or silently s
 ## Required evidence
 
 - DCM-BILL-20-T1 (backend) — Test just before and at expiry, indefinite grant, concurrent revocation, existing paid plan, free access, forged role, hard cap, zero limit, missing group and independent Operator usage. Restore regression under BCO-UI-35. Restore an older privileged rule after revocation. It cannot restore elevated access. Verify compatibility with both the DCM-PRIV-13 and DCM-PRIV-14 baselines and consumers without managed modes. No billing operation may alter an app masking decision. Check surviving purchased credit under a free entitlement, denial on a paid-only feature and no transfer, purchase or cap reset on a role change. A stale or denied purchase permission causes zero checkout calls. An allowed explicit start passes only the effective local payer and subject to BCO.
+- DCM-BILL-20-T2 (backend) — A paid plan with a narrower time-limited privilege keeps every paid feature and the higher allowance and limits until expiry, then exactly the paid agreement. Legacy free access adds its feature keys to the managed plan. Operator usage leaves the personal allowance and personal CHF limits untouched before and after a role change in both directions. An allowance-only settlement with zero purchased balance settles correctly. A revocation injected between attempt creation and the second permission check causes zero checkout calls for both subject paths. DCM-BILL-20-T1 stays green.
 
 Use synthetic actors and fixtures. Cover applicable permission and security tests, denial paths and the affected inventories. No real payments, prompts, credentials or personal records in evidence.
 
@@ -48,6 +57,7 @@ Use synthetic actors and fixtures. Cover applicable permission and security test
 - Existing scope: `src/django_core_micha/billing/services.py`, `src/django_core_micha/billing/models.py`, `src/django_core_micha/billing/config.py`, `src/django_core_micha/billing/views.py`, `src/django_core_micha/billing/operator.py`, `docs/design/billing.md`.
 - Evidence locations: `src/django_core_micha/billing/tests/test_operator_endpoints.py`, `src/django_core_micha/billing/tests/test_me_details.py`, `src/django_core_micha/billing/tests/test_domain.py`.
 - Environment: DCM test interpreter and existing database fixtures. PostgreSQL for concurrency.
+- 2026-12-14 corrections: `src/django_core_micha/billing/effective.py`, `effective_usage.py`, `metering.py`, `central_object_checkout.py`, `published_checkout.py`; evidence `tests/test_effective_usage.py`, `tests/test_central_payments.py`, new `tests/test_effective_corrections.py`.
 
 ## Preamble
 
@@ -108,6 +118,8 @@ Use synthetic actors and fixtures. Cover applicable permission and security test
 Use the configured orchestrator workflow and independent review for this snapshot. Record actual routing, scoped tests, acceptance results per criterion and outstanding findings here. Keep every row unverified until evidence exists.
 
 ## Gate record
+
+2026-12-14 — Operator decision in the BCO Expertenchat ("Ja, zuerst beheben"): fix the three product defects and two test gaps carried from the f00a2fe landing before DCM-CHAT-38, as the corrections in Part A. No version bump, publish or consumer pin. Gate #1 pending for this amendment.
 
 Gate #1 approved by the operator 2026-12-14 for the 2026-12-13 revised scope (central BCO payments), with the start instruction (BCO Expertenchat, answer "Ja, beide"). DCM-BILL-18 and DCM-BILL-19 have landed. No version bump, publish or consumer pin.
 
