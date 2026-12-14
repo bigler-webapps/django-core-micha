@@ -92,6 +92,8 @@ Follow orchestrate-codex for a Tier 3 shared-core change including security revi
 
 ## Gate record
 
+Gate #1 approved by the operator 2026-12-14 (BCO coordination chat 01a27611-4c49-7390-baa4-22ba243ca1c5, reply to call_70ceb00087b4458292964366e71872a3). Scope 0afd0f7 including the trusted opt-in and verified 3.73.0 release. Use a fresh Codex Orchestrator on GPT-6.3 Astra low.
+
 2026-12-14 — BCO coordination chat 01a27611-4c49-7390-baa4-22ba243ca1c5, reply to call_36d8bd22d1624b1b8c8c09b4cdc86161. The operator selected one shared API default with refusal on conflict and authorized preparation of this correction and the BCO-AI-13 amendment. Gate #1 pending.
 
 ## Completion
