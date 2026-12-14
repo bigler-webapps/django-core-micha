@@ -118,5 +118,8 @@ Tier 3 independent general review (requirements, engineering, tests lenses) plus
 
 ## Gate record
 
+- 2026-12-14 — Operator decisions in the Infra expert chat: solution in dcm, no pre-worded text, no placeholders, no additional types; variant selection by `body_key`, complete variants, no fallback from a selected variant to the type default, default then legacy body for an unknown variant (answer "1-4 wie empfohlen").
+Gate #1 approved by the operator 2026-12-14 (dcm expert chat, own request "Übergeben" for the DCM-NOTIF-35 Orchestrator handover).
+
 ## Completion
 
