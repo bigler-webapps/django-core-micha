@@ -127,3 +127,26 @@ Implementation ran in scoped chunks on codex/gpt-6.1-terra medium after an incom
 Review: codex/gpt-6.1-terra · lenses: requirements, engineering, tests, sec_review · rounds 1+2 · 7 raised · 7 accepted · worst accepted: defect · all fixed · 0 carried.
 Round 1 narrowed authority evidence to applicable rules, isolated forged Operator elevation and verified managed denials through completion. The full run caught duplicate checks, now consolidated immediately before API requests. Round 2 self-check: Closing review fixes only add assertions and synthetic tests in three reviewed test files for replay/conflict, reselection, revoked session on retry and both API clients. Inspected the delta. No runtime change. All 106 selected tests and T1/T2 passed.
 Full backend gate passed with 3714 listed, 3 skipped. Final affected run passed 106 tests, including the API drivers with fake clients. Combined gate green for 3718 listed, no missing or red results. Evidence folders tests-django-core-micha-20261214-234821 and tests-django-core-micha-20261214-235551.
+
+### Release verification, 2026-12-15
+
+Published [django-core-micha 3.76.0](https://pypi.org/project/django-core-micha/3.76.0/) from 214ba2963089262372b9618a0dcf9fafef78ce21 on main, register head a33d47cb28e10841c5388cf9e06586b2c123988e. The [regular workflow](https://github.com/bigler-webapps/django-core-micha/actions/runs/49416067371) passed tests, build and upload. Existing token authentication disabled attestations. After index propagation both distributions were present and not yanked. Their lengths and SHA-256 matched PyPI. All 662 tracked package files matched the Git blobs in each archive. The wheel RECORD and source pyproject matched. Python requirements, dependencies and extras matched 3.75.0 in both distributions.
+
+- django_core_micha-3.76.0-py3-none-any.whl `0af01830cf37e67507dbfc9fe685f723bbe3297d6000008d261ceea9975c9c6e`
+- django_core_micha-3.76.0.tar.gz `739c3befdfc998b4d69ba7afd328047626ae1a7ffd5d14b4507788a4d98988be`
+
+Fresh Python 3.14.4 venv, Django 6.1.4 and DRF 3.18.3. The isolated pip install report matched the wheel SHA-256 and all 662 installed package files matched the wheel. Installed metadata reported 3.76.0. pip check passed. Django setup, DRF views, group resolution, chat and completion imports, dispatch_check signature and default-off behavior passed without an app deployment.
+
+Commands from webapps, with the existing test venv first on PATH for test evidence
+
+- python -I "C:/Users/Micha Bigler/Documents/webapps/.claude/scripts/tests.py" --repo django-core-micha --scope backend --wo DCM-CHAT-44 --full shared-core
+- python -I "C:/Users/Micha Bigler/Documents/webapps/.claude/scripts/tests.py" --repo django-core-micha --scope backend --select src/django_core_micha/assistant/tests/test_group_only_chat.py --select src/django_core_micha/assistant/tests/test_completion.py --select src/django_core_micha/billing/tests/test_effective_usage.py --select tests/test_ai_policy.py --select src/django_core_micha/assistant/tests/test_lookup_authorization.py --select src/django_core_micha/assistant/tests/test_group_authority.py --wo DCM-CHAT-44
+- python -I "C:/Users/Micha Bigler/Documents/webapps/.claude/scripts/acceptance.py" --repo django-core-micha --wo DCM-CHAT-44
+- gh run watch 49416067371 -R bigler-webapps/django-core-micha --exit-status --interval 30
+- python -I .claude/scratch/DCM-CHAT-44-verify.py 3.76.0 214ba29
+- python -I -m venv .claude/scratch/DCM-CHAT-44-install
+- .claude/scratch/DCM-CHAT-44-install/Scripts/python.exe -I -m pip --isolated install -q --disable-pip-version-check --no-cache-dir --index-url https://pypi.org/simple --report .claude/scratch/DCM-CHAT-44-install/report.json django-core-micha==3.76.0
+- .claude/scratch/DCM-CHAT-44-install/Scripts/python.exe -I -m pip --isolated check
+- .claude/scratch/DCM-CHAT-44-install/Scripts/python.exe -I .claude/scratch/DCM-CHAT-44-installed.py
+
+Self-check after publication covers release evidence and the register only. No app pins, activation or production changes.
