@@ -190,6 +190,12 @@ The operator deferred implementation. Keep this WO planned and wait for an expli
 
 ## Completion
 
+### Team beneficiary clarification, 2026-12-15
+
+Accepted the documentation amendment against the published implementation. In `published_checkout.py`, payer 42 with verified administration rights sends payer_ref "42" and the selected team UUID. With context neither supplied nor required, both IDs are "42" and the beneficiary type remains team. Missing required context, invalid context or insufficient authority stops checkout before provider contact. In `payment_delivery.py`, the stored attempt supplies user_id and team_uuid. A different beneficiary fails validation even after a membership change.
+
+Implementation used codex/gpt-6.1-terra medium. Gate #1 at dc92246 authorized round 7 for this amendment. Independent review of docs/design/billing.md used codex/gpt-6.1-terra · lenses: requirements, engineering, tests, sec_review · 0 raised · 0 accepted · worst accepted: none. Self-check covered both synthetic payloads and refusal. Prior acceptance criteria and evidence remain unchanged. No runtime tests rerun for this documentation-only change. No release, pin or activation. Part B: accurate.
+
 ### Withdrawal refusal follow-up, 2026-12-14
 
 Only coded 409/422 refusals stop retries. Both withdrawal responses and contract summaries expose refusal. The operator command preserves receipt and history across corrections. For an ordinary refund to settle a withdrawal, BCO must echo the relevant request key in withdrawal_ref and match the payment, currency and amount. Coordinate this v1 field with BCO-AI-6. No release changes.

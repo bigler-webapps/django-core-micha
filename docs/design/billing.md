@@ -370,7 +370,15 @@ Cancellation at term end preserves paid windows. Confirmed entitlement-ending re
 
 ## Central payments contract v1
 
-Published team packages use a `team` beneficiary whose ID is the payer's local user ID. A confirmed payment creates a separate team package and its own token account using the accepted catalogue terms; refunds and withdrawals reverse only that package's credit. Personal subscriptions and purchased personal tokens remain separate.
+For a published team package, `payer_ref` identifies the authenticated local payer. If team context is supplied or required, checkout verifies the context and the payer's team administration authority, and the `team` beneficiary ID is the verified team UUID. Missing required context, invalid context, or missing administration authority refuses checkout before any provider request. Only when no team context is supplied or required does the `team` beneficiary ID use the payer's local user ID. A confirmed payment creates a separate team package and its own token account using the accepted catalogue terms; refunds and withdrawals reverse only that package's credit. Personal subscriptions and purchased personal tokens remain separate.
+
+Synthetic examples (IDs are illustrative):
+
+- Verified team context: payer `42` administers team `123e4567-e89b-12d3-a456-426614174000`; checkout sends `"payer_ref":"42"` and `"beneficiary":{"type":"team","id":"123e4567-e89b-12d3-a456-426614174000"}`.
+- No supplied or required team context: payer `42` sends `"payer_ref":"42"` and `"beneficiary":{"type":"team","id":"42"}`.
+- Required context is missing, invalid, or lacks administration authority: checkout is refused before a provider request; it does not fall back to payer `42` as beneficiary.
+
+Delivery must match the original stored payer and beneficiary: the verified team UUID for a team-bound attempt, or the payer ID for an attempt without team context. A later membership change never redirects credit to another beneficiary.
 
 A published catalogue uses BCO exclusively. Configure `BCO_PAYMENTS_URL`, a billing-scoped `BCO_PAYMENTS_TOKEN`, and `BCO_PAYMENTS_ENVIRONMENT` (`production`, `staging`, `local`, or `test`) for each enrolled app and environment. HTTP is allowed only in local or test environments for loopback, localhost, .localhost, .test or single-label service hosts; all other hosts require TLS. Rotate or revoke a compromised token at BCO, provision its replacement through the normal secrets workflow, and do not fall back to an app Stripe key. BCO must reject revoked credentials and wrong app or environment bindings. The client sends bearer authentication and `X-BCO-App` and `X-BCO-Environment` headers, does not follow redirects, and uses a bounded timeout.
 
