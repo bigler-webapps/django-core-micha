@@ -42,6 +42,7 @@ Accepted findings of a closing review pass that were deliberately not fixed. One
 | 2026-12-14 | DCM-CHAT-39 | test_group_chat_summary.py | Add a negative case for a derived declaration returning different text. | defect |
 | 2026-12-14 | DCM-CHAT-39 | test_group_chat_summary.py | Exercise chat rebinding inside the final CLI authorization callback for a derived call. Rebinding before dispatch and revocation inside the regular CLI callback are covered separately. | defect |
 | 2026-12-14 | DCM-CHAT-39 | test_policy_operator_route_v2.py | Pin rejection of disabled and ineligible CLI source configuration separately. | defect |
+| 2026-12-15 | DCM-CHAT-44 | group_authority.py | Local Operator attestation is Boolean. A withdrawal denies access while in force, but after reinstatement an old selector can match again if policy and rule revisions did not change. A durable local attestation revision would distinguish these grants. | defect |
 
 ## Resolved
 

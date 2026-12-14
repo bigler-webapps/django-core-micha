@@ -2,6 +2,8 @@
 
 ## A. Envelope
 
+Release amendment, 2026-12-14. Supersede the release exclusion below for django-core-micha 3.76.0 only. Compare the complete delta with published 3.75.0 and rule out version collisions. Update package metadata and changelog, review the release, rerun the shared-core gate and both criteria, then publish through the regular main workflow. Verify both archives, checksums, contents, compatibility and a fresh installation before closing. No app pins, activation or production operations.
+
 ## Goal and expected outcome
 
 MAANA-AI-7 needs trusted model selection before billing cutover. In 3.72.0 a feature mapper enables both group resolution and managed usage checks. An empty mapper can deny existing workloads. A server may opt into group selection alone for ordinary API chat and completion. Metering, existing plans and purchase eligibility must stay unchanged.
@@ -90,6 +92,8 @@ After Gate #1 follow orchestrate-codex with independent security and general rev
 
 ## Gate record
 
+2026-12-14 — Operator approved the release amendment under WS-GOV-94 (BCO coordination 01a27611-4c49-7390-baa4-22ba243ca1c5, answer to call_1608ecbea02e4b8eadc904f02da3b7cf). Publish and verify DCM 3.76.0. This supersedes the publication hold only for this version. No app pins, activation or production changes.
+
 Gate #1 approved by the operator 2026-12-14 (BCO coordination 01a27611-4c49-7390-baa4-22ba243ca1c5, reply to call_19582f3b3ffa480897009e3229f2ac48). Approved scope 18609f3. Core implementation may run alongside BCO-AI-4. No package publication, release bump or activation. Release, live operations and promotion remain separate.
 
 2026-12-14 — The operator requested preparation only in BCO coordination 01a27611-4c49-7390-baa4-22ba243ca1c5, reply to call_bb81971882ab46ff8d36986eb4d206fc. Gate #1 pending for this scope. Release, activation and promotion require separate decisions.
@@ -102,10 +106,16 @@ Acceptance (local-stack, ; derived cause: none)
 
 | ID | Type | Status | Run time | Evidence | Reason |
 |---|---|---|---|---|---|
-| DCM-CHAT-44-T1 | T | pass | 2026-12-14 23:56 | .claude/scratch/acceptance-DCM-CHAT-44 @c68fd12+1b8506b7; scope backend, 69 tests, batched x2; shared batch wall 16.08s; reported test time 13.20s; files/classes: src.django_core_micha.assistant.tests.test_completion 1.43s, src.django_core_micha.assistant.tests.test_managed_policy 3.48s, src.django_core_micha.billing.tests.test_effective_usage 1.95s, tests.test_ai_policy 6.34s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup |  |
-| DCM-CHAT-44-T2 | T | pass | 2026-12-14 23:56 | .claude/scratch/acceptance-DCM-CHAT-44 @c68fd12+1b8506b7; scope backend, 35 tests, batched x2; shared batch wall 16.08s; reported test time 13.20s; files/classes: src.django_core_micha.assistant.tests.test_completion 1.43s, src.django_core_micha.assistant.tests.test_managed_policy 3.48s, src.django_core_micha.billing.tests.test_effective_usage 1.95s, tests.test_ai_policy 6.34s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup |  |
+| DCM-CHAT-44-T1 | T | pass | 2026-12-15 00:06 | .claude/scratch/acceptance-DCM-CHAT-44 @8666a1a+2c942cd4; scope backend, 69 tests, batched x2; shared batch wall 17.07s; reported test time 13.53s; files/classes: src.django_core_micha.assistant.tests.test_completion 1.00s, src.django_core_micha.assistant.tests.test_managed_policy 2.99s, src.django_core_micha.billing.tests.test_effective_usage 1.70s, tests.test_ai_policy 7.83s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup |  |
+| DCM-CHAT-44-T2 | T | pass | 2026-12-15 00:06 | .claude/scratch/acceptance-DCM-CHAT-44 @8666a1a+2c942cd4; scope backend, 35 tests, batched x2; shared batch wall 17.07s; reported test time 13.53s; files/classes: src.django_core_micha.assistant.tests.test_completion 1.00s, src.django_core_micha.assistant.tests.test_managed_policy 2.99s, src.django_core_micha.billing.tests.test_effective_usage 1.70s, tests.test_ai_policy 7.83s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup |  |
 <!-- acceptance:end -->
-Local implementation and acceptance complete. Push held under the no-publication condition. The main workflow watches source paths and publishes on a failed PyPI version lookup. No version, pin, activation or deployment changes.
+Local implementation and acceptance complete. The initial publication hold was superseded by the named 3.76.0 approval above.
+
+Release preflight compared both PyPI 3.75.0 archives with 4f46a26. All 659 package files matched in each distribution. Both published SHA-256 values and the wheel RECORD matched. No 3.76.0 existed. The entire subsequent delta contained only this WO and the DCM-NOTIF-35 register closure. Round 3 covers the approved release amendment and the complete package delta from 3.75.0.
+
+Release review and self-check, 2026-12-15. codex/gpt-6.1-terra · lenses: requirements, engineering, tests, sec_review · rounds 1–3 (round 3: approved 3.76.0 release amendment) · 9 raised · 9 accepted · worst accepted: defect · 8 fixed · 1 carried. The independent security and engineering lenses reported no findings. The requirements lens identified one non-blocking limitation recorded in work-orders/carried.md. Boolean local Operator attestation denies use during withdrawal but cannot distinguish reinstatement with otherwise identical authority. The tests lens requested coverage of expired and revoked privileged rules. The inspected test-only additions assert fallback and both revision changes. The historical unparameterized repair test ID now exercises actual revocation alongside the renamed revision and session cases. No runtime or dependency changes after review.
+
+Release gate: tests.py --scope backend --full shared-core ran 3717 tests with zero failures and three skips. Its historical list required the original repair ID. The subsequent affected run covered 109 tests including all repair cases, 3722 historical entries green including previous parameter names. Logs: tests-django-core-micha-20261214-235844 and tests-django-core-micha-20261215-000553. Both acceptance criteria passed on the corrected tree. The two earlier local commits 858ad33 and 8666a1a belong to this order.
 
 BCO-AI-5 and MAANA-AI-7 contract
 - DCM_AI_POLICY_GROUP_ONLY defaults off. After authenticated import a consumer may resolve API choices using current local group and account snapshots without a feature mapper. Local Operator attestation requires explicit cost limits. Existing usage adapters and managed billing denials remain mandatory.

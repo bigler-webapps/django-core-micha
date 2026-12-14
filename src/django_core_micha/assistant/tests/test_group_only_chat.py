@@ -76,8 +76,20 @@ def test_group_only_revision_requires_fresh_choice(group_only):
     assert len(f.client.requests) == 1
 
 
+def test_group_only_rechecks_grant_before_repair(group_only, monkeypatch):
+    f = group_only
+    choice = _choice(_public_choices(f)[0])
+    def revoke(*_):
+        revise(f, revoked=True)
+        return AfterTurnResult(repair='retry')
+    monkeypatch.setattr(turns, 'process_after_turn', revoke)
+    with pytest.raises(DriverError):
+        async_to_sync(turns.run_turn)(f.chat, f.user, 'synthetic', emit, selection=choice)
+    assert len(f.client.requests) == 1
+
+
 @pytest.mark.parametrize('change', ['grant', 'session'])
-def test_group_only_rechecks_grant_before_repair(group_only, monkeypatch, change):
+def test_group_only_rechecks_revision_and_session_before_repair(group_only, monkeypatch, change):
     f = group_only
     choice = _choice(_public_choices(f)[0])
     from unittest.mock import AsyncMock

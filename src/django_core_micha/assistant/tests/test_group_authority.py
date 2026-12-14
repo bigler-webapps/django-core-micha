@@ -55,6 +55,25 @@ def test_authority_rules_and_stale_binding(settings, django_user_model):
     assert get() is None
 
 
+@pytest.mark.parametrize('revoked', [False, True])
+def test_privileged_rule_fallback_tracks_both_rules(settings, django_user_model, revoked):
+    settings.DCM_BILLING_APP = 'app'
+    user = django_user_model.objects.create_user(username='fallback')
+    store('account', str(user.pk), {'group': 'privileged'})
+    store('group', 'user', {})
+    expired = (timezone.now() - timedelta(days=1)).isoformat()
+    payload = {} if revoked else {'plan': 'free', 'expires_at': expired}
+    store('group', 'privileged', payload, revoked=revoked)
+    first = resolve_group_authority(app='app', user=user)
+    assert first[0] == 'user'
+    store('group', 'privileged', payload, revision=2, revoked=revoked)
+    second = resolve_group_authority(app='app', user=user)
+    assert second[0] == 'user' and second[1] != first[1]
+    store('group', 'user', {}, revision=2)
+    third = resolve_group_authority(app='app', user=user)
+    assert third[0] == 'user' and third[1] != second[1]
+
+
 def test_operator_requires_local_attestation_and_valid_limits(settings, django_user_model):
     settings.DCM_BILLING_APP = 'app'
     user = django_user_model.objects.create_user(username='operator')

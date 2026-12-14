@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.76.0
+
+- Apps can opt into managed API chat and completion choices with `DCM_AI_POLICY_GROUP_ONLY` independently of billing activation. The setting defaults to off. Choices expire when the relevant group authority changes. Existing usage limits and purchase permissions still apply.
+- Managed API completion rechecks authorization before provider requests. Group-only completion requires a current consent callback and matching workload protection.
+
 ## 3.75.0
 
 - Notification types can declare complete email presentation variants selected by the event body key.
