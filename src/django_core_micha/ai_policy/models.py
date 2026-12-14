@@ -15,6 +15,7 @@ class AIModelPolicy(models.Model):
     families = models.JSONField(default=list, blank=True)
     verified_execution = models.JSONField(default=list, blank=True)
     operator_route = models.JSONField(null=True, default=None, blank=True)
+    access = models.JSONField(null=True, default=None, blank=True)
     acknowledgement_binding = models.JSONField(null=True, default=None, blank=True)
     default_provider = models.CharField(max_length=16, blank=True, default="")
     default_family = models.CharField(max_length=16, blank=True, default="")

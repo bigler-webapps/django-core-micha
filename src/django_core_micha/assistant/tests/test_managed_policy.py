@@ -119,3 +119,115 @@ def test_revocation_before_provider_dispatch_prevents_queued_source_call(managed
         async_to_sync(turns.run_turn)(chat, user, "synthetic", AsyncMock())
     make_driver.assert_not_called()
     assert chat.turns.get().error_code == "unavailable"
+
+
+def test_group_catalogue_binds_actor_project_revision_and_current_capability(monkeypatch):
+    from types import SimpleNamespace
+    from django_core_micha.ai_policy import group_selection
+    from django_core_micha.assistant.masking_modes import MaskingCapability, WorkloadMasking
+
+    user = get_user_model().objects.create_user(username="selection-actor")
+    other = get_user_model().objects.create_user(username="other-selection-actor")
+    family = {"provider": "openai", "family": "sol", "source_id": "paid",
+              "model_id": "synthetic", "capabilities": ["chat"], "efforts": ["low"]}
+    group = {"allowed": {"paid": ["synthetic"]},
+             "standard": {"source_id": "paid", "model_id": "synthetic"},
+             "masking": {"paid": {"route": "openai_api", "mode": "standard"}},
+             "families": [family], "verified_execution": [], "claude_subscription": False}
+    state = SimpleNamespace(pk=1, app_id="synthetic-app", environment="staging", revision=5,
+                            access={"user": group, "operator": group})
+    billing = SimpleNamespace(group="user")
+    monkeypatch.setattr(group_selection, "current_policy", lambda: state)
+    monkeypatch.setattr("django_core_micha.billing.effective.resolve_effective_billing", lambda **_: billing)
+    monkeypatch.setattr("django_core_micha.ai_policy.resolver.source_available", lambda row: True)
+    monkeypatch.setattr(group_selection, "source_available", lambda row: True)
+    capability = MaskingCapability(1, "synthetic-app", "staging", {"chat": WorkloadMasking(ready=True)})
+    with override_settings(DCM_AI_POLICY_ENABLED=True, DCM_AI_POLICY_APP_ID="synthetic-app",
+            DCM_BILLING_APP="synthetic-app", DCM_AI_POLICY_ENVIRONMENT="staging",
+            DCM_AI_POLICY_SOURCES={"paid": {"driver": "openai_api"}},
+            DCM_ASSISTANT_SCOPE_PERMISSION=lambda user, scope: scope in ("one", "two"),
+            DCM_ASSISTANT_MASKING_CONTRACT="modes", DCM_ASSISTANT_MASKING_CAPABILITY=capability):
+        issue = lambda project: group_selection.group_entries(user, project=project, refresh=False)
+        rows = issue("one")
+        assert len(rows) == 1 and rows[0]["is_default"]
+        key = rows[0]["entry_id"]
+        assert key != "openai:sol" and issue("two")[0]["entry_id"] != key
+        assert group_selection.resolve_group_selection(user, project="one", entry=key,
+            revision=5, effort="low", refresh=False)["source_id"] == "paid"
+        for kwargs in ({"project": "two", "entry": key, "revision": 5},
+                       {"project": "one", "entry": "openai:sol", "revision": 5},
+                       {"project": "one", "entry": key, "revision": 4},
+                       {"project": "one", "entry": key, "revision": 5, "effort": "high"}):
+            with pytest.raises(ValueError, match="invalid_selection"):
+                group_selection.resolve_group_selection(user, refresh=False, **kwargs)
+        with pytest.raises(ValueError, match="invalid_selection"):
+            group_selection.resolve_group_selection(other, project="one", entry=key, revision=5, refresh=False)
+        billing.group = "operator"
+        assert issue("one")[0]["entry_id"] != key
+        state.revision = 6
+        with pytest.raises(ValueError, match="invalid_selection"):
+            group_selection.resolve_group_selection(user, project="one", entry=key, revision=5, refresh=False)
+        with override_settings(DCM_ASSISTANT_MASKING_CAPABILITY=None):
+            assert issue("one") == []
+
+
+def test_group_catalogue_separates_funding_routes_and_rechecks_grant(monkeypatch):
+    from types import SimpleNamespace
+    from django_core_micha.ai_policy import group_selection
+    from django_core_micha.assistant.masking_modes import MaskingCapability, WorkloadMasking
+
+    user = get_user_model().objects.create_user(username="route-actor")
+    family = {"provider": "claude", "family": "sonnet", "source_id": "api",
+              "model_id": "synthetic", "capabilities": ["chat"], "efforts": ["low"]}
+    group = {"allowed": {"api": ["synthetic"]},
+             "standard": {"source_id": "api", "model_id": "synthetic"},
+             "masking": {"api": {"route": "anthropic_api", "mode": "standard"},
+                         "cli": {"route": "claude_subscription", "mode": "standard"}},
+             "families": [family], "verified_execution": [], "claude_subscription": False}
+    state = SimpleNamespace(pk=1, app_id="app", environment="staging", revision=9,
+                            access={"operator": group})
+    chat = SimpleNamespace(scope="project", owner_id=user.pk)
+    cli = {"provider": "claude", "family": "sonnet", "source_id": "cli", "driver": "claude_cli",
+           "model": "synthetic-cli", "capabilities": ["chat"], "efforts": ["low"]}
+    grant = SimpleNamespace(revision="9")
+    monkeypatch.setattr(group_selection, "current_policy", lambda: state)
+    monkeypatch.setattr("django_core_micha.billing.effective.resolve_effective_billing",
+                        lambda **_: SimpleNamespace(group="operator"))
+    monkeypatch.setattr("django_core_micha.ai_policy.resolver.source_available", lambda row: True)
+    monkeypatch.setattr(group_selection, "source_available", lambda row: True)
+    monkeypatch.setattr("django_core_micha.assistant.operator_route.operator_resolution",
+                        lambda *args, **kwargs: (SimpleNamespace(driver="claude_cli", row=cli), grant))
+    monkeypatch.setattr("django_core_micha.assistant.subscription_route.check_subscription_evidence",
+                        lambda *args: "grant-1")
+    capability = MaskingCapability(1, "app", "staging", {"chat": WorkloadMasking(
+        ready=True, routes=("anthropic_api", "claude_cli"), subscription_support=1)})
+    with override_settings(DCM_AI_POLICY_ENABLED=True, DCM_AI_POLICY_APP_ID="app", DCM_BILLING_APP="app",
+            DCM_AI_POLICY_ENVIRONMENT="staging", DCM_AI_POLICY_SOURCES={
+                "api": {"driver": "anthropic_api"}, "cli": {"driver": "claude_cli"}},
+            DCM_ASSISTANT_SCOPE_PERMISSION=lambda *_: True, DCM_ASSISTANT_MASKING_CONTRACT="modes",
+            DCM_ASSISTANT_MASKING_CAPABILITY=capability):
+        rows = group_selection.group_entries(user, project="project", chat=chat, refresh=False)
+        assert {row["route_label"] for row in rows} == {"Anthropic API", "Claude-Abo"}
+        api, subscription = (next(row for row in rows if row["source_id"] == source)
+                             for source in ("api", "cli"))
+        assert api["entry_id"] != subscription["entry_id"]
+        monkeypatch.setattr("django_core_micha.assistant.operator_route.operator_resolution",
+                            lambda *args, **kwargs: (None, None))
+        with pytest.raises(ValueError, match="invalid_selection"):
+            group_selection.resolve_group_selection(user, project="project", chat=chat,
+                entry=subscription["entry_id"], revision=9, refresh=False)
+        assert group_selection.resolve_group_selection(user, project="project", chat=chat,
+            entry=api["entry_id"], revision=9, refresh=False)["driver"] == "anthropic_api"
+
+
+def test_credentialless_cli_availability_requires_local_binary(monkeypatch, settings):
+    from django_core_micha.ai_policy import resolver
+    settings.DCM_AI_POLICY_ENABLED = True
+    settings.DCM_AI_POLICY_SOURCES = {"cli": {"driver": "claude_cli"}}
+    monkeypatch.setattr(resolver, "which", lambda name: "/synthetic/claude")
+    row = {"source_id": "cli", "driver": "claude_cli"}
+    assert not resolver.source_available(row)
+    row["grant_revision"] = "7"
+    assert resolver.source_available(row)
+    monkeypatch.setattr(resolver, "which", lambda name: None)
+    assert not resolver.source_available(row)

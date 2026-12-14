@@ -22,6 +22,7 @@ from .pagination import InvalidCursor, decode_cursor, encode_cursor
 from .turns import delete_session, reconcile_interrupted, turn_payload
 from django_core_micha.ai_policy.policy import current_policy, policy_enabled
 from django_core_micha.ai_policy.resolver import family_identity_for_route
+from . import group_chat_selection as group_selection
 
 def _chat(user, chat_id):
     try: chat = AssistantChat.objects.get(pk=chat_id)
@@ -32,12 +33,12 @@ def _chat(user, chat_id):
 
 def _iso(value): return value.isoformat() if value else None
 def payload(chat):
-    if policy_enabled():
+    if policy_enabled() or chat.selected_entry_id:
         choice = _selection(chat)
         result = {"id":str(chat.pk),"scope":chat.scope,"title":chat.title,"title_source":chat.title_source,
             "archived_at":_iso(chat.archived_at),"effort":chat.selected_effort,"selection":choice,
             "created_at":_iso(chat.created_at),"updated_at":_iso(chat.updated_at)}
-        if choice:
+        if choice and "provider" in choice:
             result.update({"provider": choice["provider"], "family": choice["family"]})
         return result
     return {"id":str(chat.pk),"scope":chat.scope,"title":chat.title,"title_source":chat.title_source,
@@ -46,6 +47,11 @@ def payload(chat):
         "effort":chat.selected_effort,"selection":_selection(chat),"created_at":_iso(chat.created_at),"updated_at":_iso(chat.updated_at)}
 
 def _selection(chat):
+    if chat.selected_entry_id:
+        return {"entry": chat.selected_entry_id, "policy_revision": chat.selected_policy_revision,
+                "effort": chat.selected_effort}
+    if group_selection.active():
+        return None
     if current_family_policy():
         provider, family = chat.selected_provider, chat.selected_family
         if not provider or not family:
@@ -114,6 +120,18 @@ def _shape(request,rows,context_tokens):
 class CatalogueView(APIView):
     permission_classes=[IsAuthenticated]
     def get(self,request):
+        if group_selection.active():
+            chat_id = request.query_params.get("chat")
+            chat = _chat(request.user, chat_id) if chat_id else None
+            scope = chat.scope if chat else request.query_params.get("scope", "")
+            if not can_access_scope(request.user, scope): return _problem("not_found", 404)
+            rows = group_selection.group_entries(request.user, project=scope, chat=chat)
+            default = next((r for r in rows if r.get("is_default")), None)
+            choice = ({"entry": default["entry_id"], "policy_revision": default["policy_revision"],
+                       "effort": default["efforts"][0]} if default and chat is None else None)
+            state = current_policy()
+            return _no_store(Response({"default": choice, "entries": [group_selection.public(r) for r in rows],
+                                       "policy": {"revision": state.revision if state else None}}))
         rows=usable_entries(request.user)
         row=default_entry(request.user)
         chat_id=request.query_params.get("chat")
@@ -286,6 +304,26 @@ class ChatListCreateView(APIView):
         nxt=encode_cursor({"updated_at":rows[-1].updated_at.isoformat(),"id":str(rows[-1].pk)},context) if more and rows else None
         return Response({"results":[payload(x) for x in rows],"next":nxt,"has_more":more})
     def post(self,request):
+        if group_selection.active():
+            body = request.data if isinstance(request.data, dict) else {}
+            if set(body) - {"title", "scope", "selection"}: return _problem("invalid_request")
+            scope, title = body.get("scope", ""), body.get("title", "New chat")
+            if not isinstance(scope, str) or len(scope) > 255 or not can_access_scope(request.user, scope): return _problem("access_lost", 403)
+            if not isinstance(title, str) or not title.strip() or len(title) > 200: return _problem("invalid_title")
+            try:
+                if "selection" in body:
+                    row, effort = group_selection.choose(request.user, scope, body["selection"])
+                else:
+                    rows = group_selection.group_entries(request.user, project=scope)
+                    defaults = [r for r in rows if r.get("is_default")]
+                    if len(defaults) != 1: raise ValueError("invalid_selection")
+                    row, effort = defaults[0], defaults[0]["efforts"][0]
+            except ValueError: return _problem("invalid_selection")
+            chat = AssistantChat(owner=request.user, scope=scope, title=title.strip(),
+                                 title_source="user" if "title" in body else "automatic")
+            group_selection.bind(chat, row, effort)
+            chat.save()
+            return Response(payload(chat), status=status.HTTP_201_CREATED)
         if policy_enabled() and not current_family_policy(): return _problem("not_configured",503)
         body=request.data if isinstance(request.data,dict) else {}
         if current_family_policy():
@@ -354,6 +392,21 @@ class ChatDetailView(APIView):
         if chat is None or not can_view_chat(request.user, chat): raise Http404
         reconcile_interrupted(chat)
         body=request.data if isinstance(request.data,dict) else {}
+        if group_selection.active() or chat.selected_entry_id:
+            if not body or set(body) - {"title", "archived", "selection"}: return _problem("invalid_request")
+            if chat.archived_at and body.get("archived") is not False: return _problem("archived",409)
+            if "title" in body:
+                title = body["title"]
+                if not isinstance(title, str) or not title.strip() or len(title) > 200: return _problem("invalid_title")
+                chat.title, chat.title_source = title.strip(), "user"
+            if "archived" in body:
+                if type(body["archived"]) is not bool: return _problem("invalid_request")
+                chat.archived_at = timezone.now() if body["archived"] else None
+            if "selection" in body:
+                try: row, effort = group_selection.choose(request.user, chat.scope, body["selection"], chat)
+                except ValueError: return _problem("invalid_selection")
+                group_selection.bind(chat, row, effort)
+            chat.save(); return Response(payload(chat))
         if policy_enabled() and not current_family_policy(): return _problem("not_configured",503)
         if chat.archived_at and body.get("archived") is not False: return _problem("archived",409)
         if current_family_policy():

@@ -150,3 +150,17 @@ def masking_capability_report(workload, route):
     if route == SUBSCRIPTION_ROUTE:
         result["grant_required"] = True  # the report shape of every other route is unchanged
     return result
+
+
+def scoped_masking_capabilities():
+    """Report verified local workload and route support without app-owned rules.
+
+    Readiness is evaluated anew for each route. This is a technical report,
+    not evidence that a particular user has a subscription grant.
+    """
+    app = getattr(settings, "DCM_AI_POLICY_APP_ID", None)
+    environment = getattr(settings, "DCM_AI_POLICY_ENVIRONMENT", None)
+    reports = [masking_capability_report(workload, route)
+               for workload, routes in WORKLOAD_ROUTES.items() for route in routes]
+    return {"schema": CAPABILITY_SCHEMA, "app_id": app, "environment": environment,
+            "workloads": reports}

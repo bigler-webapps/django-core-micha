@@ -58,10 +58,12 @@ def source_available(row):
     if not policy_enabled():
         return True
     config = source_config(source_id(row)) or {}
+    driver = row.get("driver")
+    if driver == "claude_cli" and row.get("grant_revision"):
+        return bool(which("claude"))
     setting_name = credential_setting(config)
     if not setting_name or not getattr(settings, setting_name, ""):
         return False
-    driver = row.get("driver")
     if driver == "claude_cli":
         return bool(which("claude"))
     library = {"openai_api": "openai", "anthropic_api": "anthropic"}.get(driver)
@@ -189,6 +191,10 @@ def local_rows(rows, user=None, *, refresh=True, workload=None):
             pass
     state = current_policy()
     if not state:
+        return []
+    # Access v1 requires a project-bound selection. Legacy callers cannot safely
+    # consume group modes or distinguish funding routes.
+    if state.access:
         return []
     if state.families:
         return _family_policy_rows(rows, user, state, workload)

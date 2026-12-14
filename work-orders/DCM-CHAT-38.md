@@ -128,4 +128,25 @@ Gate #1 approved by the operator 2026-12-14 (BCO Expertenchat: "Gate #1 für CHA
 
 ## Completion
 
-No implementation or acceptance evidence yet.
+
+<!-- acceptance:begin -->
+Acceptance (local-stack, ; derived cause: none)
+
+| ID | Type | Status | Run time | Evidence | Reason |
+|---|---|---|---|---|---|
+| DCM-CHAT-38-T1 | T | pass | 2026-12-14 17:20 | .claude/scratch/acceptance-DCM-CHAT-38 @c523067+f2c1fd4d; scope backend, 163 tests; wall 18.31s; reported test time 14.37s; files/classes: src.django_core_micha.assistant.tests.test_managed_policy 14.37s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup; wall 43.16s; reported test time 20.08s; files/classes: src.django_core_micha.assistant.tests.test_chat_masking_modes 20.08s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup; wall 64.07s; reported test time 14.12s; files/classes: src.django_core_micha.assistant.tests.test_chat_field_selection 14.12s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup; wall 76.08s; reported test time 8.32s; files/classes: tests.test_policy_independent_masking 8.32s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup; wall 87.14s; reported test time 8.36s; files/classes: tests.test_ai_policy 8.36s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup; wall 89.89s; reported test time 0.16s; files/classes: tests.test_masking_field_selection 0.16s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup; wall 100.32s; reported test time 7.00s; files/classes: src.django_core_micha.assistant.tests.test_chat_selection_boundaries 7.00s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup |  |
+<!-- acceptance:end -->
+2026-12-14. Persisted BCO Access v1 and bound chat and turn selections to the current trusted scope, revision, funding route and protection. Two additive migrations. DCM exposes scoped technical capability locally for later BCO consumption. No activation, release or pins.
+
+Part B: errors: Orchestrator found missing producer reference (BCO-AI-1 docs/api-contract.md, current draft), billing/effective.py, models, migrations, views, turns and completion integration. The mapping understated the dispatch surface. The worker stopped before edits until the contract and additive storage scope were clarified.
+
+RAN: codex/gpt-6.1-terra effort medium level medium
+STEP-DOWN: implementation -> level medium: codex/gpt-6.1-terra effort medium
+RAN: codex/gpt-6.1-terra effort high level high
+STEP-DOWN: implementation -> level high: codex/gpt-6.1-terra effort high
+STEP-DOWN: fix_defect -> level high: codex/gpt-6.1-terra effort high
+Raised effort and split dispatch for coupled authorization, migration, masking and retry risks. Claude writing roles skipped for unverified hooks. No provider fallback. All reported open paths were this order's edits.
+
+Two independent rounds. codex/gpt-6.1-terra ran envelope, regression, tests and sec_review, codex/gpt-6-luna ran duplication. 16 raised, 11 accepted after deduplication, worst accepted defect. Both rounds' system-text objection conflicts with the explicit PRIV-14 trusted system exemption in test_context_completion_refuses_a_plain_text_prompt_and_accepts_a_declared_one. Access v1 requires a valid group standard and a nonempty legacy intersection, so empty grants remain invalid. Security and duplication clear. Fixed workload selection, scoped CLI availability and coverage for actor, subscription, REST, socket and completion paths. One repeated long-chat limitation in carried.md. A chat ID cannot authorize a summary completion.
+
+Orchestrator checked scope, public fields, credential handling, group grants, stale selections and denial paths. Corrected the migration app label and limited credentialless CLI to the granted path before closing review. Small closing corrections inspected against that review moved the existing active import before its conditional and extended the CLI and repair assertions to cover missing grants and extraction. No grant checks changed after review. Affected tests.py gate passed across c523067+c9a3ef10 and c523067+f2fa4d68 including assistant, security, WebSocket inventories and permission tests. Final affected rerun 79 green. T1 rerun passed as recorded above.

@@ -38,16 +38,18 @@ class ValidatedPolicy:
     default_provider: str
     default_family: str
     operator_route: dict | None
+    access: dict | None
 
     def as_dict(self):
         return {"app_id": self.app_id, "environment": self.environment, "revision": self.revision,
                 "allowed": self.allowed, "standard": {"source_id": self.standard_source_id,
                 "model_id": self.standard_model_id}, "families": self.families, "verified_execution": self.verified_execution,
                 "default_family": ({"provider": self.default_provider, "family": self.default_family}
-                                   if self.default_provider else None), "operator_route": self.operator_route}
+                                   if self.default_provider else None), "operator_route": self.operator_route,
+                "access": self.access}
 
 
-def _validate_families(value, allowed):
+def _validate_families(value, allowed, *, allow_same_family=False):
     raw = value.get("families", [])
     default = value.get("default_family")
     if raw == [] and default is None:
@@ -79,7 +81,7 @@ def _validate_families(value, allowed):
                 source_config.get("eligible", True) is False):
             raise PolicyError("invalid_policy")
         identity = (provider, family)
-        if identity in identities:
+        if identity in identities and not allow_same_family:
             raise PolicyError("invalid_policy")
         identities.add(identity)
         current_route = (source_id, model_id)
@@ -233,8 +235,10 @@ def validate_policy(value, *, expected_app_id=None, expected_environment=None):
                 proof["tool_version"] != {"openai_api": "code_interpreter", "anthropic_api": "code_execution_20250825"}.get(proof["driver"])):
             raise PolicyError("invalid_policy")
         seen.add(key)
+    from .access import validate_access
+    access = validate_access(value.get("access"), clean) if "access" in value else None
     return ValidatedPolicy(app_id, environment, revision, clean, source_id, model_id,
-                           families, [dict(item) for item in verification], default_provider, default_family, operator_route)
+                           families, [dict(item) for item in verification], default_provider, default_family, operator_route, access)
 
 
 def policy_enabled():
@@ -273,13 +277,15 @@ def apply_policy(value):
                             "standard_source_id": checked.standard_source_id,
                             "standard_model_id": checked.standard_model_id,
                             "families": checked.families, "verified_execution": checked.verified_execution, "default_provider": checked.default_provider,
-                            "default_family": checked.default_family, "operator_route": checked.operator_route},
+                            "default_family": checked.default_family, "operator_route": checked.operator_route, "access": checked.access},
         )
         if not created:
             if current.app_id != checked.app_id or current.environment != checked.environment:
                 raise PolicyError("policy_target_mismatch")
             if checked.revision < current.revision:
                 return False
+            if current.access is not None and checked.access is None:
+                raise PolicyError("invalid_access_contract")
             if current.operator_route is not None and current.operator_route["route"] is not None and checked.operator_route is None:
                 raise PolicyError("invalid_operator_contract")
             if checked.revision == current.revision:
@@ -287,7 +293,8 @@ def apply_policy(value):
                        "allowed": current.allowed, "standard": {"source_id": current.standard_source_id,
                        "model_id": current.standard_model_id}, "families": current.families, "verified_execution": current.verified_execution,
                        "default_family": ({"provider": current.default_provider, "family": current.default_family}
-                                          if current.default_provider else None), "operator_route": current.operator_route}
+                                          if current.default_provider else None), "operator_route": current.operator_route,
+                       "access": current.access}
                 if old != checked.as_dict():
                     raise PolicyError("conflicting_revision")
                 return False
@@ -297,11 +304,12 @@ def apply_policy(value):
             current.families = checked.families
             current.verified_execution = checked.verified_execution
             current.operator_route = checked.operator_route
+            current.access = checked.access
             current.acknowledgement_binding = None
             current.default_provider, current.default_family = checked.default_provider, checked.default_family
             current.applied_at = timezone.now()
             current.save(update_fields=("app_id", "environment", "revision", "allowed", "standard_source_id",
-                                        "standard_model_id", "families", "verified_execution", "default_provider", "default_family", "operator_route", "acknowledgement_binding", "applied_at"))
+                                        "standard_model_id", "families", "verified_execution", "default_provider", "default_family", "operator_route", "access", "acknowledgement_binding", "applied_at"))
         return True
 
 
@@ -430,6 +438,8 @@ def policy_dict(state=None):
                                if state.default_provider else None)}
     if state.operator_route is not None:
         result["operator_route"] = state.operator_route
+    if state.access is not None:
+        result["access"] = state.access
     return result
 
 

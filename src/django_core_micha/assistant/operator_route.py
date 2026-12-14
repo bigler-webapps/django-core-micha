@@ -66,11 +66,13 @@ def resolve_operator_route(user, grant, effort=None):
     model = family["model_id"] if route["contract_version"] == 1 else route["model_id"]
     row = {"source_id": source, "model": model, "driver": driver,
            "provider": route["provider"], "family": route["family"], "billing": "managed"}
+    if driver == "claude_cli" and getattr(state, "access", None):
+        row["grant_revision"] = grant.revision
     if not family or "chat" not in family["capabilities"] or not source_eligible(user, row) or not source_available(row):
         raise OperatorRouteUnavailable
     setting_name = credential_setting(config)
     credential = getattr(settings, setting_name, "") if isinstance(setting_name, str) else ""
-    if not credential:
+    if not row.get("grant_revision") and not credential:
         raise OperatorRouteUnavailable
     efforts = list(family.get("efforts") or ["medium"])
     if effort is not None and effort not in efforts:

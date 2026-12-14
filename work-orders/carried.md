@@ -39,6 +39,7 @@ Accepted findings of a closing review pass that were deliberately not fixed. One
 | 2026-12-14 | DCM-BILL-19 | test_central_withdrawal_resubmit.py | Exercise correction limits for the amount_paid_cents calculation shape. | defect |
 | 2026-12-14 | DCM-BILL-20 | effective.py | A privilege's personal override, even zero, cannot lower a paid benefit. An uncapped paid CHF limit therefore wins over a finite override. Mandatory caps still bind. Confirm this distinction when configuring the pilot. | defect |
 | 2026-12-14 | DCM-BILL-20 | effective.py | During a privilege the displayed expiry can outlast the required User rule. Access is rechecked and denied when that rule expires. | defect |
+| 2026-12-14 | DCM-CHAT-38 | turns.py | Group-bound chats skip automatic summarization until a separately authorized completion selection is available. Long chats may reach the context limit. | defect |
 
 ## Resolved
 

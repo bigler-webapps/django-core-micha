@@ -59,14 +59,21 @@ def _over_limit(turn, user_id):
     mine = list(active.filter(_by_user(user_id)).values_list("pk", flat=True))
     return (turn.pk in ids and ids.index(turn.pk) >= get_limit("max_concurrent_turns")) or         (turn.pk in mine and mine.index(turn.pk) >= get_limit("max_turns_per_user"))
 
-def _start(chat_id, user_id, message):
-    turn = _create_turn(chat_id, user_id, message)
+def _start(chat_id, user_id, message, selection=None):
+    turn = _create_turn(chat_id, user_id, message, selection)
     if _over_limit(turn, user_id):
         turn.delete()
         raise DriverError("rate_limited")
     return turn
 
 def _select_managed_turn(chat, user):
+    from . import group_chat_selection
+    if group_chat_selection.active() or chat.selected_entry_id:
+        try:
+            return group_chat_selection.resolve(user, chat, chat.selected_entry_id,
+                chat.selected_policy_revision, chat.selected_effort), None
+        except ValueError as exc:
+            raise DriverError("invalid_selection") from exc
     try:
         resolved, grant = operator_resolution(chat, user, effort=chat.selected_effort)
         if resolved is not None:
@@ -106,6 +113,13 @@ def _select_managed_turn(chat, user):
 
 
 def _recheck_managed_turn(turn, user):
+    from . import group_chat_selection
+    if group_chat_selection.active() or turn.selection_id:
+        try:
+            return group_chat_selection.resolve(user, turn.chat, turn.selection_id,
+                turn.policy_revision, turn.effort)
+        except ValueError as exc:
+            raise DriverError("invalid_selection") from exc
     try:
         operator = recheck_operator_turn(turn, user)
         if operator is not None:
@@ -122,7 +136,7 @@ def _recheck_managed_turn(turn, user):
         raise DriverError("unavailable") from exc
 
 
-def _create_turn(chat_id, user_id, message):
+def _create_turn(chat_id, user_id, message, selection=None):
     reconcile_interrupted()
     if policy_enabled():
         try:
@@ -136,6 +150,17 @@ def _create_turn(chat_id, user_id, message):
             if not can_view_chat(user, chat): raise AccessLost()
 
             if chat.archived_at: raise DriverError("archived")
+            from . import group_chat_selection
+            if group_chat_selection.active() or chat.selected_entry_id:
+                try:
+                    row, effort = group_chat_selection.choose(user, chat.scope, selection, chat)
+                except ValueError as exc:
+                    raise DriverError("invalid_selection") from exc
+                group_chat_selection.bind(chat, row, effort)
+                chat.save(update_fields=("selected_entry_id", "selected_policy_revision", "selected_provider",
+                    "selected_family", "selected_driver", "selected_model", "selected_source_id", "selected_effort", "updated_at"))
+            elif selection is not None:
+                raise DriverError("invalid_selection")
             grant = None
             if policy_enabled():
                 resolved, grant = _select_managed_turn(chat, user)
@@ -172,6 +197,7 @@ def _create_turn(chat_id, user_id, message):
                 source_id=chat.selected_source_id if policy_enabled() else "",
                 provider=chat.selected_provider if policy_enabled() else "",
                 family=chat.selected_family if policy_enabled() else "",
+                selection_id=chat.selected_entry_id, policy_revision=chat.selected_policy_revision,
                 operator_route_required=bool(grant and grant.required),
                 heartbeat_at=timezone.now())
     except IntegrityError as exc:
@@ -414,10 +440,11 @@ def _make_driver(name, credential):
         return AnthropicDriver(AsyncAnthropic(api_key=credential))
     raise DriverError("not_configured")
 
-async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None, client_context=None, post_completion=None):
+async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None, client_context=None, post_completion=None, selection=None):
     if not isinstance(message, str) or not message.strip(): raise DriverError("invalid_output")
     if len(message) > get_limit("max_message_length"): raise DriverError("prompt_too_long")
-    start_task = asyncio.create_task(sync_to_async(_start)(chat.pk, user.pk, message))
+    start_args = (chat.pk, user.pk, message) if selection is None else (chat.pk, user.pk, message, selection)
+    start_task = asyncio.create_task(sync_to_async(_start)(*start_args))
     try:
         turn = await asyncio.shield(start_task)
     except asyncio.CancelledError:
@@ -461,7 +488,7 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
             usage["execution_usd_micros"] = max(int(usage.get("execution_usd_micros", 0) or 0),
                                                 execution.reserved_usd_micros)
     try:
-        if policy_enabled():
+        if policy_enabled() or turn.selection_id:
             # A queued turn is authorized by its stable choice at dispatch time.
             resolved = await sync_to_async(_recheck_managed_turn)(turn, user)
             turn.driver, turn.model, turn.effort = resolved.driver, resolved.model, resolved.effort
@@ -469,9 +496,10 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
             await sync_to_async(AssistantTurn.objects.filter(pk=turn.pk).update)(
                 driver=turn.driver, model=turn.model, effort=turn.effort, source_id=turn.source_id,
                 provider=turn.provider, family=turn.family, billing_source=resolved.billing_source)
-            await sync_to_async(AssistantChat.objects.filter(pk=chat.pk).update)(
-                selected_driver=turn.driver, selected_model=turn.model, selected_effort=turn.effort,
-                selected_source_id=turn.source_id, selected_provider=turn.provider, selected_family=turn.family)
+            if not turn.selection_id:
+                await sync_to_async(AssistantChat.objects.filter(pk=chat.pk).update)(
+                    selected_driver=turn.driver, selected_model=turn.model, selected_effort=turn.effort,
+                    selected_source_id=turn.source_id, selected_provider=turn.provider, selected_family=turn.family)
         current = await sync_to_async(AssistantChat.objects.get)(pk=chat.pk)
         title_pending = turn.sequence == 1 and current.title_source == "automatic" and current.title == TITLE_DEFAULT
         # Fail closed even if the server hook itself fails.
@@ -503,6 +531,9 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
             except Exception:
                 protected = True
                 raise DriverError("protected_content_unavailable") from None
+        if turn.selection_id and (contract != resolved.row.get("masking_contract") or
+                (contract == MODES and mode != resolved.row.get("masking_mode"))):
+            raise DriverError("protected_content_unavailable")
         if input_spec is not None:
             protected = True
             if turn.driver not in protectable:
@@ -610,7 +641,7 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
             prompt = await prepare_provider_text(prompt, disclosure)
             if not isinstance(prompt, str):
                 raise DriverError("protected_content_unavailable")
-        new_summary = None if protected else await _summarize_if_needed(current, user, message, turn)
+        new_summary = None if protected or turn.selection_id else await _summarize_if_needed(current, user, message, turn)
         session_discarded = bool(new_summary and turn.driver == "claude_cli" and current.session_reference)
         summary = await sync_to_async(latest_summary)(current)
         summary_text = summary.text if summary else ""
@@ -710,6 +741,11 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
                     session_ok = session_ok and all(await valid_references(current, user, tool_validity_references))
                 if subscription_guard is not None:
                     session_ok = session_ok and await subscription_guard.ok()
+                if turn.selection_id:
+                    latest = await sync_to_async(_recheck_managed_turn)(turn, user)
+                    session_ok = session_ok and (latest.driver, latest.model, latest.source_id,
+                        latest.row.get("masking_contract"), latest.row.get("masking_mode")) == (
+                        turn.driver, turn.model, turn.source_id, contract, resolved.row.get("masking_mode"))
             except Exception:
                 log.exception("Assistant live access check failed")
                 return False
@@ -728,7 +764,7 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
         if not await access_ok():
             access_lost = True
             raise asyncio.CancelledError
-        if policy_enabled():
+        if policy_enabled() or turn.selection_id:
             latest = await sync_to_async(_recheck_managed_turn)(turn, user)
             if latest.driver != turn.driver or (turn.driver == "claude_cli" and latest.source_id != turn.source_id):
                 raise DriverError("unavailable")
@@ -782,7 +818,7 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
         execution_deadline = asyncio.get_running_loop().time() + execution.max_execution_seconds if execution else None
         async def collect_round(call_kwargs):
             nonlocal usage, session_id, saw_init, last_context_tokens, usage_reported, usage_incomplete, usage_rounds
-            if usage_rounds and policy_enabled():
+            if usage_rounds and (policy_enabled() or turn.selection_id):
                 latest = await sync_to_async(_recheck_managed_turn)(turn, user)
                 if latest.driver != turn.driver or latest.source_id != turn.source_id or latest.model != turn.model:
                     raise DriverError("operator_route_unavailable" if turn.operator_route_required else "unavailable")

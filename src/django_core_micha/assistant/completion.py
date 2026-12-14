@@ -17,6 +17,33 @@ from .structured import check_schema, validation_error
 from django_core_micha.ai_policy.policy import policy_enabled
 from django_core_micha.ai_policy.resolver import resolve_workload
 
+
+def _managed_completion(user, project, entry, revision, effort, expected=None, workload="completion"):
+    """Resolve an Access v1 completion from its workload-specific binding."""
+    from django.conf import settings
+    from django_core_micha.ai_policy.group_selection import resolve_group_selection
+    from django_core_micha.ai_policy.resolver import (ResolvedWorkload, credential_setting,
+        source_config, source_label)
+    row = resolve_group_selection(user, project=project, entry=entry, revision=revision,
+                                  effort=effort, workload=workload, rows=entries())
+    if not entry_usable(user, row):
+        raise ValueError("invalid_selection")
+    config = source_config(row["source_id"]) or {}
+    setting = credential_setting(config)
+    credential = getattr(settings, setting, "") if isinstance(setting, str) else ""
+    if config.get("driver") != row["driver"] or (row["driver"] != "claude_cli" and not credential):
+        raise ValueError("invalid_selection")
+    selected = ResolvedWorkload(row=row, source_id=row["source_id"], source_label=source_label(row),
+        driver=row["driver"], model=row["model"], effort=effort or row["efforts"][0],
+        credential=credential, billing_source=str(config.get("billing_source") or "managed"),
+        revision=revision, standard=bool(row.get("is_default")), provider=row["provider"],
+        family=row["family"], capabilities=tuple(row.get("capabilities", ())))
+    if expected is not None and any(getattr(expected, key, None) != getattr(selected, key)
+            for key in ("source_id", "driver", "model", "effort", "revision", "provider", "family",
+                        "credential", "billing_source")):
+        raise ValueError("invalid_selection")
+    return selected
+
 @dataclass(frozen=True)
 class CompletionResult:
     text: str
@@ -26,7 +53,7 @@ class CompletionResult:
 
 async def acomplete(user, *, prompt, system="", entry=None, source=None, driver=None, model=None,
                     provider=None, family=None, effort=None, purpose="completion", response_schema=None,
-                    reference="", resolved=None):
+                    reference="", resolved=None, project=None, policy_revision=None):
     from . import disclosure as disclosure_module
     from .disclosure import ProtectedPayload, contains_protected
     protected =contains_protected(prompt) or contains_protected(system)
@@ -35,8 +62,19 @@ async def acomplete(user, *, prompt, system="", entry=None, source=None, driver=
         raise DriverError("prompt_too_long")
     if response_schema is not None and not check_schema(response_schema): raise DriverError("invalid_schema")
     source_id = ""
+    managed_binding = False
+    from .group_chat_selection import active
     if policy_enabled():
-        if resolved is None:
+        managed_binding = await sync_to_async(active)()
+        if managed_binding:
+            try:
+                if any(value is not None for value in (source, driver, model, provider, family)):
+                    raise ValueError("invalid_selection")
+                resolved = await sync_to_async(_managed_completion)(user, project, entry, policy_revision,
+                                                                     effort, resolved, workload="extraction" if purpose == "extraction" else "completion")
+            except (ValueError, TypeError, KeyError) as exc:
+                raise DriverError("invalid_selection") from exc
+        elif resolved is None:
             try:
                 resolved = await sync_to_async(resolve_workload)(user, rows=entries(), entry=entry,
                     source=source, driver=driver, model=model, provider=provider, family=family,
@@ -119,6 +157,18 @@ async def acomplete(user, *, prompt, system="", entry=None, source=None, driver=
             round_reported = False
             payload = json.dumps({"system":system,"message":current_prompt},ensure_ascii=False)
             async with asyncio.timeout(get_limit("provider_timeout")):
+                if managed_binding and not policy_enabled():
+                    raise DriverError("invalid_selection")
+                if policy_enabled():
+                    active_now = await sync_to_async(active)()
+                    if active_now != managed_binding:
+                        raise DriverError("invalid_selection")
+                    if managed_binding:
+                        try:
+                            await sync_to_async(_managed_completion)(user, project, entry, policy_revision,
+                                                                     effort, resolved, workload="extraction" if purpose == "extraction" else "completion")
+                        except (ValueError, TypeError, KeyError) as exc:
+                            raise DriverError("invalid_selection") from exc
                 if disclosure is not None:
                     await disclosure.recheck()
                 if guard is not None:

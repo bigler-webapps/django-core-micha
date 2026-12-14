@@ -19,6 +19,22 @@ def entries():
 def effective_entries(user=None):
     return local_rows(entries(), user, refresh=True, workload="chat")
 
+
+def group_entries(user, *, project, chat=None, refresh=True):
+    """Private rows for the context-aware catalogue integration."""
+    from django_core_micha.ai_policy.group_selection import group_entries as resolve_entries
+    return [row for row in resolve_entries(user, project=project, chat=chat, rows=entries(),
+                                          refresh=refresh) if entry_usable(user, row)]
+
+
+def verify_group_selection(user, *, project, entry, revision, effort=None, chat=None, refresh=True):
+    from django_core_micha.ai_policy.group_selection import resolve_group_selection
+    row = resolve_group_selection(user, project=project, entry=entry, revision=revision,
+                                  effort=effort, chat=chat, rows=entries(), refresh=refresh)
+    if not entry_usable(user, row):
+        raise ValueError("invalid_selection")
+    return row
+
 DEFAULT_LEVELS = {"claude-fable-5-1": "top", "gpt-6-astra": "top", "claude-opus-5-5": "best",
                   "claude-sonnet-5-5": "balanced", "gpt-6.1-sol": "balanced",
                   "claude-haiku-5-5": "fast", "gpt-6-luna": "fast"}

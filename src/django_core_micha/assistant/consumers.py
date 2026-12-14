@@ -70,7 +70,8 @@ class ChatConsumer(BaseSecureConsumer, AsyncJsonWebsocketConsumer):
         if content=={"type":"stop"}:
             if self.task and not self.task.done(): self.task.cancel()
             return
-        if set(content) not in ({"type","message"},{"type","message","context"}) or content.get("type")!="send" or not isinstance(content.get("message"),str):
+        if (not {"type", "message"} <= set(content) or set(content) - {"type", "message", "context", "selection"}
+                or content.get("type")!="send" or not isinstance(content.get("message"),str)):
             await self.send_json({"type":"error","code":"invalid_frame"}); return
         context = content.get("context")
         if "context" in content:
@@ -98,7 +99,7 @@ class ChatConsumer(BaseSecureConsumer, AsyncJsonWebsocketConsumer):
                         task = asyncio.create_task(self._update_title(turn, emit))
                         _title_tasks.add(task)
                         task.add_done_callback(_title_tasks.discard)
-                    await run_turn(self.chat,self.scope["user"],content["message"],emit,authorize=self._session_valid,client_context=context,post_completion=completed)
+                    await run_turn(self.chat,self.scope["user"],content["message"],emit,authorize=self._session_valid,client_context=context,post_completion=completed,selection=content.get("selection"))
             except AccessLost: await self.close(code=4403)
             except Exception as exc: await self.send_json({"type":"error","code":getattr(exc,"code","provider_error")})
         self.task=asyncio.create_task(execute())

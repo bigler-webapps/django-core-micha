@@ -189,3 +189,88 @@ def test_versioned_ack_has_no_legacy_fallback(managed_settings, django_capture_o
         refresh_policy(transport=transport, force=True)
     assert transport.calls == [(1, {"operator_contract_version": 1})]
     assert "secret" not in caplog.text and "acct-a" not in caplog.text
+
+
+def access_policy(revision):
+    from copy import deepcopy
+    value = policy(revision)
+    value["allowed"] = {"acct-a": ["same"]}
+    group = {
+        "allowed": {"acct-a": ["same"]},
+        "standard": {"source_id": "acct-a", "model_id": "same"},
+        "masking": {"acct-a": {"mode": "standard", "route": "openai_api"}},
+        "claude_subscription": False,
+        "families": [{"provider": "openai", "family": "sol", "source_id": "acct-a",
+                      "model_id": "same", "capabilities": ["chat"], "efforts": ["low"]}],
+        "verified_execution": [],
+    }
+    privileged = deepcopy(group)
+    privileged["allowed"]["acct-a"].append("other")
+    privileged["families"].append({"provider": "openai", "family": "astra", "source_id": "acct-a",
+                                   "model_id": "other", "capabilities": ["chat"], "efforts": ["high"]})
+    privileged["masking"]["acct-a"]["mode"] = "context"
+    privileged["masking"]["subscription"] = {"mode": "standard", "route": "claude_subscription"}
+    value["access"] = {"contract_version": 1, "user": group,
+                       "privileged": privileged, "operator": deepcopy(privileged)}
+    return value
+
+
+def test_access_restore_replay_and_acknowledgement(managed_settings, django_capture_on_commit_callbacks):
+    from copy import deepcopy
+    from django_core_micha.ai_policy.policy import policy_dict
+
+    class Transport:
+        payload = access_policy(15000006)
+        def __init__(self):
+            self.calls = []
+        def get(self):
+            return self.payload
+        def applied(self, revision, **kwargs):
+            self.calls.append(revision)
+
+    transport = Transport()
+    with managed_settings:
+        with django_capture_on_commit_callbacks(execute=True):
+            refresh_policy(transport=transport, force=True)
+        assert transport.calls == [15000006]
+        assert policy_dict()["access"]["privileged"]["families"][1]["model_id"] == "other"
+        assert not apply_policy(access_policy(15000006))
+        changed = deepcopy(access_policy(15000006))
+        changed["access"]["user"]["masking"]["acct-a"]["mode"] = "context"
+        with pytest.raises(PolicyError, match="conflicting_revision"):
+            apply_policy(changed)
+        for old in (15000005, 1):
+            transport.payload = access_policy(old)
+            with django_capture_on_commit_callbacks(execute=True):
+                refresh_policy(transport=transport, force=True)
+            assert AIModelPolicy.objects.get().revision == 15000006
+        assert transport.calls == [15000006]
+        with pytest.raises(PolicyError, match="invalid_access_contract"):
+            apply_policy(policy(15000007))
+        transport.payload = access_policy(15000007)
+        with django_capture_on_commit_callbacks(execute=True):
+            refresh_policy(transport=transport, force=True)
+        assert transport.calls == [15000006, 15000007]
+        assert AIModelPolicy.objects.get().access["privileged"]["allowed"]["acct-a"] == ["same", "other"]
+
+
+@pytest.mark.parametrize("mutation", ["version", "group", "mode", "route", "subscription", "intersection", "metadata"])
+def test_access_rejects_invalid_delivery(managed_settings, mutation):
+    value = access_policy(1)
+    group = value["access"]["user"]
+    if mutation == "version":
+        value["access"]["contract_version"] = True
+    elif mutation == "group":
+        del value["access"]["operator"]
+    elif mutation == "mode":
+        group["masking"]["acct-a"]["mode"] = "unknown"
+    elif mutation == "route":
+        group["masking"]["acct-a"]["route"] = "anthropic_api"
+    elif mutation == "subscription":
+        group["claude_subscription"] = True
+    elif mutation == "intersection":
+        value["allowed"]["acct-a"].append("other")
+    else:
+        group["families"] = []
+    with managed_settings, pytest.raises(PolicyError):
+        validate_policy(value)
