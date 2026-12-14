@@ -104,4 +104,6 @@ Use the configured `implementation` entry and the native or CLI adapter in `orch
 
 2026-12-14 — Operator decisions in the BCO Expertenchat: fixed small model, billed normally, fallback to the shortened first question.
 
+Gate #1 approved by the operator 2026-12-14 ("Beide freigeben", BCO Expertenchat).
+
 ## Completion

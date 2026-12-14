@@ -119,7 +119,9 @@ Use the configured orchestrator workflow and independent review for this snapsho
 
 ## Gate record
 
-2026-12-14 — Operator decision in the BCO Expertenchat ("Ja, zuerst beheben"): fix the three product defects and two test gaps carried from the f00a2fe landing before DCM-CHAT-38, as the corrections in Part A. No version bump, publish or consumer pin. Gate #1 pending for this amendment.
+2026-12-14 — Operator decision in the BCO Expertenchat ("Ja, zuerst beheben"): fix the three product defects and two test gaps carried from the f00a2fe landing before DCM-CHAT-38, as the corrections in Part A. No version bump, publish or consumer pin.
+
+Gate #1 approved by the operator 2026-12-14 ("Beide freigeben", BCO Expertenchat) for the 2026-12-14 corrections and DCM-BILL-20-T2.
 
 Gate #1 approved by the operator 2026-12-14 for the 2026-12-13 revised scope (central BCO payments), with the start instruction (BCO Expertenchat, answer "Ja, beide"). DCM-BILL-18 and DCM-BILL-19 have landed. No version bump, publish or consumer pin.
 
