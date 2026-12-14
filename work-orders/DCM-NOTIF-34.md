@@ -152,4 +152,6 @@ Specification only. The author checked the prototype source and frame inventory.
 
 - 2026-12-14 — Operator brief and first requirements reply in the dcm expert chat. Shared layout, per-type text mapping, compatible minor release, optional app accent, localized action replacing the printed HTML URL, light and dark fallback, in-chat prototype and separate Cockpit adoption.
 - 2026-12-14 — Operator follow-up in the same chat. App-named action, secondary reason and complete body fallback. Operator confirms rendered test messages personally at both widths. No local test view.
-- Gate #1 pending. The assignment covers specification only.
+Gate #1 approved by the operator 2026-12-14 (dcm expert chat, explicit acceptance of the prototype and request for the DCM-NOTIF-34 Orchestrator handover text).
+
+The approval covers the Envelope and the checklist pinned to `app-prototype.html@2faa9b0f4a3e1cfc1e3ac97a37f4cec8a2908908`. V1–V4 remain open for the operator to assess the implemented emails at both widths.
