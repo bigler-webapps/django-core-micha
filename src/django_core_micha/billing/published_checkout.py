@@ -1,4 +1,5 @@
 """Resolve published checkout requests to a verified immutable price."""
+from django.conf import settings
 from django.db.models import Q
 from django.utils import timezone
 
@@ -85,7 +86,8 @@ def check_personal_subscription(cfg, plan, user):
         raise PublishedCheckoutError("personal_subscription_active")
 
 
-def personal_checkout(cfg, plan, price, user, locale, *, context="default", idempotency_key=None):
+def personal_checkout(cfg, plan, price, user, locale, *, context="default", idempotency_key=None,
+                      team_context=None):
     """Reserve an attempt before calling BCO; keep uncertain attempts retryable."""
     from django.contrib.auth import get_user_model
     from django.db import transaction
@@ -98,13 +100,23 @@ def personal_checkout(cfg, plan, price, user, locale, *, context="default", idem
 
     _, _, environment = central_payment_settings()
     client = CentralPaymentClient(cfg.app)
+    team = None
+    if plan.kind == "team_package" and (team_context is not None or getattr(settings, "DCM_BILLING_TEAM_CONTEXT", None)):
+        from .team_billing import check_actor, MeteringError
+        try:
+            check_actor(user, team_context, administer=True)
+        except MeteringError as exc:
+            raise CentralRefused(str(exc), 403) from exc
+        team = team_context.team
     with transaction.atomic():
         user = get_user_model().objects.select_for_update().get(pk=user.pk)
         require_purchase_permission(app=cfg.app, user=user)
-        key = idempotency_key or _derived_key(user, cfg.app, price.price_ref, locale, context)
+        selection = f"{context}:{team}:{environment}" if team else context
+        key = idempotency_key or _derived_key(user, cfg.app, price.price_ref, locale, selection)
         check_personal_subscription(cfg, plan, user)
         attempt = CheckoutAttempt.objects.filter(user=user, app=cfg.app, idempotency_key=key).first()
-        if attempt and (attempt.plan_key != plan.key or attempt.stripe_price_id != price.price_ref
+        if attempt and (attempt.team_uuid != team or (team and attempt.team_environment != environment)
+                        or attempt.plan_key != plan.key or attempt.stripe_price_id != price.price_ref
                         or attempt.context != context or _attempt_locale(attempt.reference) != locale):
             raise CentralRefused("idempotency_key_reused", 409)
         if not attempt:
@@ -124,7 +136,7 @@ def personal_checkout(cfg, plan, price, user, locale, *, context="default", idem
                     earlier.save(update_fields=("status", "updated_at"))
             attempt = CheckoutAttempt.objects.create(reference=_new_attempt_reference(locale), user=user,
                 app=cfg.app, plan_key=plan.key, context=context, idempotency_key=key,
-                stripe_price_id=price.price_ref)
+                stripe_price_id=price.price_ref, team_uuid=team, team_environment=environment if team else None)
     failure = None
     with transaction.atomic():
         user = get_user_model().objects.select_for_update().get(pk=user.pk)
@@ -135,7 +147,7 @@ def personal_checkout(cfg, plan, price, user, locale, *, context="default", idem
         if attempt.stripe_session_id:
             return attempt
         payload = {"purchase_ref": attempt.reference, "app": cfg.app, "environment": environment,
-            "payer_ref": str(user.pk), "beneficiary": {"type": "team" if plan.kind == "team_package" else "personal", "id": str(user.pk)},
+            "payer_ref": str(user.pk), "beneficiary": {"type": "team" if plan.kind == "team_package" else "personal", "id": str(team or user.pk)},
             "offer_key": price.offer_key, "term": price.term, "currency": price.currency,
             "offer_revision": price.catalogue.revision, "price_ref": price.price_ref,
             "amount_minor": price.amount_minor, "locale": locale, "return_context": context}

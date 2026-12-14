@@ -51,6 +51,17 @@ def _existing(account, reference, fingerprint):
 def reserve_ai_cost(owner, *, reference, purpose, model, max_input_tokens, max_output_tokens,
                     source_id="", precedence="expiration_first", now=None, feature=None, paid_plan=None):
     """Hold bounded cost on one locked account; retries retain original price and FX."""
+    from .models import TeamPackage
+    if isinstance(owner, TeamPackage) and (getattr(settings, "DCM_BILLING_TEAM_CONTEXT", None)
+            or TeamPackage.objects.filter(pk=owner.pk, purchase_attempt__isnull=False).exists()):
+        raise MeteringError("team_context_required")
+    return _reserve_cost(owner, reference=reference, purpose=purpose, model=model,
+        max_input_tokens=max_input_tokens, max_output_tokens=max_output_tokens, source_id=source_id,
+        precedence=precedence, now=now, feature=feature, paid_plan=paid_plan)
+
+
+def _reserve_cost(owner, *, reference, purpose, model, max_input_tokens, max_output_tokens,
+                  source_id="", precedence="expiration_first", now=None, feature=None, paid_plan=None):
     if not reference or not purpose:
         raise MeteringError("reference_and_purpose_required")
     if type(reference) is not str or len(reference) > MAX_REFERENCE_LENGTH:

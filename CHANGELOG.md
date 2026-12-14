@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Add an app-attested team billing context, per-member term ceilings, isolated reservations and revisioned package bindings. Central team checkout uses the authorized team UUID. Existing consumers retain their legacy checkout and account views.
+
 ## 3.71.0
 
 - Additive, two changes. No major release, no billing activation and no consumer pin bump.

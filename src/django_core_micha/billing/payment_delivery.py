@@ -49,10 +49,13 @@ def _validate(payload):
     if not plan or attempt.plan_key != identity.offer_key:
         return "identity", attempt, None, None
     beneficiary = payload.get("beneficiary")
+    team = getattr(attempt, "team_uuid", None)
+    if team and (plan.kind != "team_package" or payload["environment"] != attempt.team_environment):
+        return "team_scope", attempt, identity, plan
     if (not isinstance(beneficiary, dict) or
             beneficiary.get("type") != ({"team_package": "team", "object_subscription": "project"}.get(plan.kind, "personal")) or
             is_object != (plan.kind == "object_subscription") or
-            beneficiary.get("id") != (attempt.subject.object_key if is_object else str(payer_id))):
+            beneficiary.get("id") != (attempt.subject.object_key if is_object else str(team or payer_id))):
         return "beneficiary_mismatch", attempt, identity, plan
     price = payload.get("price")
     expected = {"offer_key": identity.offer_key, "term": identity.term,
@@ -70,6 +73,21 @@ def _validate(payload):
         return "contract_binding", attempt, identity, plan
     if is_object and payload.get("kind") == "payment_confirmed" and attempt.subject.subscriptions.filter(blocks_purchase=True).exclude(stripe_subscription_id=ref).exists():
         return "contract_binding", attempt, identity, plan
+    if plan.kind == "team_package":
+        from .models import TeamPackage
+        package = TeamPackage.objects.filter(stripe_ref=ref).first()
+        if package and package.purchase_attempt_id != (attempt.pk if team else None):
+            return "team_purchase_mismatch", attempt, identity, plan
+        if team and payload.get("kind") == "payment_confirmed":
+            seq = payload.get("sequence")
+            if package and type(seq) is int and seq <= package.term_revision:
+                previous = PaymentDelivery.objects.filter(contract_ref=ref, sequence=seq,
+                    status="applied", kind="payment_confirmed").first()
+                if not previous or dict(previous.payload, delivery_id=None) != dict(payload, delivery_id=None):
+                    return "team_term_conflict", attempt, identity, plan
+            elif PaymentDelivery.objects.filter(status="applied", kind="payment_confirmed",
+                    payload__payment_ref=payload.get("payment_ref")).exists():
+                return "team_payment_reused", attempt, identity, plan
     contract = Contract.objects.filter(stripe_object_id=ref).first()
     sub = Subscription.objects.filter(stripe_subscription_id=ref).first()
     purchase = Purchase.objects.filter(stripe_object_id=ref).first()
@@ -154,7 +172,11 @@ def _apply(row, attempt, identity, plan):
     })
     contract, _ = create_contract_for_purchase(purchase, plan, published_price=identity)
     if is_team:
-        fulfil_team_package(attempt.user, plan.key, ref, plan.seats, tokens, start, end)
+        if attempt.team_uuid:
+            from .team_billing import apply_paid_term
+            apply_paid_term(attempt, row, plan, start, end)
+        else:
+            fulfil_team_package(attempt.user, plan.key, ref, plan.seats, tokens, start, end)
     elif identity.term == "once":
         credit_purchase(attempt.user, plan.tokens, reference=f"stripe:checkout:{ref}")
     else:
@@ -203,6 +225,9 @@ def _lifecycle(row, attempt):
             end_installments(sub, occurred)
             sub.status, sub.ended_at, sub.cancel_at_period_end = "canceled", occurred, False
             sub.save(update_fields=("status", "ended_at", "cancel_at_period_end"))
+        if contract and contract.kind == "team_package":
+            from .models import TeamPackage
+            TeamPackage.objects.filter(stripe_ref=contract.stripe_object_id, ends_at__gt=occurred).update(ends_at=occurred)
         if contract and contract.status != "withdrawn":
             contract.status = "ended"
             contract.save(update_fields=("status", "updated_at"))
@@ -234,6 +259,9 @@ def _advance(row, attempt, identity, plan):
             models.Q(status="canceled") | models.Q(ended_at__isnull=False)).exists()
         ended = ended or ObjectSubscription.objects.filter(stripe_subscription_id=row.contract_ref).filter(
             models.Q(status="canceled") | models.Q(ended_at__isnull=False)).exists()
+        if (not ended and getattr(attempt, "team_uuid", None) and row.sequence > 1
+                and parse_datetime(row.payload["term_start"]) > timezone.now()):
+            return "pending"
         if ended:
             _reject(row, "contract_ended")
             return "rejected"
@@ -262,7 +290,10 @@ def _advance(row, attempt, identity, plan):
 @transaction.atomic
 def apply_delivery(payload):
     reason, attempt, identity, plan = _validate(payload)
-    if PaymentDelivery.objects.filter(delivery_id=payload.get("delivery_id")).exists():
+    previous = PaymentDelivery.objects.filter(delivery_id=payload.get("delivery_id")).first()
+    if previous:
+        if getattr(attempt, "team_uuid", None) and previous.payload != payload:
+            return "rejected"
         return "duplicate"
     if reason:
         _row(payload, "rejected", reason)

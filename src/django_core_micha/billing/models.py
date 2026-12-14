@@ -19,6 +19,9 @@ class Subscription(models.Model):
     stripe_price_id=models.CharField(max_length=255,blank=True,default="")
     paid_term_start=models.DateTimeField(null=True,blank=True); paid_term_end=models.DateTimeField(null=True,blank=True)
 class TeamPackage(models.Model):
+    purchase_attempt = models.OneToOneField("CheckoutAttempt", null=True, on_delete=models.PROTECT)
+    term_revision = models.PositiveBigIntegerField(null=True)
+    term_start = models.DateTimeField(null=True)
     owner=models.ForeignKey(User,on_delete=models.CASCADE,related_name="billing_team_packages"); plan_key=models.CharField(max_length=40)
     seats=models.PositiveIntegerField(); starts_at=models.DateTimeField(); ends_at=models.DateTimeField(); stripe_ref=models.CharField(max_length=255,unique=True)
 class TeamSeat(models.Model):
@@ -26,6 +29,24 @@ class TeamSeat(models.Model):
     active=models.BooleanField(default=True); created_at=models.DateTimeField(default=timezone.now); removed_at=models.DateTimeField(null=True,blank=True)
     class Meta:
         constraints=[models.UniqueConstraint(fields=("package","user"),condition=Q(active=True),name="dcm_bill_active_seat_unique")]
+
+class TeamBinding(models.Model):
+    app = models.CharField(max_length=80)
+    team = models.UUIDField()
+    package = models.ForeignKey(TeamPackage, on_delete=models.PROTECT)
+    revision = models.PositiveBigIntegerField()
+    ceilings = models.JSONField()
+    revoked = models.BooleanField(default=False)
+    current = models.BooleanField(default=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=("app", "team", "revision"), name="dcm_binding_revision"),
+            models.UniqueConstraint(fields=("app", "team"), condition=Q(current=True), name="dcm_binding_team"),
+            models.UniqueConstraint(fields=("package",), condition=Q(current=True), name="dcm_binding_package"),
+        ]
+
+
 class FreeAccess(models.Model):
     user=models.ForeignKey(User,on_delete=models.CASCADE,related_name="billing_free_access"); granted_by_label=models.CharField(max_length=200); reason=models.TextField()
     granted_at=models.DateTimeField(default=timezone.now); revoked_at=models.DateTimeField(null=True,blank=True)
@@ -92,6 +113,10 @@ class PublishedPriceIdentity(ImmutableMeteringModel):
         constraints=[models.UniqueConstraint(fields=("catalogue", "offer_key", "term", "currency"), name="dcm_bill_published_price_uq")]
 
 class AIReservation(models.Model):
+    binding = models.ForeignKey("TeamBinding", null=True, on_delete=models.PROTECT)
+    team_member_id = models.CharField(max_length=255, null=True)
+    team_operation = models.CharField(max_length=64, null=True, unique=True)
+    team_term = models.PositiveBigIntegerField(null=True)
     account=models.ForeignKey(TokenAccount, on_delete=models.CASCADE, related_name="ai_reservations")
     reference=models.CharField(max_length=255)
     purpose=models.CharField(max_length=120)
@@ -169,6 +194,8 @@ class Purchase(models.Model):
     withdrawal_note=models.TextField(blank=True); withdrawal_email_sent=models.BooleanField(default=False)
 
 class CheckoutAttempt(models.Model):
+    team_uuid = models.UUIDField(null=True)
+    team_environment = models.CharField(max_length=80, null=True)
     STATUSES=[(x,x) for x in ("open","processing","paid","failed","expired")]
     reference=models.CharField(max_length=64,unique=True)
     user=models.ForeignKey(User,on_delete=models.CASCADE,related_name="billing_checkout_attempts")

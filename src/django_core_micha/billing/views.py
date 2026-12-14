@@ -77,6 +77,14 @@ def _grant_origin(entry):
 @require_GET
 def me(request):
     if not request.user.is_authenticated: return JsonResponse({"detail":"authentication_required"},status=401)
+    resolver = getattr(settings, "DCM_BILLING_TEAM_CONTEXT", None)
+    if resolver:
+        context = resolver(request)
+        if context is not None:
+            from .team_billing import team_preview
+            response = JsonResponse({"team_billing": team_preview(request.user, context)})
+            response["Cache-Control"] = "no-store"
+            return response
     s=access_state(request.user)
     from .models import Subscription, TokenAccount
     now=timezone.now(); plans=_plan_names()
@@ -92,6 +100,8 @@ def me(request):
     from .models import TeamPackage, TeamSeat
     owned=TeamPackage.objects.filter(owner=request.user,starts_at__lte=now,ends_at__gt=now).order_by("ends_at","pk").first()
     held=TeamSeat.objects.filter(user=request.user,active=True,package__starts_at__lte=now,package__ends_at__gt=now).select_related("package__owner").order_by("package__ends_at","pk").first()
+    if resolver:
+        owned = held = None
     pool_package=owned or (held.package if held else None)
     pool=None
     if pool_package:
@@ -129,9 +139,18 @@ def _target(data):
     return get_user_model().objects.get(**lookup)
 @csrf_protect  # explicit: a session-authenticated mutation must not depend on the host app's middleware stack
 @require_http_methods(["GET","POST","DELETE"])
+@transaction.atomic
 def team_seats(request):
     if not request.user.is_authenticated: return JsonResponse({},status=401)
-    pkg=TeamPackage.objects.filter(owner=request.user,starts_at__lte=timezone.now(),ends_at__gt=timezone.now()).order_by("ends_at").first()
+    resolver = getattr(settings, "DCM_BILLING_TEAM_CONTEXT", None)
+    if resolver:
+        from .team_billing import bound_package, MeteringError
+        try:
+            pkg, _ = bound_package(request.user, resolver(request), administer=True)
+        except MeteringError as exc:
+            return JsonResponse({"detail": str(exc)}, status=403)
+    else:
+        pkg=TeamPackage.objects.filter(owner=request.user,starts_at__lte=timezone.now(),ends_at__gt=timezone.now()).order_by("ends_at").first()
     if not pkg: return JsonResponse({"detail":"no_active_team"},status=404)
     if request.method=="GET": return JsonResponse({"seats":[{"user_id":s.user_id} for s in pkg.team_seats.filter(active=True)]})
     import json
@@ -189,7 +208,12 @@ def _published_checkout(request,cfg,data,locale):
         else:
             context="published_personal" if plan.kind == "subscription" else "default"
             idem=None
-        attempt=personal_checkout(cfg,plan,price,request.user,locale,context=context,idempotency_key=idem)
+        resolver = getattr(settings, "DCM_BILLING_TEAM_CONTEXT", None)
+        team = resolver(request) if resolver else None
+        if team is not None and plan.kind != "team_package":
+            return JsonResponse({"detail": "team_purchase_required"}, status=403)
+        attempt=personal_checkout(cfg,plan,price,request.user,locale,context=context,idempotency_key=idem,
+                                  team_context=team)
         return JsonResponse(_checkout_body(attempt.stripe_checkout_url,attempt if data.get("context") is not None else None))
     except PublishedCheckoutError as exc: return JsonResponse({"detail":str(exc)},status=400)
     except CentralRefused as exc: return JsonResponse({"detail":exc.code},status=exc.status)

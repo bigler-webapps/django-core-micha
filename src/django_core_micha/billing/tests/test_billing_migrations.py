@@ -100,3 +100,31 @@ def test_forward_repair_whole_tokens_is_atomic(settings, funded):
 @pytest.mark.django_db
 def test_metering_migration_matches_models():
     call_command('makemigrations', 'dcm_billing', check=True, dry_run=True, verbosity=0)
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("baseline", ["0010_ai_metering", "0019_metering_allowance"])
+def test_team_upgrade_leaves_prior_holds_unbound(baseline):
+    from django_core_micha.billing.models import TeamBinding
+    user = get_user_model().objects.create_user(username="prior-metering")
+    target = [("dcm_billing", baseline)]
+    try:
+        executor = MigrationExecutor(connection)
+        executor.migrate(target)
+        apps = executor.loader.project_state(target).apps
+        account = apps.get_model("dcm_billing", "TokenAccount").objects.create(
+            user_id=user.pk, fractional_carry_pico=41)
+        apps.get_model("dcm_billing", "TeamPackage").objects.create(owner_id=user.pk, plan_key="prior",
+            stripe_ref="previous-team", seats=2, starts_at=timezone.now(), ends_at=timezone.now())
+        apps.get_model("dcm_billing", "AIReservation").objects.create(
+            account_id=account.pk, reference="previous", status="reserved", reserved_pico=77,
+            pinned_rates={}, hold_expires_at=timezone.now())
+    finally:
+        call_command("migrate", run_syncdb=True, verbosity=0)
+    hold = AIReservation.objects.get(reference="previous")
+    assert hold.account.fractional_carry_pico == 41 and hold.reserved_pico == 77
+    assert hold.binding_id is hold.team_member_id is hold.team_operation is None
+    from django_core_micha.billing.models import TeamPackage
+    legacy = TeamPackage.objects.get(stripe_ref="previous-team")
+    assert legacy.purchase_attempt_id is legacy.term_revision is None
+    assert not TeamBinding.objects.exists()

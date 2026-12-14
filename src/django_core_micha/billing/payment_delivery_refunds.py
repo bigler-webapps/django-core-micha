@@ -18,8 +18,15 @@ def _reverse_payment_grants(payment):
             subscription__stripe_subscription_id=contract.stripe_object_id,
             term_start=payment.term_start, grant__isnull=False,
         ).values_list("grant__reference", flat=True))
+    elif contract.kind == "team_package" and TeamPackage.objects.filter(
+            stripe_ref=contract.stripe_object_id, purchase_attempt__isnull=False).exists():
+        from .team_billing import term_reference
+        refs.append(term_reference(contract.stripe_object_id, payment.term_start))
     elif purchase:
         refs.extend(purchase.grant_references or [])
+    if contract.kind == "team_package":
+        # Match the package-before-account order used by reservations.
+        TeamPackage.objects.select_for_update().filter(stripe_ref=contract.stripe_object_id).first()
     list(_owner_accounts(contract).select_for_update().values_list("pk", flat=True))
     for entry in TokenEntry.objects.select_for_update().filter(
             account__in=_owner_accounts(contract), kind__in=("grant", "purchase"),

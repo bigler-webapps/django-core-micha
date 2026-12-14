@@ -2,6 +2,20 @@
 
 `django_core_micha.billing` is opt-in. An application installs the app and mounts `billing.urls` at its chosen API prefix; applications that do not install it receive no billing tables or routes. bigler-consult is the seller and uses one Stripe account with Managed Payments. Stripe Checkout and the Stripe customer portal are the only payment flows in this contract.
 
+## Team project billing
+
+Set `DCM_BILLING_TEAM_CONTEXT(request)` to an app callable. Resolve the authenticated project and current local membership server-side. Return `None` only for a personal context. For team work return a `billing.team_billing.TeamContext` with the app key, team UUID, authenticated member ID, active membership, package ID and local revision. Represent missing bindings with absent IDs and conflicting bindings with `ambiguous=True`. Never copy authorization, price, limits or membership from the browser. Without this integration legacy checkout remains available and creates no eligible project binding.
+
+Checkout requires verified team authority. The central beneficiary is `{"type":"team","id":"<team UUID>"}`, separate from the payer. The accepted purchase reference, environment, price and contract identify the package. The delivery sequence versions paid terms independently of the local binding. Future renewals stay pending until due. Only a verified purchase funds a package. Neither a seat nor the return URL grants spending rights.
+
+After checking local administration rights the package owner calls `confirm_binding(actor, context, ceilings={str(member.pk): 10})`. Supply the complete per-term map of whole tokens. Omission means no separate ceiling, zero blocks spending. Increase the app revision for replacements, limit edits or revocation. Replay identical snapshots after restore. Never invent a revision. The app owns the durable link and supplies its latest version on every request.
+
+Use `reserve_team_cost(actor, context, **cost)` for team work with a stable team-wide operation reference and the same bounded cost arguments as personal metering. Retain the reservation ID. Trusted jobs reload that reservation and use `original_payer(row)` and `row.reference` for settlement, release or reversal even after a rebind. A denial stops the operation without a purchase or personal retry. Personal work continues to use the user's account.
+
+In team context GET `me/` returns only `team_billing`. CHF amounts are exact decimal strings. A funded response includes app, team_uuid, package_id, revision, term_revision, ends_at, team_remaining_chf, member_limit_tokens and member_remaining_chf. The last two are null without a separate ceiling. Check available and reason before enabling use. Exhaustion returns team_exhausted or member_limit. Invalid contexts return only available=false and a reason. The executable response fixture is in `tests/test_team_billing.py::test_context_only_response_and_limits`.
+
+Migration 0020 leaves historic packages unbound. Abort before use by leaving the integration disabled. After use suspend writes and correct with a higher verified revision, retaining the schema, operation references and financial history.
+
 ## Configuration
 
 Settings are read with `getattr(settings, name, default)`. Configure `DCM_BILLING_APP` to the application key, `DCM_BILLING_FILE` to its UTF-8 `billing.yaml` (default: `BASE_DIR / "billing.yaml"`), `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `DCM_BILLING_SUCCESS_URL`, `DCM_BILLING_CANCEL_URL`, and `DCM_BILLING_PORTAL_RETURN_URL`; optionally `DCM_BILLING_CHECKOUT_CONTEXTS` for contextual checkout (DCM-AUTH-12, below) and `DCM_BILLING_AUTOMATIC_TAX` (default `False`, see "Stripe plan sync and payments"). The cost report accepts a bearer token whose lowercase SHA-256 digest is in `DCM_BILLING_REPORT_TOKEN_SHA256`. Secret values must not be logged or returned.

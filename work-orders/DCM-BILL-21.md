@@ -137,6 +137,39 @@ The operator deferred implementation. Keep this WO planned and wait for an expli
 
 Gate #1 approved by the operator 2026-12-14 (BCO Expertenchat: "Gate #1 für CHAT-38, CHAT-39 und BILL-21 freigeben"). It covers the revised scope of the 2026-12-13 amendments recorded above and ends the deferral; implementation may start. Order in this repo: DCM-CHAT-38, then DCM-CHAT-39, then DCM-BILL-21, which owns the pilot release. Release, major version and promotion gates stay in effect.
 
+2026-12-14 — Operator handover (DCM-BILL-21 implementation request in this thread) authorizes landing implementation only. DCM-BILL-21-T1 includes the new team contract and delivery tests. Hold PyPI for UCM-BILL-13 contract tests. No major or consumer pin.
+
+2026-12-14 — Operator exception in this thread after two blocked zero-exit worker runs. Direct Orchestrator implementation authorized with all reviews and tests retained.
+
 ## Completion
 
-No implementation or acceptance evidence yet.
+
+<!-- acceptance:begin -->
+Acceptance (local-stack, ; derived cause: none)
+
+| ID | Type | Status | Run time | Evidence | Reason |
+|---|---|---|---|---|---|
+| DCM-BILL-21-T1 | T | pass | 2026-12-14 18:23 | .claude/scratch/acceptance-DCM-BILL-21 @3e7757e+809ad331; scope backend, 97 tests; wall 11.36s; reported test time 9.33s; files/classes: src.django_core_micha.billing.tests.test_domain 9.33s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup; wall 22.32s; reported test time 8.96s; files/classes: src.django_core_micha.billing.tests.test_postgres_billing_locks 8.96s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup; wall 31.30s; reported test time 6.70s; files/classes: src.django_core_micha.billing.tests.test_me_details 6.70s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup; wall 45.52s; reported test time 11.97s; files/classes: src.django_core_micha.billing.tests.test_billing_migrations 11.97s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup; wall 56.47s; reported test time 8.80s; files/classes: src.django_core_micha.billing.tests.test_payment_delivery 8.80s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup; wall 68.37s; reported test time 9.56s; files/classes: src.django_core_micha.billing.tests.test_team_billing 9.56s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup; wall 79.60s; reported test time 9.12s; files/classes: src.django_core_micha.billing.tests.test_payment_delivery_team 9.12s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup |  |
+<!-- acceptance:end -->
+**Current phase.** Implement and test the DCM contract with synthetic fixtures before BCO and Maana runtime integration. DCM defines the trusted app interface described above. The team UUID identifies the beneficiary independently of the payer. Hold the version bump and publication until UCM-BILL-13 has tested the contract. No consumer pin.
+
+Landing self-check. Delta attempt 1 verified against the current repository before final documentation selection. The amendment selector requires the phase note and Part B corrections here in Completion. Moving those notes and adding the operator source changed the review envelope fingerprint, so the later envelope recheck refused. The original approved scope is unchanged. The complete selected landing patch and the reviewed delta patch match byte for byte (SHA-256 dae2ae44cf5643616db2659eaff0427c189af5c8a8150a97ddac618a5606e9b1). Only this WO document changed after verification.
+
+Part B corrections at dispatch
+
+- Central payment contract v1 under src/django_core_micha/billing/: published_checkout.py, payment_delivery.py, payment_delivery_refunds.py, fulfilment_core.py, tests/test_payment_delivery.py. The existing team beneficiary uses the payer ID. No app integration exists yet.
+- Metering: metering.py, metering_settlement.py, effective.py. Synthetic DCM responses precede UCM and BCO integration (bigler-consult/WORK_ORDERS.md, phase 2b).
+
+Implementation landed separately from release. The Orchestrator (Codex, operator-authorized direct implementation including fixes) authored the change after two codex/gpt-6.1-terra medium runs returned BLOCKED without edits, first on contract definition and then on the breadth of the coordinated change. The worker selector skipped Claude writing because CLI hooks were unverified. No foreign paths. Part B: errors: the Orchestrator found missing central checkout, delivery and metering files, added them to the map and extended T1 with team test modules.
+
+review: lenses: envelope codex/gpt-6.1-terra; regression codex/gpt-6.1-terra; duplication codex/gpt-6-luna; tests codex/gpt-6.1-terra; sec_review codex/gpt-6.1-terra · R1 6 raised, 4 accepted · R2 7 distinct raised, 5 accepted · R2 delta regression and sec_review codex/gpt-6.1-terra 1 raised, 0 accepted · worst accepted: blocker
+
+R1 addressed unbound legacy packages in managed mode, retry identity, simultaneous member limits and early renewals. The two proposed legacy fallbacks when the resolver is configured would expose a different team or permit checkout without team authority. Legacy consumers without the resolver remain covered.
+
+R2 treated the duplicate retry authorization finding as a blocker. Live reservations recheck the seat, term and app authority. Trusted jobs retry settlement on the recorded payer. The delta also retains member identity without a deletion constraint and covers cross-member retries, prior-term refunds and historic packages. BCO-UI-35 restores the BCO staging database, not the consumer's local database. Local binding history and paid delivery sequences survive that restore and stale replays are tested. Rewinding the consumer ledger is expressly excluded. The member ceiling is the individual's remaining allowance in team context. The personal wallet remains separate and is never shown as a team funding option. No open carried findings. The delta reviewer assumed an existing installation of 0020, which is a new unpublished migration in this patch. Both supported upgrade paths passed.
+
+Security and exposure check by the Orchestrator covered the trusted request resolver, seat administration, payer and environment match, checkout idempotency, grant isolation, locking, refunds, stale versions and denial responses. No new public route, consumer, dependency or masking policy. The executable UCM fixture is tests/test_team_billing.py::test_context_only_response_and_limits under billing. See docs/design/billing.md for the server contract.
+
+PostgreSQL evidence on 3e7757e+809ad331 with the DCM test environment first on PATH. Ran `python -I "C:/Users/Micha Bigler/Documents/webapps/.claude/scripts/tests.py" --repo django-core-micha --wo DCM-BILL-21 --scope backend --select src/django_core_micha/billing/tests --select src/django_core_micha/assistant/tests/test_chat_masking_modes.py --select src/django_core_micha/assistant/tests/test_mcp_masking_modes.py --select src/django_core_micha/assistant/tests/test_completion.py` (844 passed, zero skipped), and `python -I "C:/Users/Micha Bigler/Documents/webapps/.claude/scripts/acceptance.py" --repo django-core-micha --wo DCM-BILL-21 --ids DCM-BILL-21-T1` (97 passed). Initial fixture failures used an invalid zero output bound, corrected before final evidence.
+
+Hold 3.71.0 unchanged. Pending UCM-BILL-13 testing, combined two-core release checks, accumulated release notes and artifact verification before the later minor publication. No consumer pin.
