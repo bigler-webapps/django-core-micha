@@ -1,0 +1,141 @@
+{
+  "version": 1,
+  "wo": "DCM-NOTIF-34",
+  "environment": {
+    "mode": "local-stack",
+    "base_url": "http://127.0.0.1:8765",
+    "scope": "backend",
+    "prototype_dir": "work-orders/assets"
+  },
+  "actors": {
+    "reader": {}
+  },
+  "criteria": [
+    {
+      "id": "DCM-NOTIF-34-T1",
+      "type": "T",
+      "scope": "backend",
+      "select": [
+        "src/django_core_micha/notifications/tests/test_delivery.py"
+      ]
+    },
+    {
+      "id": "DCM-NOTIF-34-T2",
+      "type": "T",
+      "scope": "backend",
+      "select": [
+        "src/django_core_micha/notifications/tests/test_recipient_language.py"
+      ]
+    },
+    {
+      "id": "DCM-NOTIF-34-T3",
+      "type": "T",
+      "scope": "backend",
+      "select": [
+        "src/django_core_micha/notifications/tests/test_dispatch.py",
+        "src/django_core_micha/notifications/tests/test_notification_api.py",
+        "src/django_core_micha/notifications/tests/test_todo_digests.py"
+      ]
+    },
+    {
+      "id": "DCM-NOTIF-34-V1",
+      "type": "V",
+      "actor": "reader",
+      "state": "Cockpit · white background / Incident",
+      "route": "/outbox/incident.html",
+      "widths": [
+        375,
+        1280
+      ],
+      "prototype": "app-prototype.html#incident",
+      "prototype_target_by_width": {
+        "375": {
+          "role": "region",
+          "name": "incident 375",
+          "capture": "#incident-375"
+        },
+        "1280": {
+          "role": "region",
+          "name": "incident 1280",
+          "capture": "#incident-1280"
+        }
+      },
+      "criterion": "On white, Cockpit sits above the outage title and one impact sentence. Three aligned rows show start, duration and unit. One blue button precedes the smaller reason. The whole message fits the frame."
+    },
+    {
+      "id": "DCM-NOTIF-34-V2",
+      "type": "V",
+      "actor": "reader",
+      "state": "Cockpit · Dark / Incident",
+      "route": "/outbox/incident-dark.html",
+      "widths": [
+        375,
+        1280
+      ],
+      "prototype": "app-prototype.html#incident-dark",
+      "prototype_target_by_width": {
+        "375": {
+          "role": "region",
+          "name": "incident-dark 375",
+          "capture": "#incident-dark-375"
+        },
+        "1280": {
+          "role": "region",
+          "name": "incident-dark 1280",
+          "capture": "#incident-dark-1280"
+        }
+      },
+      "criterion": "On charcoal, the project name and button use pale blue. Dark button text contrasts with the fill. The outage, impact, three separated rows and muted reason fit the frame in that order."
+    },
+    {
+      "id": "DCM-NOTIF-34-V3",
+      "type": "V",
+      "actor": "reader",
+      "state": "Todo · white background / Digest",
+      "route": "/outbox/digest.html",
+      "widths": [
+        375,
+        1280
+      ],
+      "prototype": "app-prototype.html#digest",
+      "prototype_target_by_width": {
+        "375": {
+          "role": "region",
+          "name": "digest 375",
+          "capture": "#digest-375"
+        },
+        "1280": {
+          "role": "region",
+          "name": "digest 1280",
+          "capture": "#digest-1280"
+        }
+      },
+      "criterion": "On white, Atlas and the reminder title precede both complete task lines. The message ends after the second line with the same inset as the heading. All text fits the frame."
+    },
+    {
+      "id": "DCM-NOTIF-34-V4",
+      "type": "V",
+      "actor": "reader",
+      "state": "Todo · Dark / Digest",
+      "route": "/outbox/digest-dark.html",
+      "widths": [
+        375,
+        1280
+      ],
+      "prototype": "app-prototype.html#digest-dark",
+      "prototype_target_by_width": {
+        "375": {
+          "role": "region",
+          "name": "digest-dark 375",
+          "capture": "#digest-dark-375"
+        },
+        "1280": {
+          "role": "region",
+          "name": "digest-dark 1280",
+          "capture": "#digest-dark-1280"
+        }
+      },
+      "criterion": "On charcoal, Atlas appears in blue above the larger reminder title. Both task lines fit within the frame and the panel ends directly after them with the same inset as the heading."
+    }
+  ]
+}
