@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "wo": "DCM-CHAT-44",
+  "environment": {
+    "mode": "local-stack",
+    "base_url": "http://127.0.0.1:8000",
+    "scope": "backend"
+  },
+  "actors": {},
+  "criteria": [
+    {
+      "id": "DCM-CHAT-44-T1",
+      "type": "T",
+      "scope": "backend",
+      "select": [
+        "tests/test_ai_policy.py",
+        "src/django_core_micha/billing/tests/test_effective_usage.py"
+      ]
+    },
+    {
+      "id": "DCM-CHAT-44-T2",
+      "type": "T",
+      "scope": "backend",
+      "select": [
+        "src/django_core_micha/assistant/tests/test_managed_policy.py",
+        "src/django_core_micha/assistant/tests/test_completion.py"
+      ]
+    }
+  ]
+}
