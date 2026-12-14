@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Notification email · DCM-NOTIF-34</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:#212529;background:#fff;font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+nav{display:flex;align-items:center;gap:8px 20px;flex-wrap:wrap;padding:12px 16px;border-bottom:1px solid #e4e8f1}
+nav a{color:#324a7d;text-underline-offset:3px}
+nav strong{margin-right:8px}
+.pair{display:flex;gap:16px;width:max-content}
+.scenes{overflow:auto;padding:0 0 16px}
+figure{margin:0}
+figcaption{padding:12px 16px 8px;color:#5b6670;font-weight:600}
+.view{--ink:#212529;--sub:#5b6670;--line:rgba(33,37,41,.10);--page:#f4f5f6;--paper:#fff;--accent:#3d5a99;--on:#fff;
+ background:var(--page);color:var(--ink);padding:40px 24px;width:1280px;font-variant-numeric:tabular-nums}
+.dark{--ink:#e6ebef;--sub:#aab5bf;--line:#2b333a;--page:#14181b;--paper:#1b2126;--accent:#8fb8e0;--on:#14181b}
+.phone{width:375px;padding:16px 12px}
+article{background:var(--paper);max-width:560px;margin:auto;padding:28px 32px 32px;border-radius:8px;
+ border-top:4px solid var(--accent);overflow-wrap:anywhere}
+.phone article{padding:20px 20px 24px}
+.brand{font-size:16px;font-weight:600;color:var(--accent)}
+h1{margin:16px 0 8px;font-size:28px;line-height:1.25;font-weight:600;letter-spacing:-.02em}
+.phone h1{font-size:23px;line-height:1.3}
+p{margin:0}
+.impact{font-size:16px;line-height:1.5}
+dl{margin:24px 0;border-bottom:1px solid var(--line)}
+dl div{display:grid;grid-template-columns:32% 1fr;border-top:1px solid var(--line);padding:10px 0;gap:8px}
+dt,.detail{color:var(--sub)}
+dd{margin:0;font-weight:600}
+.action{display:inline-block;background:var(--accent);color:var(--on);border-radius:3px;padding:12px 24px;
+ font-weight:600;line-height:20px;text-align:center;text-decoration:none}
+.phone .action{display:block}
+.action:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+.detail{font-size:13px;margin-top:16px}
+.detail span{margin-left:8px}
+#checklist{padding:8px 16px 40px;max-width:940px}
+#checklist h2{font-size:20px}
+#checklist p,#checklist li{margin-bottom:12px}
+#checklist ul{padding-left:20px}
+</style>
+</head>
+<body>
+<nav aria-label="Prototype">
+  <strong>Notification email</strong>
+  <a href="#incident">Cockpit</a><a href="#digest">Todo</a><a href="#checklist">Acceptance checklist</a>
+</nav>
+<main>
+<section id="incident" class="scenes" aria-label="Cockpit · Light" tabindex="0">
+<div class="pair">
+<figure>
+<figcaption>Cockpit · Light · 375 px</figcaption>
+<div id="incident-375" role="region" aria-label="incident 375" class="view phone">
+<article lang="de-CH">
+  <div class="brand">Cockpit</div>
+  <h1>Ops-Poller ausgefallen</h1>
+  <p class="impact">Drei Releases warten auf die Bereitstellung.</p>
+  <dl>
+    <div><dt>Seit</dt><dd>14.12.2026, 10:00 MEZ</dd></div>
+    <div><dt>Dauer</dt><dd>42 Minuten</dd></div>
+    <div><dt>Betroffen</dt><dd>ops-poller auf ops-demo</dd></div>
+  </dl>
+  <a class="action" href="https://cockpit.example.test/cockpit/status/activity">In Cockpit öffnen</a>
+  <p class="detail">Grund<span>tick_failed</span></p>
+</article>
+</div>
+</figure>
+<figure>
+<figcaption>Cockpit · Light · 1280 px</figcaption>
+<div id="incident-1280" role="region" aria-label="incident 1280" class="view">
+<article lang="de-CH">
+  <div class="brand">Cockpit</div>
+  <h1>Ops-Poller ausgefallen</h1>
+  <p class="impact">Drei Releases warten auf die Bereitstellung.</p>
+  <dl>
+    <div><dt>Seit</dt><dd>14.12.2026, 10:00 MEZ</dd></div>
+    <div><dt>Dauer</dt><dd>42 Minuten</dd></div>
+    <div><dt>Betroffen</dt><dd>ops-poller auf ops-demo</dd></div>
+  </dl>
+  <a class="action" href="https://cockpit.example.test/cockpit/status/activity">In Cockpit öffnen</a>
+  <p class="detail">Grund<span>tick_failed</span></p>
+</article>
+</div>
+</figure>
+</div>
+</section>
+<section id="incident-dark" class="scenes" aria-label="Cockpit · Dark" tabindex="0">
+<div class="pair">
+<figure>
+<figcaption>Cockpit · Dark · 375 px</figcaption>
+<div id="incident-dark-375" role="region" aria-label="incident-dark 375" class="view phone dark">
+<article lang="de-CH">
+  <div class="brand">Cockpit</div>
+  <h1>Ops-Poller ausgefallen</h1>
+  <p class="impact">Drei Releases warten auf die Bereitstellung.</p>
+  <dl>
+    <div><dt>Seit</dt><dd>14.12.2026, 10:00 MEZ</dd></div>
+    <div><dt>Dauer</dt><dd>42 Minuten</dd></div>
+    <div><dt>Betroffen</dt><dd>ops-poller auf ops-demo</dd></div>
+  </dl>
+  <a class="action" href="https://cockpit.example.test/cockpit/status/activity">In Cockpit öffnen</a>
+  <p class="detail">Grund<span>tick_failed</span></p>
+</article>
+</div>
+</figure>
+<figure>
+<figcaption>Cockpit · Dark · 1280 px</figcaption>
+<div id="incident-dark-1280" role="region" aria-label="incident-dark 1280" class="view dark">
+<article lang="de-CH">
+  <div class="brand">Cockpit</div>
+  <h1>Ops-Poller ausgefallen</h1>
+  <p class="impact">Drei Releases warten auf die Bereitstellung.</p>
+  <dl>
+    <div><dt>Seit</dt><dd>14.12.2026, 10:00 MEZ</dd></div>
+    <div><dt>Dauer</dt><dd>42 Minuten</dd></div>
+    <div><dt>Betroffen</dt><dd>ops-poller auf ops-demo</dd></div>
+  </dl>
+  <a class="action" href="https://cockpit.example.test/cockpit/status/activity">In Cockpit öffnen</a>
+  <p class="detail">Grund<span>tick_failed</span></p>
+</article>
+</div>
+</figure>
+</div>
+</section>
+<section id="digest" class="scenes" aria-label="Todo · Light" tabindex="0">
+<div class="pair">
+<figure>
+<figcaption>Todo · Light · 375 px</figcaption>
+<div id="digest-375" role="region" aria-label="digest 375" class="view phone">
+<article lang="en">
+  <div class="brand">Atlas</div>
+  <h1>Todo reminders</h1>
+  <p class="impact">- Review the weekly report<br>- Confirm the release date</p>
+</article>
+</div>
+</figure>
+<figure>
+<figcaption>Todo · Light · 1280 px</figcaption>
+<div id="digest-1280" role="region" aria-label="digest 1280" class="view">
+<article lang="en">
+  <div class="brand">Atlas</div>
+  <h1>Todo reminders</h1>
+  <p class="impact">- Review the weekly report<br>- Confirm the release date</p>
+</article>
+</div>
+</figure>
+</div>
+</section>
+<section id="digest-dark" class="scenes" aria-label="Todo · Dark" tabindex="0">
+<div class="pair">
+<figure>
+<figcaption>Todo · Dark · 375 px</figcaption>
+<div id="digest-dark-375" role="region" aria-label="digest-dark 375" class="view phone dark">
+<article lang="en">
+  <div class="brand">Atlas</div>
+  <h1>Todo reminders</h1>
+  <p class="impact">- Review the weekly report<br>- Confirm the release date</p>
+</article>
+</div>
+</figure>
+<figure>
+<figcaption>Todo · Dark · 1280 px</figcaption>
+<div id="digest-dark-1280" role="region" aria-label="digest-dark 1280" class="view dark">
+<article lang="en">
+  <div class="brand">Atlas</div>
+  <h1>Todo reminders</h1>
+  <p class="impact">- Review the weekly report<br>- Confirm the release date</p>
+</article>
+</div>
+</figure>
+</div>
+</section>
+<section id="checklist">
+<h2>Acceptance checklist</h2>
+<p>DCM-NOTIF-34 covers notification HTML only. The viewing controls, captions and this checklist stay outside the email. Plain text, subject, destinations and delivery policy follow the work order. Other mail families and all app screens are outside this design.</p>
+<p>Actor for every row is a synthetic recipient. Incident uses three pending test releases on ops-demo from 10:00 to 10:42 Zurich time on 14 December 2026. Digest uses two synthetic Atlas tasks and no link. All values are illustrative. No real recipients or deliveries.</p>
+<p>For V1–V4, compare the rendered HTML part with each corresponding frame at 375 and 1280 px. Confirm the groups are easy to scan, text wraps without clipping or horizontal scroll, and content stays legible without images. The action is the only control in the email. Check its destination in T1.</p>
+<ul>
+<li><strong>DCM-NOTIF-34-V1 · Cockpit · Light · 375 / 1280 px</strong> — Read from the top. Cockpit, outage and impact lead, then three paired rows in order, one blue action and a quieter reason. No raw link or repeated body.</li>
+<li><strong>DCM-NOTIF-34-V2 · Cockpit · Dark · 375 / 1280 px</strong> — Compare the dark rendering. The dark text on the light action, hierarchy, fact rules and secondary reason remain readable on dark surfaces.</li>
+<li><strong>DCM-NOTIF-34-V3 · Todo · Light · 375 / 1280 px</strong> — Read the full two-line body. Project and title lead. No empty facts, link, action, details or reserved space.</li>
+<li><strong>DCM-NOTIF-34-V4 · Todo · Dark · 375 / 1280 px</strong> — Read both lines on the dark surface. The title remains distinct, with no missing content or empty sections.</li>
+<li><strong>DCM-NOTIF-34-T1 · Delivery · both fixtures, width independent</strong> — Inspect the synthetic multipart messages. Subject equals title. Existing plain text retains body and URL. The structured version conveys the same information in both parts. Confirm the only action targets https://cockpit.example.test/cockpit/status/activity without navigating. Missing or unusable links yield no action. Check escaping, accent fallback and self-contained styling.</li>
+<li><strong>DCM-NOTIF-34-T2 · Localization · both fixtures, width independent</strong> — Compare recipients in de, en and fr. The label, impact, facts and technical detail follow the recipient’s language. An incomplete mapping falls back to the entire body without new placeholders.</li>
+<li><strong>DCM-NOTIF-34-T3 · Isolation · both fixtures, width independent</strong> — Compare the same event with and without presentation metadata. Only mail presentation changes. Verify routing, recipient isolation, transient data, delivery outcomes and the linkless digest.</li>
+</ul>
+</section>
+</main>
+</body>
+</html>
