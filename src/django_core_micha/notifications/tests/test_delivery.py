@@ -237,3 +237,148 @@ def test_optional_inbox_returns_501_when_notification_model_is_unset(settings):
     response = NotificationInboxView.as_view()(request)
 
     assert response.status_code == 501
+
+
+@pytest.mark.parametrize("url", ["javascript:alert(1)", "//evil.test/path", "https://evil.test:bad/", "/bad path", "https://user:pass@example.test/"])
+def test_email_omits_unsafe_action(settings, url):
+    from django_core_micha.notifications.email_layout import render_email
+
+    settings.PUBLIC_ORIGIN = "https://example.test"
+    text, html = render_email("Title", "line one\nline two", url, "de")
+    assert "href=" not in html
+    assert "line one<br>line two" in html
+    assert text.count("line one\nline two") == 1
+    assert url not in text
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("url", ["javascript:alert(1)", "//evil.test/path", "https://evil.test:bad/", "/bad path", "https://user:pass@example.test/"])
+def test_send_email_omits_unsafe_destination_from_both_parts(settings, url):
+    from django.core import mail
+
+    settings.EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
+    settings.PUBLIC_ORIGIN = "https://example.test"
+    user = get_user_model().objects.create_user(username="unsafe-url", email="unsafe-url@example.test", password="password")
+    mail.outbox.clear()
+
+    delivery._send_email(title="Legacy", body="line one\nline two", url=url, users=[user], bypass_preference_check=True)
+
+    message = mail.outbox[-1]
+    assert message.body == "line one\nline two"
+    assert "href=" not in message.alternatives[0].content
+    assert "user:pass" not in message.body and "evil.test" not in message.body
+
+
+@pytest.mark.django_db
+def test_send_email_keeps_legacy_plain_text_for_valid_destination(settings):
+    from django.core import mail
+
+    settings.EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
+    settings.PUBLIC_ORIGIN = "https://example.test"
+    user = get_user_model().objects.create_user(username="valid-url", email="valid-url@example.test", password="password")
+    mail.outbox.clear()
+
+    delivery._send_email(title="Legacy", body="First\nSecond", url="/path?q=1#x", users=[user], bypass_preference_check=True)
+
+    assert mail.outbox[-1].body == "First\nSecond\n\nhttps://example.test/path?q=1#x"
+
+
+def test_email_structured_rendering_and_optional_fixtures(settings, monkeypatch):
+    import os
+    from pathlib import Path
+    from django_core_micha.notifications import email_layout
+
+    settings.PUBLIC_ORIGIN = "https://example.test"
+    settings.NOTIFICATION_EMAIL_ACCENT = "#ffffff"
+    monkeypatch.setattr(email_layout, "get_project_name", lambda: "Project & Co")
+    presentation = ("Impact <urgent>", [("Who", "A & B"), ("When", "Now")], "Detail last")
+    text, html = email_layout.render_email("Title <1>", "Legacy", "/go?q=1&b=2#part", "en", presentation)
+    assert text == "Project & Co\n\nTitle <1>\n\nImpact <urgent>\n\nWho: A & B\n\nWhen: Now\n\nOpen in Project & Co: https://example.test/go?q=1&b=2#part\n\nDetail last"
+    assert "Impact &lt;urgent&gt;" in html and "A &amp; B" in html
+    assert 'href="https://example.test/go?q=1&amp;b=2#part"' in html
+    assert html.count("<a ") == 1 and "#3D5A99" in html and "#8fb8e0" in html
+    assert html.index("Who") < html.index("When") < html.index("<a ") < html.index("Detail last")
+    settings.NOTIFICATION_EMAIL_ACCENT = "#123456"
+    _, digest = email_layout.render_email("Digest", "Body", "https://example.test/x?q=1#f", "en", ("Summary", [("Tasks", "2")], None))
+    assert "#123456" in digest and 'href="https://example.test/x?q=1#f"' in digest
+
+
+@pytest.mark.django_db
+def test_export_multipart_visual_fixtures(settings, monkeypatch):
+    import os
+    from pathlib import Path
+    from types import SimpleNamespace
+    from django.core import mail
+    from django_core_micha.notifications import dispatch, email_layout
+    from django_core_micha.notifications.text_registry import _REGISTRY as texts
+    from django_core_micha.notifications.types import NotificationType, _REGISTRY as types
+
+    settings.EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
+    user = get_user_model().objects.create_user(username="visual", email="visual@example.test")
+    user.profile = SimpleNamespace(language="en")
+    recipient = SimpleNamespace(user=user)
+    entries = {"impact": "Three pending test releases on ops-demo are affected by the outage.",
+               "start": "Start", "start-value": "14 December 2026 10:00 to 10:42 Europe/Zurich",
+               "duration": "Duration", "duration-value": "42 minutes",
+               "unit": "Affected unit", "unit-value": "3 pending test releases",
+               "detail": "Reason: scheduled maintenance."}
+    for key, value in entries.items():
+        monkeypatch.setitem(texts, key, {"en": value})
+    monkeypatch.setitem(types, "visual-incident", NotificationType(
+        key="visual-incident", category="system", mode="event", resolution="user-done", active=True,
+        email_impact_key="impact", email_fact_keys=(("start", "start-value"), ("duration", "duration-value"), ("unit", "unit-value")), email_detail_key="detail"))
+    mail.get_connection()
+    monkeypatch.setattr(email_layout, "get_project_name", lambda: "Cockpit")
+    notification = SimpleNamespace(notification_type="visual-incident", content={"title_key": "Outage on ops-demo", "body_key": "Legacy outage", "link": "https://cockpit.example.test/cockpit/status/activity"})
+    dispatch.EmailDispatcher().deliver(notification, recipient)
+    incident = mail.outbox[-1]
+    assert incident.body.index("Start:") < incident.body.index("Duration:") < incident.body.index("Affected unit:")
+    assert incident.alternatives[0][0].count("<a ") == 1
+    monkeypatch.setattr(email_layout, "get_project_name", lambda: "Atlas")
+    notification = SimpleNamespace(notification_type="visual-digest-unmapped", content={"title_key": "Todo reminders", "body_key": "Review release\nCheck deployment"})
+    dispatch.EmailDispatcher().deliver(notification, recipient)
+    digest = mail.outbox[-1]
+    assert digest.body == "Review release\nCheck deployment"
+    assert "<a " not in digest.alternatives[0][0]
+    render_dir = os.environ.get("DCM_NOTIF_RENDER_DIR")
+    if render_dir:
+        for name, message in (("incident", incident), ("digest", digest)):
+            Path(render_dir, f"{name}.html").write_text(message.alternatives[0][0], encoding="utf-8")
+            Path(render_dir, f"{name}.txt").write_text(message.body, encoding="utf-8")
+
+
+def test_incomplete_email_mapping_falls_back_to_legacy_body(monkeypatch):
+    from django_core_micha.notifications.email_layout import render_email, resolve_presentation
+    from django_core_micha.notifications.text_registry import _REGISTRY
+    from django_core_micha.notifications.types import NotificationType
+
+    monkeypatch.setitem(_REGISTRY, "impact-test", {"en": "Hello {missing}"})
+    policy = NotificationType(key="test", category="system", mode="event", resolution="user-done", active=True, email_impact_key="impact-test")
+    assert resolve_presentation(policy, "en", {}) is None
+    text, html = render_email("Title", "Complete\nlegacy body", "", "en", None)
+    assert text.count("Complete\nlegacy body") == 1
+    assert html.count("Complete<br>legacy body") == 1
+    assert "href=" not in html
+
+
+@pytest.mark.parametrize("field", ["label", "value", "detail"])
+@pytest.mark.parametrize("failure", ["missing-key", "missing-param"])
+def test_incomplete_fact_or_detail_falls_back_wholly(monkeypatch, field, failure):
+    from django_core_micha.notifications.email_layout import render_email, resolve_presentation
+    from django_core_micha.notifications.text_registry import _REGISTRY
+    from django_core_micha.notifications.types import NotificationType
+
+    for key in ("impact", "label", "value", "detail"):
+        monkeypatch.setitem(_REGISTRY, key, {"en": f"structured-{key}"})
+    if failure == "missing-key":
+        monkeypatch.delitem(_REGISTRY, field)
+    else:
+        monkeypatch.setitem(_REGISTRY, field, {"en": "broken {missing}"})
+    policy = NotificationType(key="fallback", category="system", mode="event", resolution="user-done", active=True,
+                              email_impact_key="impact", email_fact_keys=(("label", "value"),), email_detail_key="detail")
+    presentation = resolve_presentation(policy, "en", {})
+    assert presentation is None
+    text, html = render_email("Title", "Complete\nlegacy body", "", "en", presentation)
+    assert text.count("Complete\nlegacy body") == 1
+    assert html.count("Complete<br>legacy body") == 1
+    assert all(part not in text + html for part in ("structured-", "{missing}"))

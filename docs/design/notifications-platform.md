@@ -75,6 +75,23 @@ catching up to 2.35.0 / 2.14.0 is `NOTIF-23`). hram is still uninvolved, as stat
 
 ## Principle
 
+### Email presentation contract
+
+An optional `NotificationType.email_impact_key` identifies a registered notification text;
+`email_fact_keys` is an ordered sequence of `(label_key, value_key)` registry pairs, and
+`email_detail_key` optionally identifies a final detail. Texts resolve per recipient using
+the existing registry language fallback and content parameters merged with transient
+delivery context. If the impact is absent or any declared text cannot be resolved or
+formatted, the complete legacy body is rendered once with its line breaks preserved.
+Presentation is email-only and is not stored in notification content.
+
+The subject is the title. HTML and plain text contain the project name, title and either
+the structured content or the legacy body. A usable HTTP(S) link adds one localized action;
+local absolute paths resolve against `PUBLIC_ORIGIN`, and malformed or non-HTTP(S) links
+are omitted. Plain text contains the action label and URL, with no markup or empty URL line.
+`NOTIFICATION_EMAIL_ACCENT` accepts `#RRGGBB` when it meets 4.5:1 contrast on white;
+invalid or insufficient-contrast values fall back to `#3D5A99`. Dark mode uses `#8FB8E0`.
+
 Decouple **Message** (what/why) from **Delivery** (how). One authoring point → a **Router**
 resolves the channel set → per-channel **dispatchers** deliver → **one canonical status**, every
 surface is a **projection** of it. Preferences are a **category × channel** matrix. `base-owns-all`

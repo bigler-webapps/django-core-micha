@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.74.0
+
+- Notification types can opt into localized structured email presentation with safe links and an accessible accent, while other notification channels retain their existing payloads.
+
 ## 3.73.0
 
 - Apps without project-based chat or billing can opt into managed receipt and bank statement extraction under Access v1 and v2. User, Privileged, Operator and the app must explicitly agree on one OpenAI or Anthropic API source and model. Conflicts stop extraction before dispatch. The option defaults to off. See the [managed AI contract](docs/design/assistant-chat.md#managed-document-extraction).

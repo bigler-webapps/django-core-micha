@@ -77,7 +77,8 @@ def test_email_dispatch_renders_registered_text_in_app_profile_language(language
     assert result.ok is True
     assert len(mail.outbox) == 1
     assert mail.outbox[0].to == [user.email]
-    assert (mail.outbox[0].subject, mail.outbox[0].body) == TRANSLATIONS[language]
+    assert mail.outbox[0].subject == TRANSLATIONS[language][0]
+    assert TRANSLATIONS[language][1] in mail.outbox[0].body
 
 
 @pytest.mark.django_db
@@ -92,7 +93,8 @@ def test_contact_profile_language_takes_precedence_over_app_profile():
 
     dispatch_module.EmailDispatcher().deliver(recipient.notification, recipient)
 
-    assert (mail.outbox[0].subject, mail.outbox[0].body) == TRANSLATIONS["en"]
+    assert mail.outbox[0].subject == TRANSLATIONS["en"][0]
+    assert TRANSLATIONS["en"][1] in mail.outbox[0].body
 
 
 @pytest.mark.django_db
@@ -120,7 +122,8 @@ def test_missing_or_unsupported_profile_languages_default_to_german(
     dispatch_module.EmailDispatcher().deliver(recipient.notification, recipient)
 
     assert mail.outbox[0].to == [user.email]
-    assert (mail.outbox[0].subject, mail.outbox[0].body) == TRANSLATIONS[expected_language]
+    assert mail.outbox[0].subject == TRANSLATIONS[expected_language][0]
+    assert TRANSLATIONS[expected_language][1] in mail.outbox[0].body
 
 
 @pytest.mark.django_db
@@ -132,7 +135,8 @@ def test_none_contact_profile_uses_available_app_profile():
     )
     dispatch_module.EmailDispatcher().deliver(recipient.notification, recipient)
     assert mail.outbox[0].to == [user.email]
-    assert (mail.outbox[0].subject, mail.outbox[0].body) == TRANSLATIONS["fr"]
+    assert mail.outbox[0].subject == TRANSLATIONS["fr"][0]
+    assert TRANSLATIONS["fr"][1] in mail.outbox[0].body
 
 
 @pytest.mark.django_db
@@ -152,7 +156,8 @@ def test_missing_reverse_contact_relation_uses_app_profile(monkeypatch):
     monkeypatch.setattr(type(user), "contact_profile", property(missing_contact), raising=False)
     dispatch_module.EmailDispatcher().deliver(recipient.notification, recipient)
     assert mail.outbox[0].to == [user.email]
-    assert (mail.outbox[0].subject, mail.outbox[0].body) == TRANSLATIONS["en"]
+    assert mail.outbox[0].subject == TRANSLATIONS["en"][0]
+    assert TRANSLATIONS["en"][1] in mail.outbox[0].body
 
 
 @pytest.mark.django_db
@@ -186,4 +191,60 @@ def test_canonical_email_delivery_respects_preference_and_renders_language(monke
     assert deliveries.filter(status="sent").exists() is opted_in
     if opted_in:
         assert mail.outbox[0].to == [user.email]
-        assert (mail.outbox[0].subject, mail.outbox[0].body) == TRANSLATIONS["en"]
+        assert mail.outbox[0].subject == TRANSLATIONS["en"][0]
+        assert TRANSLATIONS["en"][1] in mail.outbox[0].body
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(("language", "expected", "label"), [("de", "de", "In Example öffnen"), ("en", "en", "Open in Example"), ("fr", "fr", "Ouvrir dans Example"), ("it", "de", "In Example öffnen")])
+@pytest.mark.parametrize("has_detail", [True, False])
+def test_structured_email_uses_recipient_language(settings, monkeypatch, language, expected, label, has_detail):
+    from django_core_micha.notifications import email_layout
+
+    settings.EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
+    settings.PUBLIC_ORIGIN = "https://example.test"
+    monkeypatch.setattr(email_layout, "get_project_name", lambda: "Example")
+    register_notification_text("impact", {lang: f"impact-{lang}" for lang in TRANSLATIONS})
+    for key in ("first-label", "first-value", "second-label", "second-value", "detail"):
+        register_notification_text(key, {lang: f"{key}-{lang} {{stored}} {{transient}}" for lang in TRANSLATIONS})
+    user, recipient = _make_recipient(f"structured-{language}", profile_language=language)
+    recipient.notification.content["link"] = "/open"
+    recipient.notification.content["params"] = {"stored": "event", "transient": "old"}
+    monkeypatch.setitem(TYPE_REGISTRY, recipient.notification.notification_type, NotificationType(
+        key=recipient.notification.notification_type, category="system", mode="event",
+        resolution="user-done", active=True, email_impact_key="impact",
+        email_fact_keys=(("first-label", "first-value"), ("second-label", "second-value")),
+        email_detail_key="detail" if has_detail else None,
+    ))
+    mail.outbox.clear()
+    dispatch_module.EmailDispatcher().deliver(recipient.notification, recipient, {"transient": "context"})
+    assert mail.outbox[0].to == [user.email]
+    body = mail.outbox[0].body
+    assert f"impact-{expected}" in body
+    facts = [f"{key}-{expected} event context" for key in ("first-label", "first-value", "second-label", "second-value")]
+    assert all(fact in body for fact in facts)
+    assert [body.index(fact) for fact in facts] == sorted(body.index(fact) for fact in facts)
+    assert (f"detail-{expected} event context" in body) is has_detail
+    assert label in mail.outbox[0].body
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("language", ("de", "en", "fr", "it"))
+@pytest.mark.parametrize("case", ("missing-key", "missing-param", "unregistered", "unmapped"))
+def test_structured_email_fallback_preserves_complete_legacy_body(settings, monkeypatch, language, case):
+    settings.EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
+    user, recipient = _make_recipient(f"fallback-{language}-{case}", profile_language=language)
+    register_notification_text("impact", {lang: "structured impact" for lang in TRANSLATIONS})
+    register_notification_text("fact-label", {lang: "structured label" for lang in TRANSLATIONS})
+    register_notification_text("fact-value", {lang: "value {missing}" if case == "missing-param" else "structured value" for lang in TRANSLATIONS})
+    key = recipient.notification.notification_type
+    if case != "unregistered":
+        metadata = {} if case == "unmapped" else {"email_impact_key": "impact", "email_fact_keys": (("fact-label", "absent" if case == "missing-key" else "fact-value"),)}
+        monkeypatch.setitem(TYPE_REGISTRY, key, NotificationType(key=key, category="system", mode="event", resolution="user-done", active=True, **metadata))
+    mail.get_connection()
+    dispatch_module.EmailDispatcher().deliver(recipient.notification, recipient)
+    message = mail.outbox[-1]
+    expected = TRANSLATIONS[language if language in TRANSLATIONS else "de"][1]
+    assert message.body == expected
+    assert message.body.count(expected) == 1
+    assert all(value not in message.body + message.alternatives[0][0] for value in ("structured", "{missing}", "fact-label", "fact-value"))

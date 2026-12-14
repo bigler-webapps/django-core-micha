@@ -52,6 +52,10 @@ class NotificationType:
     push_open_label_key: str | None = None
     push_done_label_key: str | None = None
 
+    email_impact_key: str | None = None
+    email_fact_keys: tuple[tuple[str, str], ...] = ()
+    email_detail_key: str | None = None
+
     def __post_init__(self):
         if self.mode not in VALID_NOTIFICATION_MODES:
             raise ValueError(f"Unknown notification mode: {self.mode}")

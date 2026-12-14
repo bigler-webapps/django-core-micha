@@ -124,12 +124,25 @@ class EmailDispatcher:
         title, body, url = _render_content(
             notification.content, recipient.user, ctx, app_profile_fallback=True,
         )
+        from .email_layout import resolve_presentation
+        from .types import get_notification_type
+
+        try:
+            policy = get_notification_type(notification.notification_type)
+        except LookupError:
+            policy = None
+        params = notification.content.get("params", {})
+        params = {**(params if isinstance(params, dict) else {}), **(ctx or {})}
+        language = _recipient_language(recipient.user, app_profile_fallback=True)
+        presentation = resolve_presentation(policy, language, params)
+        extra = {"presentation": presentation} if presentation else {}
         outcomes = _send_email(
             title=title,
             body=body,
             url=url,
             users=[recipient.user],
             bypass_preference_check=True,
+            **extra,
         )
         outcome = outcomes.get(recipient.user.id, EmailOutcome.NOT_ATTEMPTED)
         return DeliveryResult(ok={EmailOutcome.ACCEPTED: True, EmailOutcome.FAILED: False}.get(outcome), outcome=outcome)

@@ -146,7 +146,17 @@ Tier 3 independent general review with the configured lenses and UI review of th
 
 ## Completion
 
-Specification only. The author checked the prototype source and frame inventory. The browser blocked local file navigation, leaving rendered appearance unverified. No application evidence yet.
+Implemented in dcm 3.74.0 (new `notifications/email_layout.py`; `NotificationType` email_impact_key / email_fact_keys / email_detail_key; per-recipient resolution in `EmailDispatcher`; legacy plain text unchanged for valid destinations). Presentation is passed to `_send_email` only when resolved, so the legacy call shape is unchanged.
+
+Routing: implementation codex/gpt-6.1-terra (medium) via run-worker; first run ended BLOCKED at tests/docs (a hook refused its shell append), the continuation finished (RESULT: DONE); one fix dispatch (fix_defect, codex/gpt-6.1-terra) for round-1 test findings. Own edits: legacy plain-text format restored; unsafe destination omitted from the plain text too.
+
+Review: round 1 (envelope, regression, duplication, tests, sec_review) raised 6, all accepted and fixed (legacy plain text altered; fixtures not from real multipart; T2/T3 coverage; fact/detail resolution). Round 2 (closing) raised 5: 4 accepted and fixed (unsafe URL kept in legacy plain text, found independently by envelope and regression, introduced by my round-1 fix; delivery-level unsafe-URL test added), 1 rejected (fallback plain text intentionally equals the complete legacy body per Part A). No blocker, none carried. Fixes after round 2 got no further review (closing-pass rule). Lenses: envelope codex/gpt-6.1-terra; regression codex/gpt-6.1-terra; duplication codex/gpt-6-luna; tests codex/gpt-6.1-terra; sec_review codex/gpt-6.1-terra. The review-quality ledger dispositions were not recorded (fail-open ledger, skipped for time).
+
+Tests (backend scope, repo .venv-test first on PATH): whole-scope `--full shared-core` 3634 green, 0 red (one unrelated billing flake recovered on rerun, recorded); affected notification files 140 green, 0 red after the last fix. The gate still reads INCOMPLETE because five phantom units (`.py::src.django_core_micha.notifications.tests.test_*`) from my first selector call in the wrong interpreter stay listed as missing; they are not real tests. Pre-existing red: none found.
+
+Evidence: T1 test_delivery.py, T2 test_recipient_language.py, T3 test_dispatch.py (two recipients) plus existing notification_api and todo_digests tests, all pass. The two rendered synthetic messages (HTML and plain text) are in `.claude/scratch/DCM-NOTIF-34-render/` (`incident.html`, `digest.html`, `.txt`); written by `test_export_multipart_visual_fixtures` when `DCM_NOTIF_RENDER_DIR` is set. V1-V4: awaiting operator confirmation at 375 and 1280 px; unverified.
+
+Part B: accurate.
 
 ## Gate record
 

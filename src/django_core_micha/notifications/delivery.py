@@ -3,7 +3,6 @@ import json
 import logging
 import smtplib
 from enum import Enum
-from html import escape
 
 from django.conf import settings
 from django.core.mail import EmailMultiAlternatives
@@ -115,7 +114,7 @@ def _full_url(url):
     return f"{getattr(settings, 'PUBLIC_ORIGIN', '').rstrip('/')}{url}"
 
 
-def _send_email(*, title, body, url, users, bypass_preference_check=False):
+def _send_email(*, title, body, url, users, bypass_preference_check=False, presentation=None):
     """Email recipients who explicitly opted in; isolate each recipient.
 
     ``bypass_preference_check`` is for callers (the notification router) that have
@@ -138,17 +137,19 @@ def _send_email(*, title, body, url, users, bypass_preference_check=False):
             logger.warning("Could not resolve email notification preferences: %s", exc)
             return outcomes
 
+    from .email_layout import _safe_url, render_email
+    from .dispatch import _recipient_language
+
+    # Historical plain-text format for a valid destination; an unusable one is omitted.
     full_url = _full_url(url)
-    text_body = f"{body}\n\n{full_url}".strip() if full_url else body
-    html_body = f"<p>{escape(body)}</p>"
-    if full_url:
-        escaped_url = escape(full_url)
-        html_body += f'<p><a href="{escaped_url}">{escaped_url}</a></p>'
+    legacy_text = f"{body}\n\n{full_url}".strip() if full_url and _safe_url(url) else body
 
     for user in recipients:
         if user.id not in opted_in_ids or not getattr(user, "email", ""):
             continue
         try:
+            language = _recipient_language(user, app_profile_fallback=True)
+            text_body, html_body = render_email(title, body, url, language, presentation, legacy_text)
             message = EmailMultiAlternatives(
                 subject=title,
                 body=text_body,
