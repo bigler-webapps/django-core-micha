@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased
+## 3.72.0
+
+- Published offers use central BCO checkout and verified payment delivery for personal, team and project purchases. Fixed EUR and CHF prices, annual installments, reconciliation, refunds and withdrawal handling keep each effect on the original payer. Legacy checkout stays available for apps outside central mode.
+- Managed billing combines group benefits, paid plans and individual allowances. Operator usage is accounted for separately. Purchased tokens stay in the original app after cancellation.
+- Managed chat and completion bind model choices to the authorized group and funding route. Subscription grants are checked separately for chat and completion. App masking decisions remain independent. Chats can receive generated titles after the first reply.
+- Apply the additive migrations for installed apps through billing 0020, ai_policy 0005 and assistant 0022. Existing team packages start unbound. See [billing](docs/design/billing.md) and [assistant chat](docs/design/assistant-chat.md) for integration and recovery guidance.
 
 - Add an app-attested team billing context, per-member term ceilings, isolated reservations and revisioned package bindings. Central team checkout uses the authorized team UUID. Existing consumers retain their legacy checkout and account views.
 

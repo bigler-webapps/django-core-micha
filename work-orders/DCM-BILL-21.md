@@ -141,6 +141,8 @@ Gate #1 approved by the operator 2026-12-14 (BCO Expertenchat: "Gate #1 für CHA
 
 2026-12-14 — Operator exception in this thread after two blocked zero-exit worker runs. Direct Orchestrator implementation authorized with all reviews and tests retained.
 
+2026-12-14 — Operator release (follow-up in the DCM-BILL-21 thread after UCM-BILL-13 landed at a8ed4d6). Run the combined checks, publish the DCM minor to PyPI and verify the artifact. This ends the publication hold. No major, npm release or consumer pin.
+
 ## Completion
 
 
@@ -172,4 +174,12 @@ Security and exposure check by the Orchestrator covered the trusted request reso
 
 PostgreSQL evidence on 3e7757e+809ad331 with the DCM test environment first on PATH. Ran `python -I "C:/Users/Micha Bigler/Documents/webapps/.claude/scripts/tests.py" --repo django-core-micha --wo DCM-BILL-21 --scope backend --select src/django_core_micha/billing/tests --select src/django_core_micha/assistant/tests/test_chat_masking_modes.py --select src/django_core_micha/assistant/tests/test_mcp_masking_modes.py --select src/django_core_micha/assistant/tests/test_completion.py` (844 passed, zero skipped), and `python -I "C:/Users/Micha Bigler/Documents/webapps/.claude/scripts/acceptance.py" --repo django-core-micha --wo DCM-BILL-21 --ids DCM-BILL-21-T1` (97 passed). Initial fixture failures used an invalid zero output bound, corrected before final evidence.
 
-Hold 3.71.0 unchanged. Pending UCM-BILL-13 testing, combined two-core release checks, accumulated release notes and artifact verification before the later minor publication. No consumer pin.
+The implementation landing kept 3.71.0 unchanged. UCM-BILL-13 subsequently tested the contract and landed at a8ed4d6.
+
+### Pilot release
+
+Round 3 is for the explicit operator release of the new version and accumulated changelog. Reviewed the changes since 57a7656 (3.71.0) across billing, ai_policy and assistant, including BILL-19/20/21 and CHAT-38/39/42. No dependency, workflow or consumer change. PyPI baseline 3.71.0 matched the corresponding Git sources in both archives. The consumer contract is unchanged since c6f64d2.
+
+Combined checks before bump on DCM f90fbb0 and UCM d893571 (register 3cbbb62). The full UCM run found five inline styles in team billing and chat. The owning UCM session fixed the styles and recorded the full frontend pass (1655, zero skipped) and T2 (58) in UCM-BILL-13. DCM Orchestrator repeated the two frontend selections recorded in that WO, excluding its register flag (36 chat/account files and 30 billing files, 328 and 238 passed). Repeated the DCM team and payment compatibility selection (22 passed). The DCM test environment was first on PATH. Full DCM gate via tests.py --repo django-core-micha --wo DCM-BILL-21 --scope backend --full shared-core passed on f90fbb0+da39a3ee with 3585 cases, zero failures and three skips (Windows symlinks, allauth reader variant, real Docker disposal proof). Synthetic coverage includes independent subscription grants, managed selection, masking, fractional CHF, fixed EUR, duplicate effects, lost acknowledgements, refund ordering, project payer isolation, central mode without direct Stripe, team exhaustion and legacy opt-out. No real payments.
+
+Release review: codex/gpt-6.1-terra · lenses: envelope, regression, tests, sec_review, duplication (codex/gpt-6-luna) · R1 6/4 · R2 7/5 + delta regression/security 1/0 · R3 explicit operator release 0/0 · 14 raised · 9 accepted · worst accepted: blocker (fixed). R3 independently inspected the release diff. No findings. The Orchestrator verified the release changes are limited to metadata, notes and the WO. The existing workflow publishes on a main version increase. Artifact verification pending.
