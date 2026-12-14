@@ -146,6 +146,20 @@ Tier 3 independent general review with the configured lenses and UI review of th
 
 ## Completion
 
+
+<!-- acceptance:begin -->
+Acceptance (local-stack, ; derived cause: none)
+
+| ID | Type | Status | Run time | Evidence | Reason |
+|---|---|---|---|---|---|
+| DCM-NOTIF-34-T1 | T | pass | 2026-12-14 22:19 | .claude/scratch/acceptance-DCM-NOTIF-34 @a0823c6+fcb8dec2; scope backend, 32 tests, batched x3; shared batch wall 11.89s; reported test time 8.95s; files/classes: src.django_core_micha.notifications.tests.test_delivery 6.77s, src.django_core_micha.notifications.tests.test_dispatch 0.21s, src.django_core_micha.notifications.tests.test_notification_api 0.45s, src.django_core_micha.notifications.tests.test_recipient_language 0.56s, src.django_core_micha.notifications.tests.test_todo_digests 0.96s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup |  |
+| DCM-NOTIF-34-T2 | T | pass | 2026-12-14 22:19 | .claude/scratch/acceptance-DCM-NOTIF-34 @a0823c6+fcb8dec2; scope backend, 38 tests, batched x3; shared batch wall 11.89s; reported test time 8.95s; files/classes: src.django_core_micha.notifications.tests.test_delivery 6.77s, src.django_core_micha.notifications.tests.test_dispatch 0.21s, src.django_core_micha.notifications.tests.test_notification_api 0.45s, src.django_core_micha.notifications.tests.test_recipient_language 0.56s, src.django_core_micha.notifications.tests.test_todo_digests 0.96s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup |  |
+| DCM-NOTIF-34-T3 | T | pass | 2026-12-14 22:19 | .claude/scratch/acceptance-DCM-NOTIF-34 @a0823c6+fcb8dec2; scope backend, 70 tests, batched x3; shared batch wall 11.89s; reported test time 8.95s; files/classes: src.django_core_micha.notifications.tests.test_delivery 6.77s, src.django_core_micha.notifications.tests.test_dispatch 0.21s, src.django_core_micha.notifications.tests.test_notification_api 0.45s, src.django_core_micha.notifications.tests.test_recipient_language 0.56s, src.django_core_micha.notifications.tests.test_todo_digests 0.96s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup |  |
+| DCM-NOTIF-34-V1 | V | pass | 2026-12-14T21:19:18.468566+00:00 | operator Operator; chat 2026-12-14: rendered incident.html viewed, confirmed V1 to V4; @a0823c6+da39a3ee |  |
+| DCM-NOTIF-34-V2 | V | pass | 2026-12-14T21:19:21.820325+00:00 | operator Operator; chat 2026-12-14: rendered incident.html viewed, confirmed V1 to V4; @a0823c6+da39a3ee |  |
+| DCM-NOTIF-34-V3 | V | pass | 2026-12-14T21:19:24.324623+00:00 | operator Operator; chat 2026-12-14: rendered digest.html viewed, confirmed V1 to V4; @a0823c6+da39a3ee |  |
+| DCM-NOTIF-34-V4 | V | pass | 2026-12-14T21:19:27.284136+00:00 | operator Operator; chat 2026-12-14: rendered digest.html viewed, confirmed V1 to V4; @a0823c6+da39a3ee |  |
+<!-- acceptance:end -->
 Implemented in dcm 3.74.0 (new `notifications/email_layout.py`; `NotificationType` email_impact_key / email_fact_keys / email_detail_key; per-recipient resolution in `EmailDispatcher`; legacy plain text unchanged for valid destinations). Presentation is passed to `_send_email` only when resolved, so the legacy call shape is unchanged.
 
 Routing: implementation codex/gpt-6.1-terra (medium) via run-worker; first run ended BLOCKED at tests/docs (a hook refused its shell append), the continuation finished (RESULT: DONE); one fix dispatch (fix_defect, codex/gpt-6.1-terra) for round-1 test findings. Own edits: legacy plain-text format restored; unsafe destination omitted from the plain text too.
