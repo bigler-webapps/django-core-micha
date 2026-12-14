@@ -255,6 +255,8 @@ async def prepare_disclosure(disclosure, user, chat, system, messages, execution
 
 
 async def disclosure_client(client, disclosure, authorize, cancel_event):
+    if authorize is not None and not await authorize():
+        raise DriverError("access_lost")
     if disclosure is not None and disclosure._mode is not None and not disclosure.active:
         await disclosure.recheck()
     if disclosure is not None and disclosure.active:

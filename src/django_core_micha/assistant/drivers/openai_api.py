@@ -252,8 +252,6 @@ class OpenAIDriver:
                 buffered_text = []
                 started = False
                 try:
-                    if execution is not None and authorize and not await authorize():
-                        raise DriverError("access_lost")
                     provider_tools = list(specs)
                     if execution is not None:
                         provider_tools.append({"type": "code_interpreter", "container": container_id,

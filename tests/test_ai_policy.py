@@ -215,6 +215,50 @@ def access_policy(revision):
     return value
 
 
+def test_group_only_uses_current_persisted_authority(managed_settings, monkeypatch):
+    from datetime import timedelta
+    from django.contrib.auth import get_user_model
+    from django.utils import timezone
+    from django_core_micha.ai_policy.group_selection import group_entries, resolve_group_selection
+    from django_core_micha.billing.effective import store_billing_snapshot
+
+    user = get_user_model().objects.create_user(username="group-only")
+    monkeypatch.setattr("django_core_micha.ai_policy.group_selection.source_available", lambda row: True)
+    data = access_policy(1)
+    data["access"]["privileged"]["masking"]["acct-a"]["mode"] = "standard"
+    def store(scope, key, payload, revision=1, revoked=False, app="bigler-consult"):
+        return store_billing_snapshot(app=app, scope_type=scope, scope_key=key,
+            revision=revision, revoked=revoked, payload=payload)
+    def entries():
+        return group_entries(user, project="project", refresh=False)
+    with managed_settings, override_settings(DCM_BILLING_APP="bigler-consult",
+            DCM_BILLING_PLAN_FEATURES=None, DCM_AI_POLICY_GROUP_ONLY=True,
+            DCM_ASSISTANT_SCOPE_PERMISSION=lambda user, scope: True):
+        apply_policy(data)
+        store("group", "user", {})
+        assert entries() == []
+        store("account", str(user.pk), {"group": "user"}, app="other-app")
+        assert entries() == []
+        store("account", str(user.pk), {"group": "user"})
+        initial = entries()
+        assert initial and {row["group"] for row in initial} == {"user"}
+        key = initial[0]["entry_id"]
+        store("account", str(user.pk), {"group": "privileged"}, revision=2)
+        # A missing privileged rule must not be mistaken for an expired grant.
+        assert entries() == []
+        store("group", "privileged", {"plan": "free"})
+        assert {row["group"] for row in entries()} == {"privileged"}
+        with pytest.raises(ValueError, match="invalid_selection"):
+            resolve_group_selection(user, project="project", entry=key, revision=1, refresh=False)
+        store("account", str(user.pk), {}, revision=3, revoked=True)
+        assert {row["group"] for row in entries()} == {"user"}
+        store("account", str(user.pk), {"group": "privileged",
+            "expires_at": (timezone.now() - timedelta(seconds=1)).isoformat()}, revision=4)
+        assert {row["group"] for row in entries()} == {"user"}
+        store("group", "user", {}, revision=2, revoked=True)
+        assert entries() == []
+
+
 @pytest.mark.parametrize("version", [1, 2])
 @pytest.mark.parametrize("provider,family,driver", [("openai", "sol", "openai_api"),
                                                   ("claude", "sonnet", "anthropic_api")])

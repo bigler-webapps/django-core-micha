@@ -96,4 +96,24 @@ Gate #1 approved by the operator 2026-12-14 (BCO coordination 01a27611-4c49-7390
 
 ## Completion
 
-Planned. No implementation, tests or release yet.
+
+<!-- acceptance:begin -->
+Acceptance (local-stack, ; derived cause: none)
+
+| ID | Type | Status | Run time | Evidence | Reason |
+|---|---|---|---|---|---|
+| DCM-CHAT-44-T1 | T | pass | 2026-12-14 23:56 | .claude/scratch/acceptance-DCM-CHAT-44 @c68fd12+1b8506b7; scope backend, 69 tests, batched x2; shared batch wall 16.08s; reported test time 13.20s; files/classes: src.django_core_micha.assistant.tests.test_completion 1.43s, src.django_core_micha.assistant.tests.test_managed_policy 3.48s, src.django_core_micha.billing.tests.test_effective_usage 1.95s, tests.test_ai_policy 6.34s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup |  |
+| DCM-CHAT-44-T2 | T | pass | 2026-12-14 23:56 | .claude/scratch/acceptance-DCM-CHAT-44 @c68fd12+1b8506b7; scope backend, 35 tests, batched x2; shared batch wall 16.08s; reported test time 13.20s; files/classes: src.django_core_micha.assistant.tests.test_completion 1.43s, src.django_core_micha.assistant.tests.test_managed_policy 3.48s, src.django_core_micha.billing.tests.test_effective_usage 1.95s, tests.test_ai_policy 6.34s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup |  |
+<!-- acceptance:end -->
+Local implementation and acceptance complete. Push held under the no-publication condition. The main workflow watches source paths and publishes on a failed PyPI version lookup. No version, pin, activation or deployment changes.
+
+BCO-AI-5 and MAANA-AI-7 contract
+- DCM_AI_POLICY_GROUP_ONLY defaults off. After authenticated import a consumer may resolve API choices using current local group and account snapshots without a feature mapper. Local Operator attestation requires explicit cost limits. Existing usage adapters and managed billing denials remain mandatory.
+- Use the opaque entry and policy revision for the authenticated actor, scope and workload. Reselect after relevant authority changes. Completion requires current dispatch_check consent and matching route capability in modes. Consumer adoption requires a separate release and verified import.
+
+Part B: errors: the implementer also needed turns.py, both API drivers and their common disclosure boundary, plus dedicated authority and chat tests. The checkout is 3.75.0. Use .venv-test for the sanctioned runners due to the global Django/DRF mismatch.
+
+Implementation ran in scoped chunks on codex/gpt-6.1-terra medium after an incomplete first dispatch. No fallback. FOREIGN-OPEN paths belonged to earlier chunks or this WO's register update.
+Review: codex/gpt-6.1-terra · lenses: requirements, engineering, tests, sec_review · rounds 1+2 · 7 raised · 7 accepted · worst accepted: defect · all fixed · 0 carried.
+Round 1 narrowed authority evidence to applicable rules, isolated forged Operator elevation and verified managed denials through completion. The full run caught duplicate checks, now consolidated immediately before API requests. Round 2 self-check: Closing review fixes only add assertions and synthetic tests in three reviewed test files for replay/conflict, reselection, revoked session on retry and both API clients. Inspected the delta. No runtime change. All 106 selected tests and T1/T2 passed.
+Full backend gate passed with 3714 listed, 3 skipped. Final affected run passed 106 tests, including the API drivers with fake clients. Combined gate green for 3718 listed, no missing or red results. Evidence folders tests-django-core-micha-20261214-234821 and tests-django-core-micha-20261214-235551.

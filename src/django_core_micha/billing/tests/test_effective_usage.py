@@ -194,3 +194,31 @@ def test_allowance_only_covers_reserved_part_and_reversal_restores_only_payment(
     assert token_balance(actor) == 4
     reverse_ai_settlement(actor, "split", reason="synthetic")
     assert token_balance(actor) == 4
+
+
+@pytest.mark.parametrize("group_only", [False, True])
+def test_group_only_setting_preserves_billing_entitlements_and_metering(actor, settings, group_only):
+    from django_core_micha.billing.effective import require_purchase_permission, resolve_effective_billing
+    from django_core_micha.billing.metering import TOKEN_PICO
+
+    settings.DCM_AI_POLICY_GROUP_ONLY = group_only
+    store("group", "user", {"monthly_tokens": 0, "monthly_chf": 1,
+                             "request_chf": 1, "purchase_allowed": True}, revision=2)
+    policy = resolve_effective_billing(app="synthetic", user=actor)
+    assert (policy.plan, policy.features, policy.monthly_chf, policy.request_chf) == (
+        "free", frozenset({"chat"}), 1, 1)
+    assert require_purchase_permission(app="synthetic", user=actor).purchase_allowed
+    with pytest.raises(PermissionDenied):
+        reserve(actor, "feature-denied", feature="paid")
+    reserve(actor, "metered")
+    settlement = settle_ai_reservation(actor, "metered", input_tokens=1, output_tokens=0)
+    assert settlement.charged_pico == TOKEN_PICO
+    assert token_balance(actor) == 3
+    with pytest.raises(PermissionDenied, match="monthly"):
+        reserve(actor, "limit-denied")
+    store("account", str(actor.pk), {}, revision=2, revoked=True)
+    with pytest.raises(PermissionDenied):
+        require_purchase_permission(app="synthetic", user=actor)
+    store("group", "user", {}, revision=3, revoked=True)
+    with pytest.raises(PermissionDenied):
+        reserve(actor, "managed-denied")

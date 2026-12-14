@@ -258,8 +258,6 @@ class AnthropicDriver:
                 buffered_text = []
                 reported_requests = 0
                 try:
-                    if execution is not None and authorize and not await authorize():
-                        raise DriverError("access_lost")
                     execution_possible = execution is not None
                     client = await disclosure_client(self.client, disclosure, authorize, cancel_event)
                     started = True

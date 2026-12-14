@@ -26,6 +26,8 @@ def group_entries(user, *, project, chat=None, refresh=True):
 
 def verify_group_selection(user, *, project, entry, revision, effort=None, chat=None):
     from django_core_micha.ai_policy.group_selection import resolve_group_selection
+    if getattr(settings, "DCM_AI_POLICY_GROUP_ONLY", False) is True and not policy_enabled():
+        raise ValueError("invalid_selection")
     row = resolve_group_selection(user, project=project, entry=entry, revision=revision,
                                   effort=effort, chat=chat, rows=entries())
     if not _usable(user, row):
@@ -34,6 +36,8 @@ def verify_group_selection(user, *, project, entry, revision, effort=None, chat=
 
 
 def active():
+    if getattr(settings, "DCM_AI_POLICY_GROUP_ONLY", False) is True:
+        return True
     if policy_enabled():
         try:
             refresh_policy()

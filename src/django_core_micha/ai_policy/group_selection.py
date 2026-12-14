@@ -66,6 +66,8 @@ def _selection_id(state, user, project, group, workload, row):
               state.revision, row['provider'], row['family'], row['source_id'],
               row['driver'], row['model'], row['masking_mode'], row['masking_contract'],
               row.get('grant_revision', '')]
+    if row.get('_group_authority'):
+        values.append(row['_group_authority'])
     return salted_hmac('dcm.ai-policy.group-selection.v1',
                        json.dumps(values, separators=(',', ':'), ensure_ascii=True),
                        algorithm='sha256').hexdigest()
@@ -95,17 +97,33 @@ def group_entries(user, *, project, workload='chat', chat=None, rows=(), refresh
         state = current_policy()
         if not state or not state.access or state.app_id != getattr(settings, 'DCM_BILLING_APP', None):
             return []
+        group_only = (getattr(settings, 'DCM_AI_POLICY_GROUP_ONLY', False) is True
+                      and workload in ('chat', 'completion'))
+        authority = None
+        if group_only:
+            from .group_authority import resolve_group_authority
+            authority = resolve_group_authority(app=state.app_id, user=user)
+            if not authority:
+                return []
         billing = resolve_effective_billing(app=state.app_id, user=user)
-        group = billing.group if billing else None
+        if group_only:
+            group, authority_evidence = authority
+            if getattr(settings, 'DCM_BILLING_PLAN_FEATURES', None) and (not billing or billing.group != group):
+                return []
+        else:
+            group = billing.group if billing else None
+            authority_evidence = ''
         if group not in ('user', 'privileged', 'operator'):
             return []
         access = state.access[group]
         contract = masking_contract()
+        if group_only and workload == 'completion' and contract != MODES:
+            return []
         scoped = SimpleNamespace(families=access['families'], revision=state.revision)
         candidates = [row for row in _family_policy_rows(list(rows), user, scoped, workload)
                       if row['driver'] != 'claude_cli']
         subscription_preferred = False
-        if group == 'operator' and state.access.get('contract_version') == 2:
+        if group == 'operator' and not (group_only and not billing) and state.access.get('contract_version') == 2:
             grant = access.get('claude_subscription')
             grant = grant.get(workload) if isinstance(grant, dict) else None
             if isinstance(grant, dict):
@@ -123,7 +141,7 @@ def group_entries(user, *, project, workload='chat', chat=None, rows=(), refresh
                     candidates.extend(_subscription_candidates(state, access, user, workload, evidence, list(rows)))
                 except Exception:
                     pass
-        elif group == 'operator' and workload == 'chat' and chat is not None:
+        elif group == 'operator' and not (group_only and not billing) and workload == 'chat' and chat is not None:
             from django_core_micha.assistant.operator_route import operator_resolution
             from django_core_micha.assistant.subscription_route import check_subscription_evidence
             try:
@@ -158,9 +176,11 @@ def group_entries(user, *, project, workload='chat', chat=None, rows=(), refresh
             if not route_label:
                 continue
             row = {**row, 'masking_mode': mapping['mode'], 'masking_contract': contract, 'group': group,
+                   '_group_authority': authority_evidence,
                    'family_label': PROVIDER_FAMILIES[row['provider']][row['family']],
                    'route_label': route_label, 'policy_revision': state.revision}
             row['entry_id'] = _selection_id(state, user, project, group, workload, row)
+            row.pop('_group_authority', None)
             row['is_default'] = row.pop('_subscription_default', None)
             if row['is_default'] is None:
                 row['is_default'] = not subscription_preferred and (row['source_id'], row['model']) == (

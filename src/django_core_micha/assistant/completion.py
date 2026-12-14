@@ -67,6 +67,10 @@ async def acomplete(user, *, prompt, system="", entry=None, source=None, driver=
     if response_schema is not None and not check_schema(response_schema): raise DriverError("invalid_schema")
     source_id = ""
     managed_binding = False
+    from django.conf import settings
+    group_only = getattr(settings, "DCM_AI_POLICY_GROUP_ONLY", False) is True and purpose != "extraction"
+    if group_only and (not policy_enabled() or not callable(dispatch_check)):
+        raise DriverError("invalid_selection")
     from .group_chat_selection import active
     if dispatch_check is not None and (not policy_enabled() or not await sync_to_async(dispatch_check)()):
         raise DriverError("invalid_selection")
@@ -212,7 +216,7 @@ async def acomplete(user, *, prompt, system="", entry=None, source=None, driver=
                         cancel_event=None, session_id=None, max_tool_calls=get_limit("max_tool_calls"),
                         response_schema=response_schema,
                         **({"disclosure": disclosure} if disclosure else {}),
-                        **({"authorize": authorize_route} if guard is not None or (dispatch_check is not None and driver == "claude_cli") else {})):
+                        **({"authorize": authorize_route} if guard is not None or dispatch_check is not None or managed_binding else {})):
                     if event.get("type")=="delta":
                         chunks.append(event.get("text", ""))
                         if sum(len(part.encode("utf-8")) for part in chunks)>get_limit("max_output_bytes"):

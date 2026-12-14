@@ -116,8 +116,12 @@ def _recheck_managed_turn(turn, user):
     from . import group_chat_selection
     if group_chat_selection.active() or turn.selection_id:
         try:
-            return group_chat_selection.resolve(user, turn.chat, turn.selection_id,
+            resolved = group_chat_selection.resolve(user, turn.chat, turn.selection_id,
                 turn.policy_revision, turn.effort)
+            if (resolved.driver, resolved.model, resolved.source_id, resolved.provider, resolved.family) != (
+                    turn.driver, turn.model, turn.source_id, turn.provider, turn.family):
+                raise ValueError("invalid_selection")
+            return resolved
         except ValueError as exc:
             raise DriverError("invalid_selection") from exc
     try:
@@ -772,7 +776,7 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
                 log.exception("Assistant live access check failed")
                 return False
             return bool(allowed and valid and session_ok)
-        if disclosure and (turn.driver in ("openai_api", "anthropic_api") or cli_modes):
+        if turn.selection_id or (disclosure and (turn.driver in ("openai_api", "anthropic_api") or cli_modes)):
             kwargs["authorize"] = access_ok
         async def watch_access():
             nonlocal access_lost
@@ -840,6 +844,8 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
         execution_deadline = asyncio.get_running_loop().time() + execution.max_execution_seconds if execution else None
         async def collect_round(call_kwargs):
             nonlocal usage, session_id, saw_init, last_context_tokens, usage_reported, usage_incomplete, usage_rounds
+            if usage_rounds and turn.selection_id and not await access_ok():
+                raise DriverError("access_lost")
             if usage_rounds and (policy_enabled() or turn.selection_id):
                 latest = await sync_to_async(_recheck_managed_turn)(turn, user)
                 if latest.driver != turn.driver or latest.source_id != turn.source_id or latest.model != turn.model:
