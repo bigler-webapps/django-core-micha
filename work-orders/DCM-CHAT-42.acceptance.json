@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "wo": "DCM-CHAT-42",
+  "environment": {
+    "mode": "local-stack",
+    "base_url": "http://127.0.0.1:8000",
+    "scope": "backend"
+  },
+  "actors": {},
+  "criteria": [
+    {
+      "id": "DCM-CHAT-42-T1",
+      "type": "T",
+      "scope": "backend",
+      "select": [
+        "src/django_core_micha/assistant/tests/test_generated_title.py",
+        "src/django_core_micha/assistant/tests/test_core.py"
+      ]
+    }
+  ]
+}
