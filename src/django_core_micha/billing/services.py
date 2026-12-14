@@ -104,7 +104,7 @@ def debit_tokens(owner,amount,*,purpose,reference,precedence="expiration_first",
         available=sum(x.remaining for x in credits)
         if not _skip_hold_check:
             from .models import AIReservation
-            holds=AIReservation.objects.filter(account=account,status__in=("reserved","uncertain")).aggregate(v=Sum("reserved_pico"))["v"] or 0
+            holds=AIReservation.objects.filter(account=account,status__in=("reserved","uncertain"),internal_usage=False).aggregate(v=Sum(F("reserved_pico")-F("allowance_pico")))["v"] or 0
             if amount*10**10 > available*10**10-account.fractional_carry_pico-holds: raise InsufficientTokens("insufficient_tokens")
         if available<amount: raise InsufficientTokens("insufficient_tokens")
         left=amount

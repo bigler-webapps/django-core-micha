@@ -36,13 +36,14 @@ def settle_ai_reservation(owner, reference, *, input_tokens, output_tokens,
         before = account.fractional_carry_pico
         # debit_tokens judges expiry on the wall clock; never plan more than it can take.
         available = max(0, _credits(account, max(now, timezone.now())) * TOKEN_PICO - before)
-        charged = min(actual, row.reserved_pico, available)
+        covered = 0 if row.internal_usage else min(actual, row.allowance_pico)
+        charged = 0 if row.internal_usage else min(actual - covered, row.reserved_pico - row.allowance_pico, available)
         tokens, after = divmod(before + charged, TOKEN_PICO)
         debit = debit_tokens(owner, tokens, purpose=row.purpose, reference=f"ai:{reference}", precedence=row.precedence, _skip_hold_check=True) if tokens else None
         account.fractional_carry_pico = after
         account.save(update_fields=("fractional_carry_pico",))
         settlement = AISettlement.objects.create(reservation=row, usage=usage, usage_fingerprint=fingerprint,
-            source_amount=str(amount), actual_pico=actual, charged_pico=charged, overrun_pico=actual-charged,
+            source_amount=str(amount), actual_pico=actual, charged_pico=charged, allowance_pico=covered, overrun_pico=max(0, actual-row.reserved_pico) if row.internal_usage else actual-charged-covered,
             tokens_debited=tokens, carry_before_pico=before, carry_after_pico=after, debit_entry=debit, created_at=now)
         row.status = "settled"
         row.resolved_at = now

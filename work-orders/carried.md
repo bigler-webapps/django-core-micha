@@ -37,3 +37,8 @@ Accepted findings of a closing review pass that were deliberately not fixed. One
 | 2026-12-14 | DCM-BILL-19 | `src/django_core_micha/billing/tests/test_central_acknowledge_outcomes.py` | the transport wrapper duplicates the ack capture of `Queue` in `test_payment_pull.py`; no test for a rejected row with an empty reason | nit |
 | 2026-12-14 | DCM-BILL-19 | test_central_withdrawal_resubmit.py | Add mismatched amount and currency cases with a valid refund withdrawal_ref. | defect |
 | 2026-12-14 | DCM-BILL-19 | test_central_withdrawal_resubmit.py | Exercise correction limits for the amount_paid_cents calculation shape. | defect |
+| 2026-12-14 | DCM-BILL-20 | effective.py | A temporary assigned plan can narrow paid feature keys until expiry. The underlying agreement survives. | defect |
+| 2026-12-14 | DCM-BILL-20 | effective_usage.py | Legacy FreeAccess still grants app access but does not add independent feature keys to the managed plan. | defect |
+| 2026-12-14 | DCM-BILL-20 | effective_usage.py | Operator usage counts toward CHF caps but leaves the personal monthly token allowance untouched after a role change. | defect |
+| 2026-12-14 | DCM-BILL-20 | test_effective_usage.py | Add an allowance-only settlement with zero purchased balance. | defect |
+| 2026-12-14 | DCM-BILL-20 | test_central_payments.py | Inject revocation between attempt creation and the second permission check for both subject paths. | defect |

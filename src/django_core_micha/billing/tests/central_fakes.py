@@ -55,9 +55,14 @@ from django_core_micha.billing.offer_catalogue import accept_validated_catalogue
 
 @pytest.fixture
 def catalogue(tmp_path, settings):
+    from django_core_micha.billing.effective import store_billing_snapshot
     path = tmp_path / "billing.yaml"
     path.write_text(yaml.safe_dump({"app": "sample", "catalogue": "published", "token_rates": {}}))
     settings.DCM_BILLING_APP = "sample"
+    settings.DCM_BILLING_OPERATOR_ATTESTATION = lambda app, user: True
+    settings.DCM_BILLING_PLAN_FEATURES = lambda app, plan: set()
+    store_billing_snapshot(app="sample", scope_type="group", scope_key="operator",
+        revision=1, revoked=False, payload={"plan": "free", "purchase_allowed": True, "monthly_chf": 500, "request_chf": 50})
     settings.DCM_BILLING_FILE = path
     offer = {"key": "personal", "kind": "subscription", "name": "Personal", "tax_code": "tx",
              "token_allowance": 20, "monthly_allowance": 30,

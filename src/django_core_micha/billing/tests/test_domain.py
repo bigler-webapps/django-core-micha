@@ -151,3 +151,53 @@ def test_cost_record_and_report_has_only_aggregates():
     import json
     data=json.loads(response.content); assert data["calls"]==1 and data["ai_cost_usd_micros"]==750
     assert "private@example.com" not in response.content.decode() and "user" not in data
+
+
+def test_effective_billing_revision_expiry_caps_and_purchase_guard():
+    from django.core.exceptions import PermissionDenied
+    from django_core_micha.billing.effective import store_billing_snapshot, resolve_effective_billing, require_purchase_permission
+    actor = user("effective@example.test")
+    now = timezone.now()
+    Subscription.objects.create(user=actor, plan_key="paid", stripe_subscription_id="effective-paid", status="active", current_period_end=now + timedelta(days=1))
+    def store(kind, key, revision, payload, revoked=False):
+        return store_billing_snapshot(app="example", scope_type=kind, scope_key=key, revision=revision, revoked=revoked, payload=payload)
+    features = lambda app, plan: {"chat"} if plan == "free" else {"chat", "paid"}
+    with override_settings(DCM_BILLING_APP="example", DCM_BILLING_PLAN_FEATURES=features):
+        store("group", "user", 1, {"monthly_tokens": 5, "purchase_allowed": False})
+        store("group", "privileged", 1, {"plan": "free", "monthly_tokens": 20, "caps": {"monthly_tokens": 10}, "purchase_allowed": True})
+        payload = {"group": "privileged", "monthly_tokens": 0, "expires_at": (now + timedelta(seconds=1)).isoformat(), "reason": "trial"}
+        store("account", str(actor.pk), 1, payload)
+        result = resolve_effective_billing(app="example", user=actor, paid_plan="paid", now=now)
+        assert (result.group, result.plan, result.monthly_tokens, result.features) == ("privileged", "free", 0, frozenset({"chat"}))
+        assert require_purchase_permission(app="example", user=actor, now=now) == result
+        expired = resolve_effective_billing(app="example", user=actor, paid_plan="paid", now=now + timedelta(seconds=1))
+        assert (expired.group, expired.plan, expired.features) == ("user", "paid", frozenset({"chat", "paid"}))
+        with pytest.raises(PermissionDenied):
+            require_purchase_permission(app="example", user=actor, now=now + timedelta(seconds=1))
+        store("account", str(actor.pk), 2, {}, revoked=True)
+        with pytest.raises(ValueError):
+            store("account", str(actor.pk), 1, payload)
+        with pytest.raises(ValueError):
+            store("account", str(actor.pk), 2, payload)
+        store("account", str(actor.pk), 2, {}, revoked=True)
+        revoked = resolve_effective_billing(app="example", user=actor, now=now)
+        assert revoked.group == "user" and revoked.plan == "paid" and not revoked.purchase_allowed
+
+
+def test_effective_billing_operator_attestation_and_indefinite_grant():
+    from django_core_micha.billing.effective import store_billing_snapshot, resolve_effective_billing
+    actor = user("operator@example.test")
+    def store(kind, key, payload):
+        store_billing_snapshot(app="example", scope_type=kind, scope_key=key, revision=1, revoked=False, payload=payload)
+    with override_settings(DCM_BILLING_APP="example", DCM_BILLING_PLAN_FEATURES=lambda app, plan: {plan}):
+        store("group", "privileged", {"plan": "free", "monthly_tokens": 20, "caps": {"monthly_tokens": 10}})
+        store("group", "operator", {"plan": "internal", "monthly_chf": 500, "request_chf": 50})
+        with pytest.raises(ValueError):
+            store("account", str(actor.pk), {"group": "operator"})
+        store("account", str(actor.pk), {"group": "privileged", "monthly_tokens": 15})
+        result = resolve_effective_billing(app="example", user=actor)
+        assert result.monthly_tokens == 10 and result.expires_at is None and not result.internal_usage
+        with override_settings(DCM_BILLING_OPERATOR_ATTESTATION=lambda app, user: True):
+            result = resolve_effective_billing(app="example", user=actor)
+            assert result.group == "operator" and result.internal_usage and result.monthly_chf == 500
+        assert resolve_effective_billing(app="other", user=actor) is None

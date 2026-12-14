@@ -100,6 +100,8 @@ class AIReservation(models.Model):
     status=models.CharField(max_length=16, choices=[(x, x) for x in ("reserved", "settled", "released", "uncertain")])
     request_fingerprint=models.CharField(max_length=64)
     reserved_pico=models.BigIntegerField()
+    internal_usage=models.BooleanField(default=False)
+    allowance_pico=models.BigIntegerField(default=0)
     precedence=models.CharField(max_length=24)
     source_currency=models.CharField(max_length=3)
     tariff_version=models.CharField(max_length=80)
@@ -121,6 +123,7 @@ class AISettlement(ImmutableMeteringModel):
     source_amount=models.CharField(max_length=64)
     actual_pico=models.BigIntegerField()
     charged_pico=models.BigIntegerField()
+    allowance_pico=models.BigIntegerField(default=0)
     overrun_pico=models.BigIntegerField()
     tokens_debited=models.BigIntegerField()
     carry_before_pico=models.BigIntegerField()
@@ -429,3 +432,18 @@ class AnnualInstallment(models.Model):
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=("subscription", "term_start", "index"), name="dcm_bill_installment_unique")]
+
+class BillingRuleSnapshot(models.Model):
+    """Latest production-authored rule, including revocation tombstones."""
+    app = models.CharField(max_length=80)
+    scope_type = models.CharField(max_length=16)
+    scope_key = models.CharField(max_length=128)
+    revision = models.PositiveBigIntegerField()
+    revoked = models.BooleanField(default=False)
+    payload = models.JSONField(default=dict)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=("app", "scope_type", "scope_key"), name="dcm_bill_rule_scope_unique"),
+            models.CheckConstraint(condition=Q(revision__gt=0), name="dcm_bill_rule_revision_positive"),
+        ]

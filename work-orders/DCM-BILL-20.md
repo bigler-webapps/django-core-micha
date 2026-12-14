@@ -125,4 +125,20 @@ The operator deferred implementation. Keep this WO planned and wait for an expli
 
 ## Completion
 
-No implementation or acceptance evidence yet.
+
+<!-- acceptance:begin -->
+Acceptance (local-stack, ; derived cause: none)
+
+| ID | Type | Status | Run time | Evidence | Reason |
+|---|---|---|---|---|---|
+| DCM-BILL-20-T1 | T | pass | 2026-12-14 14:48 | .claude/scratch/acceptance-DCM-BILL-20 @0278c54+fab80219; scope backend, 65 tests; wall 15.08s; reported test time 12.00s; files/classes: src.django_core_micha.billing.tests.test_effective_usage 12.00s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup; wall 30.31s; reported test time 11.87s; files/classes: src.django_core_micha.billing.tests.test_billing_privacy_isolation 11.87s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup; wall 44.85s; reported test time 11.50s; files/classes: src.django_core_micha.billing.tests.test_operator_endpoints 11.50s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup; wall 57.83s; reported test time 9.99s; files/classes: src.django_core_micha.billing.tests.test_me_details 9.99s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup; wall 72.67s; reported test time 11.62s; files/classes: src.django_core_micha.billing.tests.test_domain 11.62s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup; wall 89.14s; reported test time 12.84s; files/classes: src.django_core_micha.billing.tests.test_central_payments 12.84s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup |  |
+<!-- acceptance:end -->
+Part B: errors: Orchestrator found central checkout now in published_checkout and central_object_checkout, with separate metering modules. Added their coverage, privacy isolation and effective usage. The last dated start approval governs.
+
+Codex gpt-6.1-terra medium implemented in chunks after two no-change stops. The local snapshot contract follows BCO-AI-5. No route fallback. The Orchestrator aligned the synthetic operator fixture with mandatory caps. Codex gpt-6.1-terra high fixed the first review and three failing tests. Only runner results count as evidence.
+
+Both collected rounds used Codex gpt-6.1-terra for envelope, regression, tests and sec_review and gpt-6-luna for duplication. 15 distinct findings, 14 accepted, worst blocker. Round one corrected revocation fallback, allowance settlement, reservation retries, authorization without a feature mapper and five test gaps. Central payment still requires positive authorization. Round two's reported missing F import is contradicted by services.py line 93 inside debit_tokens and passing debit coverage. Five nonblocking defects are recorded in work-orders/carried.md for feature overlap, free grants, internal usage and two additional test cases.
+
+Orchestrator scope and security check covered local actor and subject binding, trusted operator attestation, revision locks, checkout retries, account scope and the authenticated response. No new endpoints or WebSocket consumers. Legacy and workload masking fixtures passed. No external payment, browser, release or consumer changes.
+
+With the test virtual environment first on PATH, ran `python -I .claude/scripts/acceptance.py --repo django-core-micha --wo DCM-BILL-20` and `python -I .claude/scripts/tests.py --repo django-core-micha --wo DCM-BILL-20 --scope backend --select src/django_core_micha/billing/tests`. Final billing gate passed all 741 tests including PostgreSQL locks and billing route inventory, tree 0278c54+44bf1ff8. The lesson is to exercise purchase permissions with explicit synthetic policies in lifecycle fixtures.

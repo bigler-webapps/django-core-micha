@@ -8,6 +8,7 @@ from django.utils.dateparse import parse_datetime
 
 from .central_payments import CentralPaymentClient, CentralUnavailable
 from .config import central_payment_settings, load_checkout_contexts
+from .effective import require_purchase_permission
 from .models import ObjectBillingSubject, ObjectCheckoutAttempt
 from .object_checkout import ObjectCheckoutConflict
 from .published_checkout import resolve_published_checkout
@@ -29,8 +30,11 @@ def start_central_object_checkout(*, user, object_key, plan_key, idempotency_key
         raise ValueError("unknown_context")
     selection = json.dumps([price.price_ref, locale, return_context], separators=(",", ":"))
     digest = hashlib.sha256(selection.encode()).hexdigest()[:24]
-    subject, _ = ObjectBillingSubject.objects.get_or_create(app=cfg.app, object_key=object_key)
     with transaction.atomic(durable=True):
+        from django.contrib.auth import get_user_model
+        user = get_user_model().objects.select_for_update().get(pk=user.pk)
+        require_purchase_permission(app=cfg.app, user=user)
+        subject, _ = ObjectBillingSubject.objects.get_or_create(app=cfg.app, object_key=object_key)
         subject = ObjectBillingSubject.objects.select_for_update().get(pk=subject.pk)
         attempt = subject.attempts.filter(payer=user, idempotency_key=idempotency_key).first()
         if attempt:
@@ -46,6 +50,8 @@ def start_central_object_checkout(*, user, object_key, plan_key, idempotency_key
                 idempotency_key=idempotency_key, stripe_price_id=price.price_ref)
     _, _, environment = central_payment_settings()
     with transaction.atomic():
+        user = get_user_model().objects.select_for_update().get(pk=user.pk)
+        require_purchase_permission(app=cfg.app, user=user)
         subject = ObjectBillingSubject.objects.select_for_update().get(pk=subject.pk)
         attempt = subject.attempts.get(pk=attempt.pk)
         if attempt.status != "open":

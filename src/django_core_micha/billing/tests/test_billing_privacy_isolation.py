@@ -52,6 +52,12 @@ def test_sale_lifecycle_preserves_privacy_and_masking(annual, settings, monkeypa
     CheckoutAttempt.objects.filter(reference="checkout-annual").update(stripe_session_id="previous-provider")
     request = RequestFactory().post("/checkout", data=json.dumps({"plan_key": "personal", "term": "year", "currency": "chf", "offer_revision": 1}), content_type="application/json")
     request.user = annual[0]
+    from django_core_micha.billing.effective import store_billing_snapshot
+    settings.DCM_BILLING_PLAN_FEATURES = lambda app, plan: set()
+    store_billing_snapshot(app="sample", scope_type="group", scope_key="user", revision=1,
+        revoked=False, payload={"purchase_allowed": True})
+    store_billing_snapshot(app="sample", scope_type="account", scope_key=str(request.user.pk), revision=1,
+        revoked=False, payload={"group": "user"})
     assert checkout(request).status_code == 200
     paid(annual)
     from django_core_micha.billing.models import PaymentDelivery

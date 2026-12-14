@@ -5,7 +5,7 @@ from datetime import timedelta
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Sum
+from django.db.models import F, Sum
 from django.utils import timezone
 
 from .fx import chf_pico, pin_fx_snapshot
@@ -33,7 +33,7 @@ def _credits(account, now):
 
 
 def _holds(account):
-    return int(account.ai_reservations.filter(status__in=OPEN).aggregate(total=Sum("reserved_pico"))["total"] or 0)
+    return int(account.ai_reservations.filter(status__in=OPEN, internal_usage=False).aggregate(total=Sum(F("reserved_pico") - F("allowance_pico")))["total"] or 0)
 
 
 def _locked(owner, create=False):
@@ -49,7 +49,7 @@ def _existing(account, reference, fingerprint):
 
 
 def reserve_ai_cost(owner, *, reference, purpose, model, max_input_tokens, max_output_tokens,
-                    source_id="", precedence="expiration_first", now=None):
+                    source_id="", precedence="expiration_first", now=None, feature=None, paid_plan=None):
     """Hold bounded cost on one locked account; retries retain original price and FX."""
     if not reference or not purpose:
         raise MeteringError("reference_and_purpose_required")
@@ -57,11 +57,16 @@ def reserve_ai_cost(owner, *, reference, purpose, model, max_input_tokens, max_o
         raise MeteringError("reference_too_long")  # derived ledger references add a prefix
     if precedence not in ("expiration_first", "trial_first"):
         raise MeteringError("unsupported_debit_precedence")
-    fingerprint = _fingerprint([purpose, model, source_id, max_input_tokens, max_output_tokens, precedence])
+    identity = [purpose, model, source_id, max_input_tokens, max_output_tokens, precedence]
+    if feature is not None or paid_plan not in (None, "free"):
+        identity += [feature, paid_plan]
+    fingerprint = _fingerprint(identity)
+    supplied_now = now
     now = now or timezone.now()
     # Existing retries do not depend on current tariff availability or quote freshness.
     with transaction.atomic():
         account = _locked(owner)
+        from .effective_usage import managed_policy
         old = _existing(account, reference, fingerprint)
         if old:
             return old
@@ -73,15 +78,23 @@ def reserve_ai_cost(owner, *, reference, purpose, model, max_input_tokens, max_o
     expires = now + timedelta(seconds=getattr(settings, "DCM_BILLING_HOLD_SECONDS", 3600))
     with transaction.atomic():
         account = _locked(owner, create=True)
+        now = supplied_now or timezone.now()
+        expires = now + timedelta(seconds=getattr(settings, "DCM_BILLING_HOLD_SECONDS", 3600))
         old = _existing(account, reference, fingerprint)
         if old:
             return old
+        policy = managed_policy(owner, feature or purpose, paid_plan, now)
+        if policy:
+            from .effective_usage import enforce_limits
+            enforce_limits(account, policy, reserved, now)
+        from .effective_usage import allowance_for
+        allowance = allowance_for(account, policy, reserved, now)
         capacity = _credits(account, expires) * TOKEN_PICO - account.fractional_carry_pico - _holds(account)
-        if reserved > capacity:
+        if not (policy and policy.internal_usage) and reserved - allowance > capacity:
             raise InsufficientTokens("insufficient_tokens")
         return AIReservation.objects.create(account=account, reference=reference, purpose=purpose,
             model=model, source_id=source_id, status="reserved", request_fingerprint=fingerprint,
-            reserved_pico=reserved, precedence=precedence, source_currency=tariff["source_currency"],
+            reserved_pico=reserved, allowance_pico=allowance, internal_usage=bool(policy and policy.internal_usage), precedence=precedence, source_currency=tariff["source_currency"],
             tariff_version=tariff["tariff_version"], pinned_rates=tariff["rates"], fx_snapshot=snapshot,
             hold_expires_at=expires, created_at=now)
 

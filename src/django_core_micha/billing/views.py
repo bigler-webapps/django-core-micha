@@ -105,6 +105,16 @@ def me(request):
     from .contracts import contract_summary
     chosen_contract=Contract.objects.filter(user=request.user,app=getattr(settings,"DCM_BILLING_APP",""),stripe_object_id=chosen.stripe_subscription_id).first() if chosen else None
     result={"access":{"status":s.status,"source":s.source,"ends_at":s.ends_at.isoformat() if s.ends_at else None},"tokens":{"balance":token_balance(request.user),"grants":grants,"pool":pool},"plans":_plans(),"subscription":subscription,"team":team}
+    if getattr(settings, "DCM_BILLING_PLAN_FEATURES", None):
+        from .effective import resolve_effective_billing
+        effective = resolve_effective_billing(app=getattr(settings, "DCM_BILLING_APP", ""), user=request.user)
+        if effective:
+            result["effective"] = {"group": effective.group, "plan": effective.plan,
+                "features": sorted(effective.features), "monthly_tokens": effective.monthly_tokens,
+                "monthly_chf": effective.monthly_chf, "request_chf": effective.request_chf,
+                "warning": effective.warning, "purchase_allowed": effective.purchase_allowed,
+                "expires_at": effective.expires_at.isoformat() if effective.expires_at else None,
+                "reason": effective.reason}
     if _contract_config_enabled(): result["contract"]=contract_summary(chosen_contract,now) if chosen_contract else None
     if held:
         owner=held.package.owner

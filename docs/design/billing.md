@@ -413,3 +413,12 @@ stops further retries, including when it arrives after refusal or resubmission.
 Extraordinary termination requiring an immediate or dated termination is refused with
 `central_contract_requires_bco`, because the central API has no such operation; ordinary
 term-end cancellation uses BCO.
+
+
+## Managed effective billing
+
+A trusted server stores group and account rules with `store_billing_snapshot(app, scope_type, scope_key, revision, revoked, payload)`. Revisions are positive, monotonic per scope; identical replays are idempotent and revocations are retained as tombstones. An account scope key is the local user primary key. A synthetic fixture is a `user` group with `{"monthly_tokens": 100, "monthly_chf": 500, "request_chf": 20, "purchase_allowed": true}` and an account rule `{"group": "user"}`. Limits are integers, CHF limits in minor units; null personal limits inherit and zero is an explicit limit. Caps narrow limits. Aware ISO expiry is exclusive.
+
+Configure `DCM_BILLING_APP` and the trusted `DCM_BILLING_PLAN_FEATURES(app, plan)` callable to opt in. The optional `DCM_BILLING_OPERATOR_ATTESTATION(app, user)` must return exactly `True` for an active user; operator rules require explicit monthly and per-request CHF limits. The underlying user plan comes from a current subscription, then active team seat or owned package, otherwise `free`; a temporary group plan does not replace that agreement. Purchased credits remain on their account and do not grant feature access. The monthly token allowance covers usage without creating ledger credits. It is measured against the current month’s settled unreversed usage and open holds, including usage before a role change. Reservations record the covered amount; settlement charges purchased credits only for the remainder, and reversal releases the corresponding usage. Purchases remain usable when the allowance is exhausted, subject to the CHF limits. Revoked account rules fall back to User benefits with purchase denied. Central checkout requires explicit current purchase authorization even without the feature mapper. Team-account metering retains its separate legacy policy and never inherits a person's policy.
+
+Authenticated `GET <prefix>/me/` adds `effective` only when managed resolution succeeds: group, plan, feature keys, monthly token allowance, monthly and per-request CHF limits, warning, purchase permission, expiry and reason. Unmanaged responses retain their existing shape. This response does not alter app masking decisions.

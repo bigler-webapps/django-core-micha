@@ -13,6 +13,8 @@
       "type": "T",
       "scope": "backend",
       "select": [
+        "src/django_core_micha/billing/tests/test_effective_usage.py",
+        "src/django_core_micha/billing/tests/test_billing_privacy_isolation.py",
         "src/django_core_micha/billing/tests/test_operator_endpoints.py",
         "src/django_core_micha/billing/tests/test_me_details.py",
         "src/django_core_micha/billing/tests/test_domain.py",

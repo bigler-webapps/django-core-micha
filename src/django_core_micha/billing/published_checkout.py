@@ -92,13 +92,15 @@ def personal_checkout(cfg, plan, price, user, locale, *, context="default", idem
     from django.utils.dateparse import parse_datetime
     from .central_payments import CentralPaymentClient, CentralRefused, CentralUnavailable
     from .config import central_payment_settings
+    from .effective import require_purchase_permission
     from .models import CheckoutAttempt
     from .views import _attempt_locale, _new_attempt_reference
 
     _, _, environment = central_payment_settings()
     client = CentralPaymentClient(cfg.app)
     with transaction.atomic():
-        get_user_model().objects.select_for_update().get(pk=user.pk)
+        user = get_user_model().objects.select_for_update().get(pk=user.pk)
+        require_purchase_permission(app=cfg.app, user=user)
         key = idempotency_key or _derived_key(user, cfg.app, price.price_ref, locale, context)
         check_personal_subscription(cfg, plan, user)
         attempt = CheckoutAttempt.objects.filter(user=user, app=cfg.app, idempotency_key=key).first()
@@ -125,6 +127,8 @@ def personal_checkout(cfg, plan, price, user, locale, *, context="default", idem
                 stripe_price_id=price.price_ref)
     failure = None
     with transaction.atomic():
+        user = get_user_model().objects.select_for_update().get(pk=user.pk)
+        require_purchase_permission(app=cfg.app, user=user)
         attempt = CheckoutAttempt.objects.select_for_update().get(pk=attempt.pk)
         if attempt.status != "open":
             raise CentralRefused("attempt_not_open", 409)
