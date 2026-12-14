@@ -119,3 +119,14 @@ Round 2 raised four findings. Fixed both blockers (missing policy with empty or 
 The corrected source exposed five cache pricing cases enabling policy without providing one. Codex/gpt-6.1-terra high supplied a synthetic legacy policy in tests/test_extraction_cache_safety.py without changing costs or assertions. Restored the original missing-policy node with all three sources in a loop. Delta attempt 2 (9f858073) covered the corrected tests and both blocker fixes. Regression and security independently clear, verified against the working tree. Main advanced to c398570 with unrelated WO records only. Rechecked PyPI and HEAD at 3.72.0.
 
 With the DCM test venv first on PATH and --repo django-core-micha --wo DCM-CHAT-43, tests.py --scope backend --full shared-core then tests.py --scope backend --select tests/test_extraction_cache_safety.py --select tests/test_ai_policy.py gave a GREEN gate after the two-file rerun. 3626 historical units including three skips, 3546 from 53deeb6+98c5a205 and 80 from c398570+581b19dc, zero red or missing. acceptance.py --ids DCM-CHAT-43-T1 passed 90 tests on the latter tree. Synthetic provider boundaries only.
+
+### Release verification
+
+Published django-core-micha 3.73.0 from d70d30011df1ad6150a503ee08e94e61d117d3f8 on main, register head 2eb8f782f7f526e6b8e5bede140c4db796acf50f. [Publish workflow 49389536032](https://github.com/bigler-webapps/django-core-micha/actions/runs/49389536032) passed. The existing publishing configuration skipped attestations. Verified both non-yanked PyPI distributions, package metadata, SHA-256 and all 658 tracked Python files against the release commit in each archive.
+
+- django_core_micha-3.73.0-py3-none-any.whl 55df31f29fe227189dc3c26ff68ba995788a802e4a04b93fc06eea1840474416
+- django_core_micha-3.73.0.tar.gz 9a11edde20c704723bfeeb6fc6998ad23b2a5a451195d1a894927158779deb28
+
+After initial PyPI index propagation, verified a fresh Python 3.14.4 venv with python -I -m pip --isolated install -q --disable-pip-version-check --no-cache-dir --index-url https://pypi.org/simple --report report.json django-core-micha==3.73.0. The report matched the published wheel hash. Installed metadata reported 3.73.0 and python -I -m pip --isolated check reported no broken requirements.
+
+Self-check limited to release evidence and the register after the reviewed release. BCO-AI-13 owns the consumer pin and trusted setting. No activation or promotion.
