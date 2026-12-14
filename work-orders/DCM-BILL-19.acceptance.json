@@ -47,6 +47,15 @@
         "src/django_core_micha/billing/tests/test_central_acknowledge_outcomes.py",
         "src/django_core_micha/billing/tests/test_central_withdrawal_refusal.py"
       ]
+    },
+    {
+      "id": "DCM-BILL-19-T3",
+      "type": "T",
+      "scope": "backend",
+      "select": [
+        "src/django_core_micha/billing/tests/test_central_withdrawal_refusal.py",
+        "src/django_core_micha/billing/tests/test_central_withdrawal_resubmit.py"
+      ]
     }
   ]
 }

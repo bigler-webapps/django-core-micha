@@ -42,18 +42,27 @@ The Central payments contract v1 is unreleased, so these corrections change v1 d
 
 Document both corrections with synthetic examples in the Central payments contract v1.
 
+### Withdrawal refusal follow-up (2026-12-14)
+
+Supersedes the "4xx with a stable code" rule above.
+
+- **Final statuses.** Only HTTP 409 and 422 with a stable `code` are a final BCO refusal. Every other outcome, including 401, 403, 408, 429, any other 4xx, timeout, transport failure and 5xx, keeps the request pending with the same idempotency key and body. Update the contract text in billing.md accordingly.
+- **After a refusal.** The declaration stays valid with its receipt time and original calculation, so the statutory withdrawal deadline remains met. The local withdrawal state and the user's withdrawal response show it as refused with its code, never as already withdrawn. The user cannot file a second declaration for the same purchase.
+- **Resubmission.** An operator-run management command resubmits a corrected calculation for one refused declaration under a new idempotency key. It records the corrected calculation next to the original and keeps the refusal history; the request then follows the normal pending and requested path. It refuses a declaration that is not refused. No user or app-admin path resubmits.
+- A BCO `withdrawal_confirmed` or refund for a declaration that is refused or resubmitted matches that declaration once and is never resent afterwards.
+
 ## Scope + non-goals
 
 - Target: django-core-micha on main. Changes to linked repositories belong to their own orders.
 - Existing capabilities: DCM already has Stripe checkout, grants, team seats, an append-only ledger and AI cost recording. UCM consumes billing responses.
 - Non-goals: No live Stripe provisioning, automatic conversion of legacy contracts, activation for other apps or changes to unrelated object subscription lifecycles.
-- Carried: none
+- Carried: 20209a3c (DCM-BILL-19), 39345929 (DCM-BILL-19), a74d5f8a (DCM-BILL-19), ed5af3f1 (DCM-BILL-19)
 
 ## Tier and prerequisites
 
 DCM-PRIV-14 (3.71.0) includes BILL-18. DCM-BILL-19 and DCM-BILL-20 precede CHAT-38/39 and BILL-21. No consumer rollout gates billing development. BCO work may continue in parallel.
 
-Tier 3 · Effort: 9/10 · shared core. The 2026-12-14 contract corrections alone: Effort 3/10.
+Tier 3 · Effort: 9/10 · shared core. The 2026-12-14 contract corrections alone: Effort 3/10. The withdrawal refusal follow-up alone: Effort 3/10.
 
 Coordinate BCO-AI-4 and BCO-AI-6. Preserve DCM-BILL-11 price reconciliation and legacy billing.yaml consumers.
 
@@ -69,6 +78,7 @@ A stale or modified client could pay a lower amount or receive the wrong grant.
 
 - DCM-BILL-19-T1 (backend) — Prove legacy compatibility, unsupported keys, immutable subscriptions, tampering, stale revision, BCO amount mismatch, annual versus monthly terms and duplicate payment delivery with fake BCO. Use fake Stripe only for unchanged direct legacy cases. Verify independent EUR prices for monthly, annual and package offers, unchanged credits, missing EUR, tampered currency and an annual price clearly paired with monthly credits. Exercise January 31, leap day, delayed job, BCO event replay, all twelve windows, cancellation, refund, legacy single grant and transition at the next eligible term. Test upgrade from the preceding schema, pre-write abort and forward correction with populated offer versions, price identities and existing subscriptions. Restore regression under BCO-UI-35. Replay an older offer after a price change. Reject stale checkout and keep existing paid terms. Verify compatibility with both the DCM-PRIV-13 and DCM-PRIV-14 baselines and consumers without managed modes. No billing operation may alter an app masking decision. Test a cancellation during a paid annual term with unused monthly and purchased credits, followed by term end and a fresh purchase. Prove purchased tokens remain usable on eligible free features and isolated from another app and team. Deny a mid-term change. Replay a BCO-confirmed refund and verify only the affected purchase changes once. Exhaustion creates no payment. Use fake BCO with Stripe access disabled and no Stripe secrets. Cover app-authorized checkout, isolated object payer, competing admins, duplicate start, tampered return, pending payment, provider success during app downtime, retry after lost acknowledgement, out-of-order delivery, cancelled term, duplicate refund and failed renewal. Prove one local effect, strict environment and subject isolation, historical replay safety, no direct provider call even on timeout, and no new credit from return data. Test a project Admin cancelling at term end without access to another payer's portal, deferred withdrawal and local access within the paid period while BCO is down.
 - DCM-BILL-19-T2 (backend) — With fake BCO acknowledge applied, duplicate and rejected deliveries in one batch and assert each outcome and the rejection reason reach BCO. The rejected delivery's successors stay pending, and a corrected redelivery for the same sequence under a new ID applies and releases them. A final withdrawal refusal is recorded once with its code and not resent; a timeout or 5xx keeps the same key and body pending. DCM-BILL-19-T1 stays green.
+- DCM-BILL-19-T3 (backend) — With fake BCO, 409 and 422 with a stable code are final; 401, 403, 408, 429, a coded 400 and a 4xx without a code stay pending with the same key and body, also when the fake transport raises the refusal itself. A refused declaration answers a second withdrawal as refused with its code and creates no second declaration. The resubmission command sends the corrected calculation under a new key, keeps the original calculation, receipt time and refusal history, and refuses a declaration that is not refused. A BCO confirmation for a refused or resubmitted declaration applies once and stops resending.
 
 Use synthetic actors and fixtures. Cover applicable permission and security tests, denial paths and the affected inventories. No real payments, prompts, credentials or personal records in evidence.
 
@@ -80,6 +90,7 @@ Use synthetic actors and fixtures. Cover applicable permission and security test
 - Evidence locations: `src/django_core_micha/billing/tests/test_plan_price_reconciliation.py`, `src/django_core_micha/billing/tests/test_checkout_attempts.py`, `src/django_core_micha/billing/tests/test_chf_catalogue.py`, `src/django_core_micha/billing/tests/test_contracts_lifecycle.py`, `src/django_core_micha/billing/tests/test_stripe_chunk_b.py`, `src/django_core_micha/billing/tests/test_withdrawal_execution.py`, `src/django_core_micha/billing/tests/test_withdrawal_refund_event.py`, `src/django_core_micha/billing/tests/test_domain.py`.
 - Environment: DCM test interpreter and existing database fixtures. PostgreSQL for concurrency.
 - Schema and migration tests: `src/django_core_micha/billing/migrations/`, `src/django_core_micha/billing/tests/test_billing_migrations.py`.
+- Withdrawal refusal follow-up: `src/django_core_micha/billing/central_payments.py`, `central_withdrawal.py`, `payment_delivery_refunds.py`, `withdrawal.py`, `management/commands/`, `docs/design/billing.md`; evidence `tests/test_central_withdrawal_refusal.py`, new `tests/test_central_withdrawal_resubmit.py`.
 
 ## Preamble
 
@@ -142,6 +153,8 @@ Cover the client and receipts in `billing/tests/test_central_payments.py` and `b
 Use the configured orchestrator workflow and independent review for this snapshot. Record actual routing, scoped tests, acceptance results per criterion and outstanding findings here. Keep every row unverified until evidence exists.
 
 ## Gate record
+
+2026-12-14 — Operator decisions in the BCO Expertenchat on the two carried defects of the landed amendment (3d1c244): only HTTP 409 and 422 with a stable code are final ("Nur 409 und 422"); a refused declaration stays valid and an operator command resubmits a corrected calculation ("Erklärung bleibt, neu einreichen"). DCM-BILL-19 reopens for the withdrawal refusal follow-up in Part A. No version bump, publish or consumer pin. Gate #1 pending for this follow-up.
 
 Gate #1 approved by the operator 2026-12-14 for the 2026-12-14 amendment (BCO Expertenchat, answer "Gate #1 freigeben"). No version bump, publish or consumer pin. Implementation still waits for an explicit start instruction.
 
