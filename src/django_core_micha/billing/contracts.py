@@ -123,7 +123,7 @@ def contract_summary(contract, now=None):
             "token_allowance":allowance} if can_charge and amount is not None else None,
         "cancel_effective_at":contract.cancel_effective_at.isoformat() if contract.cancel_effective_at else None,
         "withdrawal":{"eligible":elig.eligible,"reason":elig.reason,"deadline":elig.deadline.isoformat()},
-        "declarations":[{"reference":d.reference,"kind":d.kind,"status":d.status,"received_at":d.received_at.isoformat(),
+        "declarations":[{"reference":d.reference,"kind":d.kind,"status":"refused" if d.central_withdrawal.get("state")=="refused" else d.status, **({"code":d.central_withdrawal["code"]} if d.central_withdrawal.get("state")=="refused" else {}),"received_at":d.received_at.isoformat(),
             "effective_at":d.effective_at.isoformat() if d.effective_at else None} for d in contract.declarations.order_by("received_at","pk")],
         "refunds":[{"status":r.status,"amount_cents":r.amount_cents,"currency":r.currency,"due_by":r.due_by.isoformat()} for r in contract.refunds.order_by("created_at","pk")]}
 

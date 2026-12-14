@@ -1,5 +1,7 @@
 """Durable central withdrawal requests and retry of uncertain executions."""
 from dataclasses import asdict
+import secrets
+import re
 
 from django.db import transaction
 from django.utils import timezone
@@ -75,10 +77,47 @@ def execute_pending(pk):
         except CentralUnavailable:
             return
         except CentralRefused as exc:
-            declaration.central_withdrawal = {**data, "state": "refused", "code": exc.code}
+            if exc.status not in (409, 422) or not isinstance(exc.code, str):
+                return
+            if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_.-]{0,127}", exc.code):
+                return
+            history = data.get("refusal_history", []) + [{"code": exc.code, "idempotency_key": data["idempotency_key"], "calculation": data["calculation"]}]
+            declaration.central_withdrawal = {**data, "state": "refused", "code": exc.code, "refusal_history": history}
         else:
             declaration.central_withdrawal = {**data, "state": "requested"}
         declaration.save(update_fields=("central_withdrawal",))
+
+
+def resubmit_refused(reference, calculation):
+    """Record an operator-corrected calculation before sending it to BCO."""
+    from django.conf import settings
+    with transaction.atomic():
+        declaration = Declaration.objects.select_for_update(of=("self",)).select_related("contract__purchase").get(
+            reference=reference, app=getattr(settings, "DCM_BILLING_APP", ""), kind="withdrawal")
+        data = declaration.central_withdrawal
+        if data.get("state") != "refused":
+            raise ValueError("withdrawal_not_refused")
+        original = data.get("original_calculation", data["calculation"])
+        if (not isinstance(calculation, dict) or set(calculation) != set(original)
+                or calculation.get("currency") != original.get("currency")
+                or any(type(calculation[k]) is not int or calculation[k] < 0 for k in calculation if k != "currency")):
+            raise ValueError("invalid_calculation")
+        if "amount_paid_cents" in calculation:
+            valid = (calculation["amount_paid_cents"] == original["amount_paid_cents"]
+                     and calculation["refunded_cents"] == original["refunded_cents"]
+                     and calculation["refund_cents"] <= calculation["amount_paid_cents"] - calculation["refunded_cents"])
+        else:
+            paid = declaration.contract.purchase.amount_paid_cents
+            valid = (calculation["used_cents"] + calculation["refund_cents"] == paid
+                     and calculation["time_share_cents"] <= paid and calculation["token_share_cents"] <= paid
+                     and calculation["used_cents"] >= max(calculation["time_share_cents"], calculation["token_share_cents"]))
+        if not valid:
+            raise ValueError("invalid_calculation")
+        declaration.central_withdrawal = {**data, "state": "pending", "original_calculation": original,
+            "calculation": calculation, "idempotency_key": f"dcm-withdrawal:{declaration.app}:{declaration.reference}:{secrets.token_hex(16)}"}
+        declaration.central_withdrawal.pop("code", None)
+        declaration.save(update_fields=("central_withdrawal",))
+        transaction.on_commit(lambda pk=declaration.pk: execute_pending(pk))
 
 
 def flush_pending_withdrawals():

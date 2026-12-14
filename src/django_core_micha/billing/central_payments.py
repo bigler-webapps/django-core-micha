@@ -75,13 +75,15 @@ class CentralPaymentClient:
                    "X-BCO-App": self.app, "X-BCO-Environment": environment}
         try:
             status, result = _transport("POST", path, body, headers, self.timeout)
-        except CentralRefused:
+        except CentralRefused as exc:
+            if path == "/v1/withdrawals" and (exc.status not in (409, 422) or not isinstance(exc.code, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_.-]{0,127}", exc.code)):
+                raise CentralUnavailable("withdrawal outcome unknown") from exc
             raise
         except Exception as exc:
             raise CentralUnavailable("payments unavailable") from exc
         if path == "/v1/withdrawals" and 400 <= status < 500:
             code = result.get("code") if isinstance(result, dict) else None
-            if not isinstance(code, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_.-]{0,127}", code):
+            if status not in (409, 422) or not isinstance(code, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_.-]{0,127}", code):
                 raise CentralUnavailable("invalid withdrawal response")
         if status >= 500 or status < 200 or status >= 400 and status < 500 and not isinstance(result, dict):
             if 400 <= status < 500:

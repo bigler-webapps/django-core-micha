@@ -217,6 +217,9 @@ def create_owner_declaration(contract,kind,*,cancellation_type="",requested_end_
         if contract.purchase_id:
             contract.purchase=contract._meta.get_field("purchase").remote_field.model.objects.select_for_update().get(pk=contract.purchase_id)
         if kind=="withdrawal":
+            if contract.published_price_id:
+                prior=Declaration.objects.filter(contract=contract,kind=kind).exclude(central_withdrawal={}).order_by("pk").first()
+                if prior: return prior
             prior=Declaration.objects.filter(contract=contract,kind=kind,channel="account",status__in=("received","accepted","scheduled","effective")).order_by("-received_at","-pk").first()
             if prior: return prior
         declaration=Declaration.objects.create(app=contract.app,kind=kind,channel="account",name=contract.user.get_full_name()[:200],

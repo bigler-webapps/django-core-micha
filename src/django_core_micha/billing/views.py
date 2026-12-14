@@ -405,6 +405,10 @@ def withdrawal_execute(request,purchase_id):
             if not declaration or declaration.status in ("needs_review","rejected"):
                 declaration=create_owner_declaration(locked,"withdrawal")
         p.refresh_from_db()
+        declaration.refresh_from_db()
+        central=declaration.central_withdrawal
+        if central.get("state")=="refused":
+            return JsonResponse({"status":"refused","code":central["code"],"declaration_reference":declaration.reference,"refund_status":"refused","refund_cents":central["calculation"]["refund_cents"],"withdrawn_at":None})
         refunds=list(Refund.objects.filter(declaration=declaration))
         payment_total=sum(x.amount_paid_cents for x in contract.payments.all())
         refunded_total=sum(x.refunded_cents for x in contract.payments.all())
@@ -542,6 +546,11 @@ def contract_withdraw(request,reference):
     if not isinstance(data,dict) or data.get("confirm") is not True: return JsonResponse({"code":"confirmation_required"},status=400)
     from .declarations import create_owner_declaration
     declaration=create_owner_declaration(contract,"withdrawal")
+    declaration.refresh_from_db()
+    if declaration.central_withdrawal.get("state")=="refused":
+        response=JsonResponse({"reference":declaration.reference,"status":"refused","code":declaration.central_withdrawal["code"],"refund_status":"refused","refund_cents":declaration.central_withdrawal["calculation"]["refund_cents"]},status=201)
+        response["Cache-Control"]="no-store"
+        return response
     refunds=list(Refund.objects.filter(declaration=declaration))
     payment_total=sum(x.amount_paid_cents for x in contract.payments.all()); refunded_total=sum(x.refunded_cents for x in contract.payments.all())
     complete=declaration.status=="effective" if contract.kind=="object_subscription" else refunded_total>=payment_total

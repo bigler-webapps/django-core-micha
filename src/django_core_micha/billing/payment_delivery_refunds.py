@@ -60,11 +60,19 @@ def apply_confirmed_refund(delivery):
     if pending and (pending.amount_cents != amount or pending.currency != payment.currency):
         return "refund_conflict"
     occurred = parse_datetime(payload["occurred_at"])
+    declaration = Declaration.objects.select_for_update().filter(contract=contract, kind="withdrawal", central_withdrawal__state__in=("pending", "requested", "refused")).first()
+    data = declaration.central_withdrawal if declaration else {}
+    requests = [{"idempotency_key": data.get("idempotency_key"), "calculation": data.get("calculation", {})}] + data.get("refusal_history", [])
+    withdrawal_ref = payload.get("withdrawal_ref")
+    matches = declaration and (delivery.kind == "withdrawal_confirmed" or (
+        isinstance(withdrawal_ref, str) and bool(withdrawal_ref)
+        and contract.purchase_id and payment.stripe_payment_intent_id == contract.purchase.stripe_payment_intent_id
+        and any(r.get("idempotency_key") == withdrawal_ref and r.get("calculation", {}).get("refund_cents") == amount
+                and r.get("calculation", {}).get("currency") == payment.currency for r in requests)))
     if pending:
         refund = pending
     elif amount:
-        declaration = Declaration.objects.filter(contract=contract, kind="withdrawal", central_withdrawal__state__in=("pending", "requested")).first()
-        if not declaration:
+        if not matches:
             declaration = Declaration.objects.create(app=contract.app, kind="withdrawal", channel="operator",
                 contract=contract, user=contract.user, status="effective", effective_at=occurred)
         refund = _refund_row(declaration, payment, payment.refunded_cents, amount)
@@ -77,21 +85,21 @@ def apply_confirmed_refund(delivery):
         refund.save(update_fields=("status", "stripe_refund_id", "last_error_code", "updated_at"))
     payment.refunded_cents += amount
     payment.save(update_fields=("refunded_cents",))
-    if delivery.kind == "withdrawal_confirmed":
+    if matches:
+        declaration.central_withdrawal = {**declaration.central_withdrawal, "state": "confirmed"}
+        declaration.status = "effective"
+        declaration.effective_at = occurred
+        declaration.save(update_fields=("central_withdrawal", "status", "effective_at"))
+    is_withdrawal = delivery.kind == "withdrawal_confirmed" or matches
+    if is_withdrawal:
         complete_withdrawal(contract.purchase_id, now=occurred, refund_cents=amount,
             refund_id=payload.get("refund_id") or "", provider_cancel=False)
-        declaration = Declaration.objects.filter(contract=contract, kind="withdrawal", central_withdrawal__state__in=("pending", "requested")).first()
-        if declaration:
-            declaration.central_withdrawal = {**declaration.central_withdrawal, "state": "confirmed"}
-            declaration.status = "effective"
-            declaration.effective_at = occurred
-            declaration.save(update_fields=("central_withdrawal", "status", "effective_at"))
         contract.status = "withdrawn"
         contract.save(update_fields=("status", "updated_at"))
-    if delivery.kind == "withdrawal_confirmed" or payment.refunded_cents >= payment.amount_paid_cents:
+    if is_withdrawal or payment.refunded_cents >= payment.amount_paid_cents:
         _reverse_payment_grants(payment)
         end_refunded_payment(payment, occurred)
-        if delivery.kind != "withdrawal_confirmed" and payment.refunded_cents >= payment.amount_paid_cents:
+        if not is_withdrawal and payment.refunded_cents >= payment.amount_paid_cents:
             later_term_paid = ContractPayment.objects.filter(contract=contract, term_end__gt=payment.term_end).exists()
             if contract.kind in ("subscription", "object_subscription") and not later_term_paid:
                 model = Subscription if contract.kind == "subscription" else ObjectSubscription

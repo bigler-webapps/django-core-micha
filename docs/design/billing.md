@@ -376,6 +376,8 @@ Only a rejection includes a stable local reason. Omit pending deliveries. Correc
 
 A payment-delivery v1 object contains `version: 1`, `delivery_id`, `app`, `environment`, `purchase_ref`, `contract_ref`, a per-contract `sequence` starting at 1, `kind` (`payment_confirmed`, `payment_failed`, `payment_expired`, `cancellation_scheduled`, `entitlement_ended`, `withdrawal_confirmed`, or `refund_confirmed`), `payer_ref`, `beneficiary`, `price` (`offer_key`, `term`, `currency`, `offer_revision`, `price_ref`, `amount_minor`), `term_start`, `term_end`, `payment_ref`, `amount_paid_minor`, `refund_minor`, `currency`, and `occurred_at`. Timestamps are ISO strings. The recipient verifies the local purchase and accepted catalogue, rejects wrong targets or mismatched immutable terms, queues sequence gaps, deduplicates delivery and business effect, commits local effects before acknowledgement, and treats redirect data only as a pull trigger. A replay after a lost acknowledgement must not grant credit twice.
 
+For a `refund_confirmed` that fulfills a withdrawal, BCO includes `withdrawal_ref` equal to the idempotency key of the original or resubmitted withdrawal request, for example `"withdrawal_ref":"dcm-withdrawal:sample:decl-123"`. The amount, currency and original purchase payment must also match that request. An ordinary refund without that reference does not confirm a declaration. `withdrawal_confirmed` retains its existing matching rules.
+
 Renewal terms must start at the latest recorded payment term end or are rejected as `term_gap`. A purchase reference binds to one contract for every payer type. A full refund ends the paid entitlement; a partial refund leaves it active.
 
 Monthly terms end one calendar month after their start; team terms end after their configured number of calendar months, clamped to the last day of short months in UTC. An effect duplicate consumes the next contiguous sequence and releases pending successors; a distant duplicate does not close a gap. Partial refunds retain credits and installments until the payment is fully refunded; confirmed withdrawal ends entitlement immediately.
@@ -391,9 +393,9 @@ Participating apps register `billing_pull_payments` in their `SCHEDULED_COMMANDS
 For example, HTTP 409 with `{"code":"amount_exceeds_refundable"}` marks the local withdrawal
 `refused` with that code. It is final and changes neither access nor credits. BCO checks the
 purchase binding, currency and remaining refundable amount against the app's calculation.
-A timeout, HTTP 503 or a 4xx without a stable code leaves the identical request pending.
-Any 4xx that carries a stable code is final, including 401, 403, 408 and 429, so BCO must
-not attach a stable code to a transient condition.
+Only HTTP 409 or 422 with a stable code is final. A timeout, transport failure, 5xx,
+401, 403, 408, 429, any other 4xx, or a response without a stable code leaves the
+identical request pending. For example, a coded 400 is retried with the same key and body.
 Codes are ASCII identifiers of at most 128 characters starting with a letter and containing
 letters, digits, underscores, dots or hyphens.
 
@@ -402,6 +404,12 @@ stored request starts `pending`, with its idempotency key and calculation fixed 
 called. An outage or unknown outcome leaves it pending for the next pull or reconciliation using
 the same key; an accepted execution is `requested` and is not resent. Only a verified
 `withdrawal_confirmed` delivery changes it to `confirmed` and ends local access and installments.
+The declaration remains valid after refusal, retaining its receipt time and original calculation;
+the user sees the refusal code and cannot submit another declaration for that purchase. An operator
+can run `billing_resubmit_withdrawal <reference> <calculation-json>` with a corrected calculation.
+It preserves the original calculation and refusal history and creates a fresh idempotency key;
+unknown outcomes retry the corrected request unchanged. A matching confirmed withdrawal or refund
+stops further retries, including when it arrives after refusal or resubmission.
 Extraordinary termination requiring an immediate or dated termination is refused with
 `central_contract_requires_bco`, because the central API has no such operation; ordinary
 term-end cancellation uses BCO.
