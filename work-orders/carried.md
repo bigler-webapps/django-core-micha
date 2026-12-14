@@ -39,7 +39,9 @@ Accepted findings of a closing review pass that were deliberately not fixed. One
 | 2026-12-14 | DCM-BILL-19 | test_central_withdrawal_resubmit.py | Exercise correction limits for the amount_paid_cents calculation shape. | defect |
 | 2026-12-14 | DCM-BILL-20 | effective.py | A privilege's personal override, even zero, cannot lower a paid benefit. An uncapped paid CHF limit therefore wins over a finite override. Mandatory caps still bind. Confirm this distinction when configuring the pilot. | defect |
 | 2026-12-14 | DCM-BILL-20 | effective.py | During a privilege the displayed expiry can outlast the required User rule. Access is rechecked and denied when that rule expires. | defect |
-| 2026-12-14 | DCM-CHAT-38 | turns.py | Group-bound chats skip automatic summarization until a separately authorized completion selection is available. Long chats may reach the context limit. | defect |
+| 2026-12-14 | DCM-CHAT-39 | test_group_chat_summary.py | Add a negative case for a derived declaration returning different text. | defect |
+| 2026-12-14 | DCM-CHAT-39 | test_group_chat_summary.py | Exercise chat rebinding inside the final CLI authorization callback for a derived call. Rebinding before dispatch and revocation inside the regular CLI callback are covered separately. | defect |
+| 2026-12-14 | DCM-CHAT-39 | test_policy_operator_route_v2.py | Pin rejection of disabled and ineligible CLI source configuration separately. | defect |
 
 ## Resolved
 
@@ -50,3 +52,4 @@ Accepted findings of a closing review pass that were deliberately not fixed. One
 | 2026-12-14 | 50c183a7 | DCM-BILL-20 | DCM-BILL-20 | Operator usage counts toward CHF caps but leaves the personal monthly token allowance untouched after a role change. |
 | 2026-12-14 | 74f42925 | DCM-BILL-20 | DCM-BILL-20 | Add an allowance-only settlement with zero purchased balance. |
 | 2026-12-14 | 652f164c | DCM-BILL-20 | DCM-BILL-20 | Inject revocation between attempt creation and the second permission check for both subject paths. |
+| 2026-12-14 | b5918c10 | DCM-CHAT-38 | DCM-CHAT-39 | Group-bound chats skip automatic summarization until a separately authorized completion selection is available. Long chats may reach the context limit. |

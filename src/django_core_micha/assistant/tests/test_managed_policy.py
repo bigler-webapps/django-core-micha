@@ -6,6 +6,8 @@ from rest_framework.test import APIRequestFactory, force_authenticate
 
 from django_core_micha.ai_policy.policy import apply_policy
 from django_core_micha.assistant.models import AssistantChat
+from django_core_micha.assistant.tests.test_chat_field_selection import selected  # noqa: F401
+from django_core_micha.assistant.tests.test_protected_input import chat_setup, protected_setup  # noqa: F401
 
 pytestmark = pytest.mark.django_db
 
@@ -231,3 +233,151 @@ def test_credentialless_cli_availability_requires_local_binary(monkeypatch, sett
     assert resolver.source_available(row)
     monkeypatch.setattr(resolver, "which", lambda name: None)
     assert not resolver.source_available(row)
+
+
+@pytest.mark.parametrize("app", ["synthetic-one", "synthetic-two"])
+@pytest.mark.parametrize("chat_granted,completion_granted", [(False, False), (True, False), (False, True), (True, True)])
+def test_v2_subscription_workloads_are_independent(monkeypatch, selected, app, chat_granted, completion_granted):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from django_core_micha.ai_policy import group_selection
+    from django_core_micha.assistant import completion, group_chat_selection, turns
+    from django_core_micha.assistant.disclosure import ProtectedPayload
+    from django_core_micha.assistant.drivers.base import DriverError
+    from django_core_micha.assistant.masking_modes import MaskingCapability, WorkloadMasking
+    from django_core_micha.assistant.subscription_route import SubscriptionEvidence
+    from django_core_micha.assistant.tests.test_protected_input import emit
+
+    user = get_user_model().objects.create_user(username=f"{app}-{chat_granted}-{completion_granted}")
+    chat = AssistantChat.objects.create(owner=user, scope="personal")
+    family = {"provider": "claude", "family": "sonnet", "source_id": "api", "model_id": "same",
+              "capabilities": ["chat", "completion"], "efforts": ["low"]}
+    grants = {"chat": {"source_id": "cli", "model_id": "same", "allowed": ["same"], "mode": "standard"} if chat_granted else False,
+              "completion": {"source_id": "cli", "model_id": "same", "mode": "context"} if completion_granted else False}
+    group = {"allowed": {"api": ["same"]}, "standard": {"source_id": "api", "model_id": "same"},
+             "masking": {"api": {"route": "anthropic_api", "mode": "standard"}},
+             "families": [family], "verified_execution": [], "claude_subscription": grants}
+    state = SimpleNamespace(pk=1, app_id=app, environment="staging", revision=9,
+                            access={"contract_version": 2, "operator": group})
+    rows = [{"provider": "claude", "family": "sonnet", "efforts": ["low"]},
+            {"source_id": "cli", "driver": "claude_cli", "model": "same",
+             "capabilities": ["chat", "completion"], "efforts": ["low"]}]
+    monkeypatch.setattr(group_selection, "current_policy", lambda: state)
+    monkeypatch.setattr(group_chat_selection, "current_policy", lambda: state)
+    monkeypatch.setattr(group_selection, "refresh_policy", lambda: None)
+    monkeypatch.setattr(group_chat_selection, "refresh_policy", lambda: None)
+    monkeypatch.setattr(turns, "refresh_policy", lambda: None)
+    monkeypatch.setattr(group_chat_selection, "entries", lambda: rows)
+    monkeypatch.setattr("django_core_micha.assistant.catalogue.source_available", lambda row: True)
+    monkeypatch.setattr(completion, "entries", lambda: rows)
+    monkeypatch.setattr("django_core_micha.billing.effective.resolve_effective_billing", lambda **_: SimpleNamespace(group="operator"))
+    monkeypatch.setattr(group_selection, "source_available", lambda row: True)
+    monkeypatch.setattr("django_core_micha.ai_policy.resolver.source_available", lambda row: True)
+    capability = MaskingCapability(1, app, "staging", {
+        "chat": WorkloadMasking(ready=True, routes=("anthropic_api", "claude_cli"), subscription_support=1),
+        "completion": WorkloadMasking(ready=True, mode="standard", exclusions_reviewed=True,
+            routes=("anthropic_api", "claude_cli"), route_modes=(("claude_cli", "context"),), subscription_support=1)})
+    def evidence(actor, workload, current_chat):
+        return SubscriptionEvidence(actor.pk, workload, "local-1", operator=True,
+                                    personal_workspace_owner_id=actor.pk,
+                                    chat_id=current_chat.pk if current_chat else None)
+    with override_settings(DCM_AI_POLICY_ENABLED=True, DCM_AI_POLICY_APP_ID=app, DCM_BILLING_APP=app,
+            DCM_AI_POLICY_ENVIRONMENT="staging", DCM_AI_POLICY_SOURCES={"api": {"driver": "anthropic_api", "credential_setting": "SYNTHETIC_KEY"},
+            "cli": {"driver": "claude_cli"}}, DCM_ASSISTANT_SCOPE_PERMISSION=lambda *_: True,
+            SYNTHETIC_KEY="synthetic",
+            DCM_ASSISTANT_PROTECTED_INPUT=lambda *_: None,
+            DCM_ASSISTANT_MASKING_CONTRACT="modes", DCM_ASSISTANT_MASKING_CAPABILITY=capability,
+            DCM_ASSISTANT_SUBSCRIPTION_EVIDENCE=evidence):
+        def issue(workload):
+            return group_selection.group_entries(user, project="personal", workload=workload,
+                chat=chat if workload == "chat" else None, rows=rows, refresh=False)
+        for workload, allowed in (("chat", chat_granted), ("completion", completion_granted)):
+            issued = issue(workload)
+            cli = [row for row in issued if row["driver"] == "claude_cli"]
+            assert bool(cli) is allowed
+            if cli:
+                assert cli[0]["model"] == "same" and cli[0]["is_default"]
+                assert cli[0]["masking_mode"] == ("standard" if workload == "chat" else "context")
+                grants[workload] = False
+                with pytest.raises(ValueError, match="invalid_selection"):
+                    group_selection.resolve_group_selection(user, project="personal", workload=workload,
+                        chat=chat if workload == "chat" else None, rows=rows, entry=cli[0]["entry_id"],
+                        revision=9, refresh=False)
+                grants[workload] = {"source_id": "cli", "model_id": "same", "mode": "standard" if workload == "chat" else "context",
+                                    **({"allowed": ["same"]} if workload == "chat" else {})}
+        for contract in ("legacy", "field_selection"):
+            with override_settings(DCM_ASSISTANT_MASKING_CONTRACT=contract):
+                assert all(row["driver"] != "claude_cli" for row in issue("chat") + issue("completion"))
+
+        calls = []
+        debit = Mock()
+        failure = [None]
+        revoke_at_callback = [False]
+        authorization = []
+
+        class FakeDriver:
+            def __init__(self, route):
+                self.route = route
+
+            async def stream(self, **kwargs):
+                calls.append((self.route, kwargs))
+                if self.route == "claude_cli":
+                    assert kwargs["disclosure"].mode() == ("context" if kwargs.get("billing_purpose") == "completion" else "standard")
+                    if revoke_at_callback[0]:
+                        grants[revoke_at_callback[0]] = False
+                    allowed = await kwargs["authorize"]()
+                    authorization.append(allowed)
+                    if not allowed:
+                        raise DriverError("invalid_selection")
+                if failure[0]:
+                    raise DriverError(failure[0])
+                yield {"type": "delta", "text": "answer"}
+                yield {"type": "usage", "input_tokens": 1, "output_tokens": 1}
+
+        monkeypatch.setattr(completion, "_make_driver", lambda route, _: FakeDriver(route))
+        monkeypatch.setattr(turns, "_make_driver", lambda route, _: FakeDriver(route))
+        monkeypatch.setattr("django_core_micha.billing.services.require_ai_usage_adapter", lambda *args: None)
+        monkeypatch.setattr("django_core_micha.billing.services.record_ai_call", debit)
+
+        def dispatch(workload, row, target_chat):
+            if workload == "completion":
+                return async_to_sync(completion.acomplete)(user, project="personal", entry=row["entry_id"],
+                    policy_revision=9, effort="low", prompt=ProtectedPayload(
+                        "test-source", "release", "v1", {"selected": "Synthetic Alice"}, {}))
+            return async_to_sync(turns.run_turn)(target_chat, user, "synthetic", emit,
+                selection={"entry": row["entry_id"], "policy_revision": 9, "effort": "low"})
+
+        for workload, granted in (("chat", chat_granted), ("completion", completion_granted)):
+            for route in ("anthropic_api", "claude_cli"):
+                if route == "claude_cli" and not granted:
+                    continue
+                target = AssistantChat.objects.create(owner=user, scope="personal") if workload == "chat" else None
+                candidates = group_selection.group_entries(user, project="personal", workload=workload,
+                    chat=target, rows=rows, refresh=False)
+                row = next(item for item in candidates if item["driver"] == route)
+                assert row["masking_mode"] == ("context" if route == "claude_cli" and workload == "completion" else "standard")
+                before_calls, before_debits = len(calls), debit.call_count
+                dispatch(workload, row, target)
+                assert [call[0] for call in calls[before_calls:]] == [route]
+                if route == "anthropic_api":
+                    assert debit.call_count == before_debits + 1
+                if route == "claude_cli":
+                    assert debit.call_count == before_debits
+                    for error in ("quota_exceeded", "timeout"):
+                        failure[0] = error
+                        target = AssistantChat.objects.create(owner=user, scope="personal") if workload == "chat" else None
+                        before_calls = len(calls)
+                        with pytest.raises(DriverError):
+                            dispatch(workload, row, target)
+                        assert [call[0] for call in calls[before_calls:]] == ["claude_cli"]
+                        assert debit.call_count == before_debits
+                    failure[0] = None
+                    revoke_at_callback[0] = workload
+                    before_calls = len(calls)
+                    target = AssistantChat.objects.create(owner=user, scope="personal") if workload == "chat" else None
+                    with pytest.raises(DriverError):
+                        dispatch(workload, row, target)
+                    assert [call[0] for call in calls[before_calls:]] == ["claude_cli"]
+                    assert authorization[-1] is False
+                    assert debit.call_count == before_debits
+                    revoke_at_callback[0] = False

@@ -9,7 +9,55 @@ from django.conf import settings
 from django.utils.crypto import salted_hmac
 
 from .policy import current_policy, refresh_policy
-from .resolver import _family_policy_rows, source_available, source_eligible
+from .resolver import _family_policy_rows, source_available, source_eligible, source_config
+
+
+def subscription_capabilities():
+    """Report local technical support independently of any user's grant."""
+    from django_core_micha.assistant.masking_modes import masking_capability_report
+    return {workload: masking_capability_report(workload, 'claude_cli')
+            for workload in ('chat', 'completion')}
+
+
+def _subscription_candidates(state, access, user, workload, evidence, rows):
+    grant = access.get('claude_subscription')
+    if not isinstance(grant, dict) or workload not in ('chat', 'completion'):
+        return []
+    grant = grant.get(workload)
+    if not isinstance(grant, dict):
+        return []
+    report = subscription_capabilities()[workload]
+    if not report['ready'] or report['mode'] != grant['mode']:
+        return []
+    models = grant['allowed'] if workload == 'chat' else [grant['model_id']]
+    result = []
+    for model in models:
+        local = [row for row in rows if row.get('driver') == 'claude_cli'
+                 and row.get('model') == model and row.get('source_id') == grant['source_id']]
+        if len(local) != 1:
+            continue
+        template = local[0]
+        config = source_config(grant['source_id']) or {}
+        model_families = config.get('model_families', {})
+        family = template.get('subscription_family')
+        if family is None and isinstance(model_families, dict):
+            family = model_families.get(model)
+        if family is None:
+            matches = {row['family'] for row in access['families']
+                       if row['provider'] == 'claude' and row['model_id'] == model}
+            family = next(iter(matches)) if len(matches) == 1 else None
+        from .policy import PROVIDER_FAMILIES
+        if not isinstance(family, str) or family not in PROVIDER_FAMILIES['claude']:
+            continue
+        if workload not in template.get('capabilities', [workload]):
+            continue
+        efforts = template.get('efforts') or ['medium']
+        result.append({**template, 'provider': 'claude', 'family': family,
+                       'capabilities': [workload], 'efforts': list(efforts), 'billing': 'managed',
+                       'grant_revision': str(state.revision) + ':' + evidence,
+                       '_subscription_mode': grant['mode'],
+                       '_subscription_default': model == grant['model_id']})
+    return result
 
 
 def _selection_id(state, user, project, group, workload, row):
@@ -56,7 +104,26 @@ def group_entries(user, *, project, workload='chat', chat=None, rows=(), refresh
         scoped = SimpleNamespace(families=access['families'], revision=state.revision)
         candidates = [row for row in _family_policy_rows(list(rows), user, scoped, workload)
                       if row['driver'] != 'claude_cli']
-        if group == 'operator' and workload == 'chat' and chat is not None:
+        subscription_preferred = False
+        if group == 'operator' and state.access.get('contract_version') == 2:
+            grant = access.get('claude_subscription')
+            grant = grant.get(workload) if isinstance(grant, dict) else None
+            if isinstance(grant, dict):
+                subscription_preferred = True
+                from django_core_micha.assistant.subscription_route import check_subscription_evidence
+                try:
+                    evidence_chat = chat
+                    provisional = workload == 'chat' and chat is None
+                    if provisional:
+                        from django_core_micha.assistant.models import AssistantChat
+                        evidence_chat = AssistantChat(owner=user, scope=project)
+                    evidence = check_subscription_evidence(
+                        user, workload, evidence_chat if workload == 'chat' else None,
+                        precreation=provisional)
+                    candidates.extend(_subscription_candidates(state, access, user, workload, evidence, list(rows)))
+                except Exception:
+                    pass
+        elif group == 'operator' and workload == 'chat' and chat is not None:
             from django_core_micha.assistant.operator_route import operator_resolution
             from django_core_micha.assistant.subscription_route import check_subscription_evidence
             try:
@@ -73,7 +140,8 @@ def group_entries(user, *, project, workload='chat', chat=None, rows=(), refresh
                 continue
             if route != 'claude_cli' and row['model'] not in access['allowed'].get(row['source_id'], ()):
                 continue
-            mapping = access['masking'].get(row['source_id'])
+            mapping = ({'route': 'claude_cli', 'mode': row['_subscription_mode']}
+                       if '_subscription_mode' in row else access['masking'].get(row['source_id']))
             if not mapping or mapping['route'] not in (route, 'claude_subscription' if route == 'claude_cli' else route):
                 continue
             if contract == MODES:
@@ -93,8 +161,11 @@ def group_entries(user, *, project, workload='chat', chat=None, rows=(), refresh
                    'family_label': PROVIDER_FAMILIES[row['provider']][row['family']],
                    'route_label': route_label, 'policy_revision': state.revision}
             row['entry_id'] = _selection_id(state, user, project, group, workload, row)
-            row['is_default'] = (row['source_id'], row['model']) == (
-                access['standard']['source_id'], access['standard']['model_id'])
+            row['is_default'] = row.pop('_subscription_default', None)
+            if row['is_default'] is None:
+                row['is_default'] = not subscription_preferred and (row['source_id'], row['model']) == (
+                    access['standard']['source_id'], access['standard']['model_id'])
+            row.pop('_subscription_mode', None)
             result.append(row)
         # Never issue an ID for a policy superseded during the lookup.
         latest = current_policy()

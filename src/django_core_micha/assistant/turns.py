@@ -212,7 +212,8 @@ def _finish(turn_id, text, state, error="", usage=None, trace=None, session_id=N
         from django_core_micha.ai_prices import price_usage
         normalized = {key: max(0, int((usage or {}).get(key, 0) or 0)) for key in
             ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")}
-        normalized["cost_usd_micros"] = price_usage(turn.model, **normalized) if usage_reported else 0
+        subscription = bool(turn.selection_id and turn.driver == "claude_cli")
+        normalized["cost_usd_micros"] = price_usage(turn.model, **normalized) if usage_reported and not subscription else 0
         if "execution_usd_micros" in (usage or {}):
             normalized["execution_usd_micros"] = max(0, int(usage["execution_usd_micros"] or 0))
             if "execution_requests" in usage:
@@ -238,7 +239,7 @@ def _finish(turn_id, text, state, error="", usage=None, trace=None, session_id=N
         turn.save(update_fields=("assistant_text", "state", "error_code", "finished_at", "usage", "usage_reported",
                                  "execution_results", "tool_trace", "cost_usd_micros", "context_tokens", "tool_validity_references") + protected_fields)
         from django.apps import apps
-        if (turn.provider_started or usage_reported) and apps.is_installed("django_core_micha.billing"):
+        if not subscription and (turn.provider_started or usage_reported) and apps.is_installed("django_core_micha.billing"):
             try:
                 from django_core_micha.billing.services import record_ai_call
                 billing_options = {"user":turn.sender or turn.chat.owner, "provider":turn.driver, "model":turn.model,
@@ -300,7 +301,8 @@ async def _finish_and_hook(*args, usage_kind="reply", **kwargs):
             reported_usage = False
             kwargs["usage_reported"] = False
     finished = await sync_to_async(_finish)(*args, **kwargs)
-    if finished and reported_usage:
+    if finished and reported_usage and not await sync_to_async(
+            AssistantTurn.objects.filter(pk=turn_id, driver="claude_cli").exclude(selection_id="").exists)():
         def uses_managed_settlement():
             from django.apps import apps
             if not apps.is_installed("django_core_micha.billing") or not policy_enabled():
@@ -326,7 +328,8 @@ async def _summarize_if_needed(chat, user, message, turn=None):
         qs = qs.filter(sequence__gt=previous.up_to_sequence)
     turns = await sync_to_async(list)(qs.order_by("sequence"))
     # Protected transcript inputs are never sent to the summary workload.
-    if any(getattr(row, "protected_replay", None) is not None for row in turns):
+    if any(getattr(row, "protected_replay", None) is not None or
+           getattr(row, "protected_input", None) is not None for row in turns):
         return None
     keep = get_limit("summary_keep_turns")
     if len(turns) <= keep:
@@ -359,15 +362,31 @@ async def _summarize_if_needed(chat, user, message, turn=None):
                    "Keep decisions, agreed codes and definitions, open questions, and which material was worked on. Write in the conversation's language. "
                    "Do NOT restate current project state; lookups provide it fresh.")
     prompt = "<<<CONVERSATION DATA>>>\n" + "\n\n".join(transcript).replace("<<<", "<< <").replace(">>>", "> >>") + "\n<<<END CONVERSATION DATA>>>"
+    group_route = None
+    if turn is not None and turn.selection_id:
+        from functools import partial
+        from .group_chat_completion import completion_route, completion_prompt, recheck_completion_route
+        group_route = await sync_to_async(completion_route)(chat, turn, user)
+        if not group_route:
+            return None
+        row = group_route.pop("row")
+        try:
+            prompt = await sync_to_async(completion_prompt)(chat, turn, user, row, prompt, "summary")
+        except Exception:
+            return None
+        group_route["dispatch_check"] = partial(recheck_completion_route, chat, turn, user, dict(group_route))
     entry = f"{chat.selected_source_id or chat.selected_driver}:{chat.selected_model}"
     family_choice = bool(policy_enabled() and (chat.selected_provider and chat.selected_family))
     operator = None
-    if turn is not None and policy_enabled():
+    if not group_route and turn is not None and policy_enabled():
         try:
             operator = await sync_to_async(recheck_operator_turn)(turn, user)
         except OperatorRouteUnavailable:
             return None
-    if operator is not None:
+    if group_route:
+        configured = row
+        family_choice = False
+    elif operator is not None:
         configured = operator
         family_choice = True
     elif family_choice:
@@ -383,17 +402,20 @@ async def _summarize_if_needed(chat, user, message, turn=None):
     effort = "low" if "low" in configured_efforts else (configured_efforts or ["low"])[0]
     summary_reference = f"summary:{chat.pk}:{cutoff}"
     try:
-        call = ({"resolved": operator} if operator is not None else
+        call = (group_route if group_route else {"resolved": operator} if operator is not None else
                 {"provider":chat.selected_provider, "family":chat.selected_family} if family_choice else {"entry":entry})
+        if group_route:
+            effort = group_route.pop("effort")
         result = await acomplete(user, prompt=prompt, system=system_text, **call, effort=effort,
             purpose="summary", reference=summary_reference)
-        from django_core_micha.ai_prices import price_usage
+        subscription = bool(group_route and row.get("driver") == "claude_cli")
         usage = {key: max(0, int((result.usage or {}).get(key, 0) or 0)) for key in
                  ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")}
         usage_reported = getattr(result, "usage_reported", bool(result.usage))
         usage["reported"] = usage_reported
         cost_usd_micros = 0
-        if usage_reported:
+        if usage_reported and not subscription:
+            from django_core_micha.ai_prices import price_usage
             from django.apps import apps
             cost_record = None
             if apps.is_installed("django_core_micha.billing"):
@@ -408,7 +430,7 @@ async def _summarize_if_needed(chat, user, message, turn=None):
         usage["context_tokens"] = usage["input_tokens"] + usage["cache_read_tokens"] + usage["cache_write_tokens"]
         summary = await sync_to_async(AssistantSummary.objects.create)(chat=chat, up_to_sequence=cutoff,
             text=result.text, usage=usage, cost_usd_micros=usage["cost_usd_micros"])
-        if usage_reported:
+        if usage_reported and not subscription:
             await sync_to_async(_invoke_summary_hook, thread_sensitive=True)(chat, user, turn or old_turns[-1], usage)
         return summary
     except Exception as exc:
@@ -641,7 +663,7 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
             prompt = await prepare_provider_text(prompt, disclosure)
             if not isinstance(prompt, str):
                 raise DriverError("protected_content_unavailable")
-        new_summary = None if protected or turn.selection_id else await _summarize_if_needed(current, user, message, turn)
+        new_summary = None if protected else await _summarize_if_needed(current, user, message, turn)
         session_discarded = bool(new_summary and turn.driver == "claude_cli" and current.session_reference)
         summary = await sync_to_async(latest_summary)(current)
         summary_text = summary.text if summary else ""
@@ -778,7 +800,7 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
                 billing_source=resolved.billing_source)
         kwargs["credential"] = credential
         from django.apps import apps
-        if apps.is_installed("django_core_micha.billing"):
+        if not (turn.selection_id and turn.driver == "claude_cli") and apps.is_installed("django_core_micha.billing"):
             from django_core_micha.billing.services import require_ai_usage_adapter
             try:
                 await sync_to_async(require_ai_usage_adapter)(getattr(user, "pk", None), turn.source_id, "chat")

@@ -121,7 +121,7 @@ def test_completion_binding_revalidates_exact_workload_and_route(monkeypatch, se
         return row
 
     monkeypatch.setattr(group_selection, "resolve_group_selection", verify)
-    monkeypatch.setattr(completion, "entry_usable", lambda user, candidate: True)
+    monkeypatch.setattr("django_core_micha.assistant.group_chat_selection._usable", lambda user, candidate: True)
     monkeypatch.setattr(resolver, "source_config", lambda source: {"driver": "anthropic_api", "credential_setting": "TEST_COMPLETION_KEY"})
     monkeypatch.setattr(resolver, "credential_setting", lambda config: "TEST_COMPLETION_KEY")
     settings.TEST_COMPLETION_KEY = "synthetic"

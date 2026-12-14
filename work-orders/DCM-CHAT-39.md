@@ -134,4 +134,41 @@ Gate #1 approved by the operator 2026-12-14 (BCO Expertenchat: "Gate #1 für CHA
 
 ## Completion
 
-No implementation or acceptance evidence yet.
+The backend affected gate passed (949 tracked results across c8b30fa+a23d42f7 and c8b30fa+a247a398). The final run had 944 passes, one skip and a socket-abort warning in the CLI deadline test. Earlier setup collisions cleared on serial execution. Both acceptance criteria passed in the shared 162-test batch. The round 2 delta matched the final code and test diff.
+
+Commands from the workspace root with django-core-micha/.venv-test/Scripts first on PATH
+
+```text
+python -I "C:/Users/Micha Bigler/Documents/webapps/.claude/scripts/tests.py" --repo django-core-micha --scope backend --wo DCM-CHAT-39 --select src/django_core_micha/assistant/tests --select tests/test_ai_policy.py --select tests/test_ai_policy_transport.py --select tests/test_policy_independent_masking.py --select tests/test_policy_operator_route_v2.py --select tests/test_operator_policy_ack_binding.py --select tests/test_operator_policy_regressions.py --select tests/test_operator_route_dispatch.py --select tests/test_operator_route_recheck_and_summary.py --select tests/test_security_abuse_bounds.py --select tests/test_ws_permissions.py --select tests/test_assistant_masking.py --select src/django_core_micha/messaging/tests/test_ws_inventory.py --select src/django_core_micha/notifications/tests/test_ws_inventory.py
+python -I "C:/Users/Micha Bigler/Documents/webapps/.claude/scripts/acceptance.py" --repo django-core-micha --wo DCM-CHAT-39
+```
+
+
+<!-- acceptance:begin -->
+Acceptance (local-stack, ; derived cause: none)
+
+| ID | Type | Status | Run time | Evidence | Reason |
+|---|---|---|---|---|---|
+| DCM-CHAT-39-T1 | T | pass | 2026-12-14 17:54 | .claude/scratch/acceptance-DCM-CHAT-39 @c8b30fa+ff7f0ab5; scope backend, 162 tests, batched x2; shared batch wall 35.90s; reported test time 33.07s; files/classes: src.django_core_micha.assistant.tests.test_chat_field_selection 1.55s, src.django_core_micha.assistant.tests.test_chat_masking_modes 4.34s, src.django_core_micha.assistant.tests.test_chat_selection_boundaries 1.07s, src.django_core_micha.assistant.tests.test_cli_bridge_answer 1.90s, src.django_core_micha.assistant.tests.test_completion 0.17s, src.django_core_micha.assistant.tests.test_generated_title 8.29s, src.django_core_micha.assistant.tests.test_group_chat_summary 0.85s, src.django_core_micha.assistant.tests.test_managed_policy 9.38s, tests.test_operator_route_dispatch 2.39s, tests.test_operator_route_recheck_and_summary 2.88s, tests.test_policy_operator_route_v2 0.25s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup |  |
+| DCM-CHAT-39-T2 | T | pass | 2026-12-14 17:54 | .claude/scratch/acceptance-DCM-CHAT-39 @c8b30fa+ff7f0ab5; scope backend, 52 tests, batched x2; shared batch wall 35.90s; reported test time 33.07s; files/classes: src.django_core_micha.assistant.tests.test_chat_field_selection 1.55s, src.django_core_micha.assistant.tests.test_chat_masking_modes 4.34s, src.django_core_micha.assistant.tests.test_chat_selection_boundaries 1.07s, src.django_core_micha.assistant.tests.test_cli_bridge_answer 1.90s, src.django_core_micha.assistant.tests.test_completion 0.17s, src.django_core_micha.assistant.tests.test_generated_title 8.29s, src.django_core_micha.assistant.tests.test_group_chat_summary 0.85s, src.django_core_micha.assistant.tests.test_managed_policy 9.38s, tests.test_operator_route_dispatch 2.39s, tests.test_operator_route_recheck_and_summary 2.88s, tests.test_policy_operator_route_v2 0.25s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup |  |
+<!-- acceptance:end -->
+2026-12-14. Access v2 keeps the v1 group structure. Only operator.claude_subscription may carry a map with chat and completion. Each is false or has source_id, model_id and mode. Chat also requires allowed containing its default. Completion permits only its selected model. The enclosing production revision protects both. The consumer retains the last accepted revision across upstream restores.
+
+BCO-AI-2 must gate delivery on support. Local CLI catalogue rows identify the exact source and model. For models absent from the API catalogue use subscription_family or the source's model_families map. Apps must attest ownership for the unsaved chat at creation and again for the persisted chat at dispatch. An unavailable Operator subscription default requires explicit selection. The API remains selectable.
+
+Resolved b5918c10 by binding group summaries and generated titles to a separately authorized completion on the same source, mode and revision. PRIV-14 still excludes protected history. Context derived text requires DCM_ASSISTANT_PROTECTED_DERIVED_TEXT(chat, user, turn, purpose, prompt) returning an app-authorized ProtectedPayload for that prompt. No live provider, deployment, release, version or pin changes.
+
+Part B: errors: Orchestrator and implementer identified missing ai_policy/access.py, ai_policy/group_selection.py, assistant/completion.py, subscription_route.py, derived routing and independent masking tests. BCO-AI-2 depends on this consumer contract. Its predecessor only specifies Access v1. The Orchestrator defined the opt-in v2 shape during integration.
+
+RAN: codex/gpt-6.1-terra effort medium level medium
+STEP-DOWN: implementation -> level medium: codex/gpt-6.1-terra effort medium
+RAN: codex/gpt-6.1-terra effort high level high
+STEP-DOWN: implementation -> level high: codex/gpt-6.1-terra effort high
+STEP-DOWN: fix_defect -> level high: codex/gpt-6.1-terra effort high
+STEP-DOWN: fix_blocker -> level high: codex/gpt-6.1-terra effort high
+
+The first two runs stopped before edits. Split policy, dispatch, summary and test assignments on the same WO at high effort due to coupled grants, restore and billing risk. Integrated partial results and corrected fixture setup and staging identity. Claude writing routes skipped for unverified hooks. No provider fallback.
+
+codex/gpt-6.1-terra · lenses: envelope, regression, tests, sec_review; duplication codex/gpt-6-luna · rounds 1+2 and regression/security delta · 11 raised · 9 accepted · worst accepted: blocker · fixed, 3 test gaps carried
+
+Round 1 fixed derived Context declarations and three coverage findings. Round 2 fixed implicit paid selection on failed evidence and demonstrated zero driver construction on stale replay after revocation. The regression request in both rounds to reinstate an automatic paid default conflicts with the explicit funding choice requirement. Three additional non-blocking test gaps are in carried.md. The round 2 delta passed both lenses without findings. Orchestrator checked scope, public fields, app and owner binding, grants, disclosure checks, credentials and debit paths.

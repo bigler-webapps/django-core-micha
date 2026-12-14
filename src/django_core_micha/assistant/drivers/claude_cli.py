@@ -86,6 +86,8 @@ class ClaudeCliDriver:
                 or contains_protected(kwargs.get("messages")) or contains_protected(kwargs.get("system"))):
             raise DriverError("protected_content_unavailable")
         if modes:
+            if not callable(authorize):
+                raise DriverError("protected_content_unavailable")
             # No resumed session and no persisted CLI state: it would outlive the checks below.
             session_id = None
             dir_id = f"{getattr(chat, 'pk', 'adhoc')}-{uuid.uuid4().hex}"
@@ -111,7 +113,7 @@ class ClaudeCliDriver:
     async def _run(self, *, prompt, model, tools, credential, effort, chat, cancel_event, session_id,
                    response_schema, dir_id, modes, **kwargs):
         binary = shutil.which("claude")
-        if not binary or not credential:
+        if not binary or (not credential and not modes):
             raise DriverError("not_configured")
         disclosure = kwargs.get("disclosure") if modes else None
         authorize = kwargs.get("authorize") if modes else None

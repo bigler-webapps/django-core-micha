@@ -24,7 +24,7 @@ def test_summary_uses_authorized_source(configured, monkeypatch, route):
     calls = []
     class Driver:
         async def stream(self, **kwargs):
-            calls.append((kwargs['source_id'], kwargs['model'], kwargs['credential']))
+            calls.append((kwargs['source_id'], kwargs['model'], kwargs['credential'], kwargs['billing_purpose']))
             yield {'type': 'delta', 'text': 'summary'}
             yield {'type': 'usage', 'usage': {'input_tokens': 1, 'output_tokens': 1, 'reported': True}}
     monkeypatch.setattr(completion, '_make_driver', lambda *_: Driver())
@@ -41,7 +41,7 @@ def test_summary_uses_authorized_source(configured, monkeypatch, route):
     if route in ('revoked', 'stale'):
         assert result is None and calls == []
     else:
-        expected = ('ordinary', 'paid-model', 'ordinary-secret') if route == 'ordinary' else ('operator', 'operator-model', 'operator-secret')
+        expected = ('ordinary', 'paid-model', 'ordinary-secret', 'summary') if route == 'ordinary' else ('operator', 'operator-model', 'operator-secret', 'summary')
         assert result.text == 'summary' and calls == [expected]
 
 

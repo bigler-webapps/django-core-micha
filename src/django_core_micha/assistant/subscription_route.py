@@ -42,7 +42,7 @@ def _refuse():
     raise DriverError("protected_content_unavailable") from None
 
 
-def check_subscription_evidence(user, workload, chat=None):
+def check_subscription_evidence(user, workload, chat=None, *, precreation=False):
     """Return the evidence revision or raise DriverError without detail."""
     try:
         # Only a real account counts (an arbitrary object with the right attributes proves nothing), and its
@@ -53,7 +53,14 @@ def check_subscription_evidence(user, workload, chat=None):
         user = type(user)._default_manager.get(pk=user.pk)
         if user.is_active is not True:
             _refuse()
-        if workload == "chat" and chat is not None:
+        if precreation:
+            from .hooks import can_access_scope, is_shared_scope
+            from .models import AssistantChat
+            if (workload != "chat" or not isinstance(chat, AssistantChat) or not chat._state.adding
+                    or chat.owner_id != user.pk or not can_access_scope(user, chat.scope)
+                    or is_shared_scope(chat.scope)):
+                _refuse()
+        elif workload == "chat" and chat is not None:
             # Ownership and scope are read fresh on every check: a transfer or a shared scope ends the grant.
             from .models import AssistantChat
             chat = AssistantChat.objects.get(pk=chat.pk)

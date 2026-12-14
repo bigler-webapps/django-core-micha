@@ -19,14 +19,15 @@ from django_core_micha.ai_policy.resolver import resolve_workload
 
 
 def _managed_completion(user, project, entry, revision, effort, expected=None, workload="completion"):
-    """Resolve an Access v1 completion from its workload-specific binding."""
+    """Resolve a managed completion from its workload-specific binding."""
     from django.conf import settings
     from django_core_micha.ai_policy.group_selection import resolve_group_selection
     from django_core_micha.ai_policy.resolver import (ResolvedWorkload, credential_setting,
         source_config, source_label)
     row = resolve_group_selection(user, project=project, entry=entry, revision=revision,
                                   effort=effort, workload=workload, rows=entries())
-    if not entry_usable(user, row):
+    from .group_chat_selection import _usable
+    if not _usable(user, row):
         raise ValueError("invalid_selection")
     config = source_config(row["source_id"]) or {}
     setting = credential_setting(config)
@@ -42,6 +43,9 @@ def _managed_completion(user, project, entry, revision, effort, expected=None, w
             for key in ("source_id", "driver", "model", "effort", "revision", "provider", "family",
                         "credential", "billing_source")):
         raise ValueError("invalid_selection")
+    if expected is not None and any(expected.row.get(key) != row.get(key) for key in
+            ("entry_id", "grant_revision", "masking_contract", "masking_mode")):
+        raise ValueError("invalid_selection")
     return selected
 
 @dataclass(frozen=True)
@@ -53,7 +57,7 @@ class CompletionResult:
 
 async def acomplete(user, *, prompt, system="", entry=None, source=None, driver=None, model=None,
                     provider=None, family=None, effort=None, purpose="completion", response_schema=None,
-                    reference="", resolved=None, project=None, policy_revision=None):
+                    reference="", resolved=None, project=None, policy_revision=None, dispatch_check=None):
     from . import disclosure as disclosure_module
     from .disclosure import ProtectedPayload, contains_protected
     protected =contains_protected(prompt) or contains_protected(system)
@@ -64,8 +68,12 @@ async def acomplete(user, *, prompt, system="", entry=None, source=None, driver=
     source_id = ""
     managed_binding = False
     from .group_chat_selection import active
+    if dispatch_check is not None and (not policy_enabled() or not await sync_to_async(dispatch_check)()):
+        raise DriverError("invalid_selection")
     if policy_enabled():
         managed_binding = await sync_to_async(active)()
+        if dispatch_check is not None and not managed_binding:
+            raise DriverError("invalid_selection")
         if managed_binding:
             try:
                 if any(value is not None for value in (source, driver, model, provider, family)):
@@ -104,6 +112,9 @@ async def acomplete(user, *, prompt, system="", entry=None, source=None, driver=
         if masking_contract() == MODES:
             modes = True
             disclosure = disclosure_module.open_session(user, workload="completion", route=driver)
+            if managed_binding and (resolved.row.get("masking_contract") != MODES or
+                                    disclosure.mode() != resolved.row.get("masking_mode")):
+                raise ValueError
             # Context examines every eligible string, so the whole prompt must be one declared payload: plain
             # text, or a container that mixes a payload with other strings, would bypass the detector and is
             # refused. System text stays trusted.
@@ -129,7 +140,8 @@ async def acomplete(user, *, prompt, system="", entry=None, source=None, driver=
         if len(prompt.encode("utf-8")) + len(system.encode("utf-8")) > get_limit("max_prompt_bytes"):
             raise DriverError("prompt_too_long")
     from django.apps import apps
-    if apps.is_installed("django_core_micha.billing"):
+    subscription = managed_binding and driver == "claude_cli"
+    if not subscription and apps.is_installed("django_core_micha.billing"):
         from django_core_micha.billing.services import require_ai_usage_adapter
         try:
             await sync_to_async(require_ai_usage_adapter)(getattr(user, "pk", None), source_id, purpose)
@@ -157,6 +169,8 @@ async def acomplete(user, *, prompt, system="", entry=None, source=None, driver=
             round_reported = False
             payload = json.dumps({"system":system,"message":current_prompt},ensure_ascii=False)
             async with asyncio.timeout(get_limit("provider_timeout")):
+                if dispatch_check is not None and (not policy_enabled() or not await sync_to_async(dispatch_check)()):
+                    raise DriverError("invalid_selection")
                 if managed_binding and not policy_enabled():
                     raise DriverError("invalid_selection")
                 if policy_enabled():
@@ -173,8 +187,24 @@ async def acomplete(user, *, prompt, system="", entry=None, source=None, driver=
                     await disclosure.recheck()
                 if guard is not None:
                     await guard.recheck()
+                if dispatch_check is not None and (not policy_enabled() or not await sync_to_async(dispatch_check)()):
+                    raise DriverError("invalid_selection")
                 provider_started = True
                 round_in_progress = True
+                async def authorize_route():
+                    try:
+                        if dispatch_check is not None and (not policy_enabled() or not await sync_to_async(dispatch_check)()):
+                            return False
+                        if guard is not None:
+                            await guard.recheck()
+                        if managed_binding:
+                            if not policy_enabled() or not await sync_to_async(active)():
+                                return False
+                            await sync_to_async(_managed_completion)(user, project, entry, policy_revision,
+                                effort, resolved, workload="extraction" if purpose == "extraction" else "completion")
+                        return True
+                    except Exception:
+                        return False
                 async for event in provider.stream(model=model, prompt=payload, messages=current_messages,
                         system=system, tools=[], user=user, chat=client, credential=credential, effort=effort,
                         **({"source_id": source_id} if source_id else {}),
@@ -182,7 +212,7 @@ async def acomplete(user, *, prompt, system="", entry=None, source=None, driver=
                         cancel_event=None, session_id=None, max_tool_calls=get_limit("max_tool_calls"),
                         response_schema=response_schema,
                         **({"disclosure": disclosure} if disclosure else {}),
-                        **({"authorize": guard.ok} if guard is not None else {})):
+                        **({"authorize": authorize_route} if guard is not None or (dispatch_check is not None and driver == "claude_cli") else {})):
                     if event.get("type")=="delta":
                         chunks.append(event.get("text", ""))
                         if sum(len(part.encode("utf-8")) for part in chunks)>get_limit("max_output_bytes"):
@@ -261,7 +291,7 @@ async def acomplete(user, *, prompt, system="", entry=None, source=None, driver=
             usage_reported = False
         if provider_started:
             from django.apps import apps
-            if apps.is_installed("django_core_micha.billing"):
+            if not subscription and apps.is_installed("django_core_micha.billing"):
                 try:
                     from django_core_micha.billing.services import record_ai_call
                     billing_options = {"user":user, "provider":driver, "model":model,

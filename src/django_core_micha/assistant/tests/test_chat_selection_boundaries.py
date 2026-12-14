@@ -2,6 +2,7 @@ import pytest
 from asgiref.sync import async_to_sync
 
 from django_core_micha.assistant import turns
+from django_core_micha.assistant.subscription_route import check_subscription_evidence as real_subscription_evidence
 from django_core_micha.assistant.disclosure import ProtectedCategory, ProtectedInputSpec
 from django_core_micha.assistant.drivers import openai_api
 from django_core_micha.assistant.drivers.base import DriverError, invoke_tool
@@ -224,6 +225,23 @@ def test_group_subscription_dispatches_with_current_grant(group_chat, monkeypatc
     assert f.client.requests == []
 
 
+def test_managed_completion_rechecks_subscription_grant(group_chat, monkeypatch):
+    from django_core_micha.assistant.completion import _managed_completion
+    from django_core_micha.ai_policy import group_selection
+    f = group_chat
+    row = {"entry_id": "completion-choice", "policy_revision": 7, "driver": "claude_cli",
+           "model": "synthetic-cli", "source_id": "cli", "provider": "claude", "family": "sonnet",
+           "efforts": ["low"], "grant_revision": "7:local-1", "masking_contract": "modes",
+           "masking_mode": "standard"}
+    monkeypatch.setattr(group_selection, "resolve_group_selection", lambda *args, **kwargs: dict(row))
+    selected = _managed_completion(f.user, f.chat.scope, row["entry_id"], 7, "low")
+    assert selected.credential == ""
+    row["grant_revision"] = "7:local-2"
+    with pytest.raises(ValueError, match="invalid_selection"):
+        _managed_completion(f.user, f.chat.scope, row["entry_id"], 7, "low", selected)
+    assert f.client.requests == []
+
+
 def test_group_create_and_update_validate_current_selection(group_chat):
     from rest_framework.test import APIRequestFactory, force_authenticate
     from django_core_micha.assistant.models import AssistantChat
@@ -270,3 +288,59 @@ def test_websocket_forwards_selection_to_turn(group_chat, monkeypatch):
         await c.task
     async_to_sync(send)()
     assert run.await_args.kwargs["selection"] == choice
+
+
+def test_v2_subscription_only_fresh_catalogue_and_create(group_chat, settings, monkeypatch):
+    from rest_framework.test import APIRequestFactory, force_authenticate
+    from django_core_micha.assistant.models import AssistantChat
+    from django_core_micha.assistant.subscription_route import SubscriptionEvidence
+    from django_core_micha.assistant.views import CatalogueView, ChatListCreateView
+
+    f = group_chat
+    access = f.state.access["operator"]
+    f.state.access["contract_version"] = 2
+    access["claude_subscription"] = {"chat": {"source_id": "cli", "model_id": "synthetic-cli",
+        "allowed": ["synthetic-cli"], "mode": "standard"}, "completion": False}
+    settings.DCM_ASSISTANT_CATALOGUE.append({"source_id": "cli", "driver": "claude_cli",
+        "model": "synthetic-cli", "subscription_family": "sonnet", "efforts": ["low"],
+        "capabilities": ["chat"]})
+    seen = []
+    def evidence(user, workload, chat):
+        seen.append((chat._state.adding, chat.scope))
+        return SubscriptionEvidence(user.pk, workload, "current", True, user.pk, chat.pk)
+    settings.DCM_ASSISTANT_SUBSCRIPTION_EVIDENCE = evidence
+    monkeypatch.setattr("django_core_micha.assistant.subscription_route.check_subscription_evidence",
+                        real_subscription_evidence)
+    factory = APIRequestFactory()
+    def call(view, method, data):
+        request = getattr(factory, method)("/", data, format="json")
+        force_authenticate(request, user=f.user)
+        return view.as_view()(request)
+
+    catalogue = call(CatalogueView, "get", {"scope": f.chat.scope})
+    assert catalogue.status_code == 200
+    choices = catalogue.data["entries"]
+    assert {row["route_label"] for row in choices} == {"Anthropic API", "Claude-Abo"}
+    assert catalogue.data["default"]["entry"] == next(row["id"] for row in choices
+                                                       if row["route_label"] == "Claude-Abo")
+    created = call(ChatListCreateView, "post", {"scope": f.chat.scope})
+    assert created.status_code == 201
+    chat = AssistantChat.objects.get(pk=created.data["id"])
+    assert (chat.selected_driver, chat.selected_model) == ("claude_cli", "synthetic-cli")
+    assert all(adding and scope == f.chat.scope for adding, scope in seen)
+    assert real_subscription_evidence(f.user, "chat", chat) == "current"
+    with pytest.raises(DriverError):
+        real_subscription_evidence(f.user, "chat", AssistantChat(owner=f.user, scope=f.chat.scope))
+
+    settings.DCM_ASSISTANT_CATALOGUE.pop()
+    unavailable = call(CatalogueView, "get", {"scope": f.chat.scope})
+    assert unavailable.data["default"] is None
+    assert call(ChatListCreateView, "post", {"scope": f.chat.scope}).status_code == 400
+    settings.DCM_ASSISTANT_SUBSCRIPTION_EVIDENCE = lambda *_: None
+    unavailable = call(CatalogueView, "get", {"scope": f.chat.scope})
+    assert unavailable.data["default"] is None
+    assert call(ChatListCreateView, "post", {"scope": f.chat.scope}).status_code == 400
+    paid = next(row for row in unavailable.data["entries"] if row["route_label"] == "Anthropic API")
+    created = call(ChatListCreateView, "post", {"scope": f.chat.scope, "selection": _choice(paid)})
+    assert created.status_code == 201
+    assert AssistantChat.objects.get(pk=created.data["id"]).selected_driver == "anthropic_api"

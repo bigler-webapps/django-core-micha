@@ -1,4 +1,9 @@
-"""Validate the delivered group-specific Access v1 contract."""
+"""Validate Access contracts; v2 adds independent Operator subscription grants.
+
+Each v2 workload is false or names a CLI source, default model and masking mode;
+chat additionally names the exact permitted model IDs. These are policy grants,
+not evidence of local readiness or of a user's eligibility.
+"""
 
 from django.conf import settings
 
@@ -11,18 +16,44 @@ def validate_access(value, legacy_allowed):
 
     groups = ("user", "privileged", "operator")
     if (not isinstance(value, dict) or set(value) != {"contract_version", *groups}
-            or type(value["contract_version"]) is not int or value["contract_version"] != 1):
+            or type(value["contract_version"]) is not int or value["contract_version"] not in (1, 2)):
         invalid()
-    result = {"contract_version": 1}
+    version = value["contract_version"]
+    result = {"contract_version": version}
     route_sets = []
     configured = getattr(settings, "DCM_AI_POLICY_SOURCES",
                          getattr(settings, "DCM_AI_POLICY_SOURCE_CREDENTIALS", {})) or {}
     for name in groups:
         group = value[name]
         if (not isinstance(group, dict) or set(group) != {"allowed", "standard", "masking",
-                "claude_subscription", "families", "verified_execution"}
-                or group["claude_subscription"] is not False):
+                "claude_subscription", "families", "verified_execution"}):
             invalid()
+        subscription = group["claude_subscription"]
+        if version == 1 or name != "operator":
+            if subscription is not False:
+                invalid()
+        elif subscription is not False:
+            if not isinstance(subscription, dict) or set(subscription) != {"chat", "completion"}:
+                invalid()
+            for workload, grant in subscription.items():
+                if grant is False:
+                    continue
+                keys = {"source_id", "model_id", "mode"} | ({"allowed"} if workload == "chat" else set())
+                if (not isinstance(grant, dict) or set(grant) != keys
+                        or any(not isinstance(grant[k], str) or not grant[k].strip()
+                               for k in ("source_id", "model_id"))
+                        or grant["mode"] not in ("standard", "context")):
+                    invalid()
+                config = configured.get(grant["source_id"]) if isinstance(configured, dict) else None
+                if (not isinstance(config, dict) or config.get("driver") != "claude_cli"
+                        or config.get("enabled", True) is False or config.get("eligible", True) is False):
+                    invalid()
+                if workload == "chat":
+                    models = grant["allowed"]
+                    if (not isinstance(models, list) or not models
+                            or any(not isinstance(m, str) or not m.strip() for m in models)
+                            or len(set(models)) != len(models) or grant["model_id"] not in models):
+                        invalid()
         allowed, standard, masking = group["allowed"], group["standard"], group["masking"]
         if not isinstance(allowed, dict) or not allowed:
             invalid()
@@ -78,7 +109,7 @@ def validate_access(value, legacy_allowed):
                 invalid()
             seen.add(key)
         result[name] = {"allowed": {s: list(m) for s, m in allowed.items()}, "standard": dict(standard),
-                        "masking": {s: dict(m) for s, m in masking.items()}, "claude_subscription": False,
+                        "masking": {s: dict(m) for s, m in masking.items()}, "claude_subscription": subscription,
                         "families": families, "verified_execution": [dict(p) for p in proofs]}
         route_sets.append({(source, model) for source, models in allowed.items() for model in models})
     if set.intersection(*route_sets) != {(s, m) for s, models in legacy_allowed.items() for m in models}:
