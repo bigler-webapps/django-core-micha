@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "wo": "DCM-NOTIF-35",
+  "environment": {
+    "mode": "local-stack",
+    "base_url": "http://127.0.0.1:8765",
+    "scope": "backend"
+  },
+  "actors": {
+    "reader": {}
+  },
+  "criteria": [
+    {
+      "id": "DCM-NOTIF-35-T1",
+      "type": "T",
+      "scope": "backend",
+      "select": [
+        "src/django_core_micha/notifications/tests/test_recipient_language.py"
+      ]
+    },
+    {
+      "id": "DCM-NOTIF-35-T2",
+      "type": "T",
+      "scope": "backend",
+      "select": [
+        "src/django_core_micha/notifications/tests/test_delivery.py",
+        "src/django_core_micha/notifications/tests/test_dispatch.py"
+      ]
+    }
+  ]
+}
