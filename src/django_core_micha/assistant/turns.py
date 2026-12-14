@@ -414,7 +414,7 @@ def _make_driver(name, credential):
         return AnthropicDriver(AsyncAnthropic(api_key=credential))
     raise DriverError("not_configured")
 
-async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None, client_context=None):
+async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None, client_context=None, post_completion=None):
     if not isinstance(message, str) or not message.strip(): raise DriverError("invalid_output")
     if len(message) > get_limit("max_message_length"): raise DriverError("prompt_too_long")
     start_task = asyncio.create_task(sync_to_async(_start)(chat.pk, user.pk, message))
@@ -473,6 +473,7 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
                 selected_driver=turn.driver, selected_model=turn.model, selected_effort=turn.effort,
                 selected_source_id=turn.source_id, selected_provider=turn.provider, selected_family=turn.family)
         current = await sync_to_async(AssistantChat.objects.get)(pk=chat.pk)
+        title_pending = turn.sequence == 1 and current.title_source == "automatic" and current.title == TITLE_DEFAULT
         # Fail closed even if the server hook itself fails.
         try:
             from .masking_contract import FIELD_SELECTION, LEGACY, MODES, masking_contract, selection_contract
@@ -999,6 +1000,8 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
     final = await sync_to_async(AssistantTurn.objects.get)(pk=turn.pk)
     payload = turn_payload(final, current)
     await emit({"type": "turn", "turn": payload})
+    if title_pending and final.state == "completed" and post_completion:
+        post_completion(final)
     return final
 
 async def _emit_final(turn_id, emit):

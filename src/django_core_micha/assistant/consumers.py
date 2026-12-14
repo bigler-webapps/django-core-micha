@@ -18,6 +18,8 @@ from .models import AssistantChat, AssistantTurn
 from .history import summary_payload
 from .turns import AccessLost, reconcile_interrupted, run_turn, turn_payload
 
+_title_tasks = set()
+
 class CanAccessChatWs(WsPermission):
     async def has_permission(self, scope, consumer):
         try:
@@ -42,7 +44,7 @@ class ChatConsumer(BaseSecureConsumer, AsyncJsonWebsocketConsumer):
         self.group_name = f"dcm_assistant_chat_{self.chat.pk}"
         self.shared_group = bool(self.channel_layer and is_shared_scope(self.chat.scope))
         self._last_group_access = 0.0
-        if self.shared_group: await self.channel_layer.group_add(self.group_name,self.channel_name)
+        if self.channel_layer: await self.channel_layer.group_add(self.group_name,self.channel_name)
     async def _session_valid(self):
         key=getattr(self.scope.get("session"),"session_key",None)
         if not key: return False
@@ -86,13 +88,37 @@ class ChatConsumer(BaseSecureConsumer, AsyncJsonWebsocketConsumer):
         if reason: await self.send_json({"type":"error","code":"unavailable","reason":reason}); return
         async def execute():
             try:
-                    emit = self._deliver_frame
-                    if getattr(self,"shared_group",False):
-                        async def emit(frame): await self.channel_layer.group_send(self.group_name,{"type":"chat.frame","frame":frame})
-                    await run_turn(self.chat,self.scope["user"],content["message"],emit,authorize=self._session_valid,client_context=context)
+                    async def emit(frame):
+                        if getattr(self, "channel_layer", None) and (self.shared_group or frame.get("type") == "chat"):
+                            await self.channel_layer.group_send(self.group_name,{"type":"chat.frame","frame":frame})
+                        else:
+                            await self._deliver_frame(frame)
+                    def completed(turn):
+                        self.task = None
+                        task = asyncio.create_task(self._update_title(turn, emit))
+                        _title_tasks.add(task)
+                        task.add_done_callback(_title_tasks.discard)
+                    await run_turn(self.chat,self.scope["user"],content["message"],emit,authorize=self._session_valid,client_context=context,post_completion=completed)
             except AccessLost: await self.close(code=4403)
             except Exception as exc: await self.send_json({"type":"error","code":getattr(exc,"code","provider_error")})
         self.task=asyncio.create_task(execute())
+    async def _update_title(self, turn, emit):
+        from .title import generate_title
+        from .turns import TITLE_DEFAULT
+        from .views import payload as chat_payload
+        try:
+            chat = await self.get_object()
+            user = self.scope["user"]
+            if not chat or not await self._session_valid() or not await sync_to_async(can_view_chat)(user, chat): return
+            fallback = chat.title
+            if chat.title_source != "automatic": return
+            generated = await generate_title(turn, user, fallback)
+            chat = generated or await self.get_object()
+            if not chat or chat.title_source != "automatic" or chat.title == TITLE_DEFAULT: return
+            if not await self._session_valid() or not await sync_to_async(can_view_chat)(user, chat): return
+            await emit({"type": "chat", "chat": await sync_to_async(chat_payload)(chat)})
+        except Exception:
+            pass
     async def _deliver_frame(self, frame):
         if frame.get("type") == "turn" and isinstance(frame.get("turn"), dict) and frame["turn"].get("protected_response") is True:
             try:
@@ -121,5 +147,5 @@ class ChatConsumer(BaseSecureConsumer, AsyncJsonWebsocketConsumer):
             self._last_group_access=now
         await self._deliver_frame(event["frame"])
     async def disconnect(self,code):
-        if getattr(self,"shared_group",False): await self.channel_layer.group_discard(self.group_name,self.channel_name)
+        if getattr(self,"channel_layer",None) and getattr(self,"group_name",None): await self.channel_layer.group_discard(self.group_name,self.channel_name)
         if getattr(self,"task",None) and not self.task.done(): self.task.cancel()

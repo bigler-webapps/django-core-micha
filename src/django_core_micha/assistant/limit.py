@@ -128,7 +128,14 @@ def used_usd_micros(user, start, end):
     total = sum(_turn_cost(turn) for turn in turns.only(
         "driver", "model", "state", "error_code", "usage", "cost_usd_micros"))
     summaries = AssistantSummary.objects.filter(chat__owner=user, created_at__gte=start, created_at__lt=end)
-    return total + sum(int(cost or 0) for cost in summaries.values_list("cost_usd_micros", flat=True))
+    total += sum(int(cost or 0) for cost in summaries.values_list("cost_usd_micros", flat=True))
+    from django.apps import apps
+    if apps.is_installed("django_core_micha.billing"):
+        from django_core_micha.billing.models import AICostRecord
+        records = AICostRecord.objects.filter(user=user, app=getattr(settings, "DCM_BILLING_APP", ""),
+            purpose="title", created_at__gte=start, created_at__lt=end)
+        total += sum(int(cost or 0) for cost in records.values_list("cost_usd_micros", flat=True))
+    return total
 
 
 def limit_state(user, now=None):

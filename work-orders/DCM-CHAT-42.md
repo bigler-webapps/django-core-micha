@@ -107,3 +107,29 @@ Use the configured `implementation` entry and the native or CLI adapter in `orch
 Gate #1 approved by the operator 2026-12-14 ("Beide freigeben", BCO Expertenchat).
 
 ## Completion
+
+
+<!-- acceptance:begin -->
+Acceptance (local-stack, ; derived cause: none)
+
+| ID | Type | Status | Run time | Evidence | Reason |
+|---|---|---|---|---|---|
+| DCM-CHAT-42-T1 | T | pass | 2026-12-14 16:15 | .claude/scratch/acceptance-DCM-CHAT-42 @e0c0cee+bc5cf57a; scope backend, 59 tests; wall 30.09s; reported test time 25.80s; files/classes: src.django_core_micha.assistant.tests.test_generated_title 25.80s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup; wall 49.56s; reported test time 14.83s; files/classes: src.django_core_micha.assistant.tests.test_core 14.83s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup |  |
+<!-- acceptance:end -->
+- Part B: errors: the Orchestrator found the successful turn emit at turns.py:1001, not the cancellation branch at :941. The dispatch map used the corrected pointer. The committed handover is preserved.
+- Implementation and fixes used OpenAI Codex gpt-6.1-terra (medium, then high). The first worker reported incomplete T1 coverage. The Orchestrator confirmed four final-frame regressions in 75 selected tests and included them in the consolidated fix brief.
+- Round 1 (envelope, regression, tests, sec_review on Codex gpt-6.1-terra, duplication on Codex gpt-6-luna) identified six distinct issues. The active socket task waited on the title, disconnect could access an unset group, markup survived cleanup, and tests missed turn integration, route selection and private fan-out.
+- All six were accepted and fixed. The fix worker used the configured high route. No fallback was used. Claude writing routes were ineligible. The register marked foreign during dispatch was the Orchestrator's own status edit.
+- Round 2 used the same five lenses. Accepted and fixed the prompt coverage finding with three assertions for both escaped messages and the instruction guard. Rejected the proposed extra call for callback-free run_turn usage. ChatConsumer is the only production caller found, and internal callers without a socket callback retain the original final frame and fallback. No open carried items.
+- The affected set exposed one private delivery regression missed in both reviews. The consumer now tolerates an absent channel layer. Self-check of the round 2 delta found only this guard and the three assertions. The independent regression and security delta on Codex gpt-6.1-terra had no findings.
+- Orchestrator checks covered protected input, access, operator restrictions, refreshed fast route and source, sender billing, period limits, rename races and the public serializer. No new dependency, schema, UI, release or pin change. Tests used synthetic providers. No live provider or browser run.
+- The backend affected set passed with 816 passes and one skip (symlinks unavailable). The gate retained 699 results from e0c0cee+4f3ebbc5 and rechecked 118 on e0c0cee+bc5cf57a. T1 passed on the latter tree.
+- UCM-CHAT-34 receives `{"type":"chat","chat":<one chat-list result>}` after the completed turn when the automatic title changes. The payload is the same `views.payload(chat)` used by the list. A managed selection stays on the chat's provider and family, even when the title used a different family.
+
+Evidence commands from webapps with the DCM test environment first on PATH
+
+```text
+python -I ".claude/scripts/tests.py" --repo django-core-micha --scope backend --wo DCM-CHAT-42 --select src/django_core_micha/assistant/tests --select tests/test_ai_policy.py --select tests/test_operator_route_dispatch.py --select tests/test_operator_route_recheck_and_summary.py --select tests/test_policy_operator_route_v2.py --select tests/test_assistant_masking.py --select src/django_core_micha/billing/tests/test_turn_integration.py --select src/django_core_micha/billing/tests/test_ai_metering_flow.py --select src/django_core_micha/billing/tests/test_ai_metering_compatibility.py --select src/django_core_micha/billing/tests/test_billing_privacy_isolation.py
+python -I ".claude/scripts/tests.py" --repo django-core-micha --scope backend --wo DCM-CHAT-42 --select src/django_core_micha/assistant/tests/test_generated_title.py --select src/django_core_micha/assistant/tests/test_review_fixes_shared_structured.py --select src/django_core_micha/assistant/tests/test_shared_live_view.py --select src/django_core_micha/assistant/tests/test_core.py --select src/django_core_micha/assistant/tests/test_client_context.py --select src/django_core_micha/assistant/tests/test_protected_delivery.py --select src/django_core_micha/assistant/tests/test_shared_scopes.py --select src/django_core_micha/assistant/tests/test_turn_hooks.py --select src/django_core_micha/assistant/tests/test_structured_turns.py --select src/django_core_micha/assistant/tests/test_usage_cost_chunk_a.py
+python -I ".claude/scripts/acceptance.py" --repo django-core-micha --wo DCM-CHAT-42 --ids DCM-CHAT-42-T1
+```
