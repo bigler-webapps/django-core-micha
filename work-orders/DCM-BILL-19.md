@@ -51,6 +51,14 @@ Supersedes the "4xx with a stable code" rule above.
 - **Resubmission.** An operator-run management command resubmits a corrected calculation for one refused declaration under a new idempotency key. It records the corrected calculation next to the original and keeps the refusal history; the request then follows the normal pending and requested path. It refuses a declaration that is not refused. No user or app-admin path resubmits.
 - A BCO `withdrawal_confirmed` or refund for a declaration that is refused or resubmitted matches that declaration once and is never resent afterwards.
 
+### Team beneficiary clarification (2026-12-15)
+
+Align Central payments contract v1 with the shipped DCM-BILL-21 behaviour at c6f64d2 and BCO-AI-6. This amendment is documentation only, confined to `docs/design/billing.md` and this work order. No runtime change, new release, consumer pin or activation.
+
+For a team package, `payer_ref` always identifies the authenticated local payer. The `team` beneficiary is the verified team UUID when team context is supplied or required. Missing required context, invalid context or missing team administration authority blocks checkout before any provider request. Only purchases without supplied or required team context use the local payer ID as the team beneficiary. Delivery must match the original stored beneficiary. A later membership change must never redirect credit.
+
+Check the wording and synthetic examples for both valid cases and the refusal against checkout and delivery in the published code. Preserve the existing acceptance criteria and record the independent review and evidence for this clarification separately.
+
 ## Scope + non-goals
 
 - Target: django-core-micha on main. Changes to linked repositories belong to their own orders.
@@ -153,6 +161,8 @@ Cover the client and receipts in `billing/tests/test_central_payments.py` and `b
 Use the configured orchestrator workflow and independent review for this snapshot. Record actual routing, scoped tests, acceptance results per criterion and outstanding findings here. Keep every row unverified until evidence exists.
 
 ## Gate record
+
+Gate #1 approved by the operator 2026-12-15 (BCO coordination chat 01a27611-4c49-7390-baa4-22ba243ca1c5, reply to call_a984f14cc6db47cf871f2a0070103e04). Reopen DCM-BILL-19 solely to clarify the existing team beneficiary contract in documentation together with BCO-AI-6. No release or runtime change.
 
 Gate #1 approved by the operator 2026-12-14 for the withdrawal refusal follow-up (BCO Expertenchat, answer "Freigeben, Übergabetext"). No version bump, publish or consumer pin.
 
