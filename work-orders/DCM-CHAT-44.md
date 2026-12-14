@@ -90,6 +90,8 @@ After Gate #1 follow orchestrate-codex with independent security and general rev
 
 ## Gate record
 
+Gate #1 approved by the operator 2026-12-14 (BCO coordination 01a27611-4c49-7390-baa4-22ba243ca1c5, reply to call_19582f3b3ffa480897009e3229f2ac48). Approved scope 18609f3. Core implementation may run alongside BCO-AI-4. No package publication, release bump or activation. Release, live operations and promotion remain separate.
+
 2026-12-14 — The operator requested preparation only in BCO coordination 01a27611-4c49-7390-baa4-22ba243ca1c5, reply to call_bb81971882ab46ff8d36986eb4d206fc. Gate #1 pending for this scope. Release, activation and promotion require separate decisions.
 
 ## Completion
