@@ -12,17 +12,23 @@ _FINAL = ("applied", "duplicate", "rejected")
 def acknowledge_outstanding(client=None, counts=None, limit=150):
     client = client or CentralPaymentClient()
     counts = counts if counts is not None else {"acknowledged": 0, "unavailable": False}
-    ids = list(PaymentDelivery.objects.filter(status__in=_FINAL, acknowledged_at__isnull=True)
-               .order_by("pk").values_list("delivery_id", flat=True)[:limit])
-    if not ids:
+    rows = PaymentDelivery.objects.filter(status__in=_FINAL, acknowledged_at__isnull=True)
+    results = []
+    for delivery_id, outcome, reason in rows.order_by("pk").values_list("delivery_id", "status", "reason")[:limit]:
+        result = {"delivery_id": delivery_id, "outcome": outcome}
+        if outcome == "rejected":
+            result["reason"] = reason
+        results.append(result)
+    if not results:
         return
 
     def acknowledge():
         try:
-            client.acknowledge(ids)
+            client.acknowledge(results)
         except CentralUnavailable:
             counts["unavailable"] = True
             return
+        ids = [result["delivery_id"] for result in results]
         updated = PaymentDelivery.objects.filter(delivery_id__in=ids, status__in=_FINAL,
                                                   acknowledged_at__isnull=True).update(acknowledged_at=timezone.now())
         counts["acknowledged"] += updated

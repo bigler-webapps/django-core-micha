@@ -368,7 +368,11 @@ Without a client key, the local key hashes the selection and the count of the us
 
 Project offers use the `object_subscription` kind and carry a `project` beneficiary whose ID is the app's object key. An authorized actor reserves an object checkout under the subject lock; BCO owns the isolated project customer. Only the payer may open its billing portal. A subject-authorized actor may request term-end cancellation, and local cancellation state follows the confirmed delivery. The accepted offer revision supplies the paid member limit.
 
-Other POST operations are `/v1/checkouts/expire` and `/v1/checkouts/status` with `purchase_ref`; `/v1/portal` with `payer_ref`, `contract_ref`, `return_url`; `/v1/cancellations` with `contract_ref`, `actor_ref`; `/v1/withdrawals` with `contract_ref`, `calculation`, `idempotency_key`; `/v1/deliveries/pull` with `cursor`, `limit`; and `/v1/deliveries/acknowledge` with `delivery_ids`. Pull returns `deliveries` and `next_cursor`.
+Other POST operations are `/v1/checkouts/expire` and `/v1/checkouts/status` with `purchase_ref`; `/v1/portal` with `payer_ref`, `contract_ref`, `return_url`; `/v1/cancellations` with `contract_ref`, `actor_ref`; `/v1/withdrawals` with `contract_ref`, `calculation`, `idempotency_key`; `/v1/deliveries/pull` with `cursor`, `limit`; and `/v1/deliveries/acknowledge` with `results`. Pull returns `deliveries` and `next_cursor`.
+
+After commit, a mixed acknowledgement can be
+`{"results":[{"delivery_id":"d1","outcome":"applied"},{"delivery_id":"d2","outcome":"duplicate"},{"delivery_id":"d3","outcome":"rejected","reason":"payer"}]}`.
+Only a rejection includes a stable local reason. Omit pending deliveries. Correct d3 under a new delivery ID at the original sequence before later sequences can proceed.
 
 A payment-delivery v1 object contains `version: 1`, `delivery_id`, `app`, `environment`, `purchase_ref`, `contract_ref`, a per-contract `sequence` starting at 1, `kind` (`payment_confirmed`, `payment_failed`, `payment_expired`, `cancellation_scheduled`, `entitlement_ended`, `withdrawal_confirmed`, or `refund_confirmed`), `payer_ref`, `beneficiary`, `price` (`offer_key`, `term`, `currency`, `offer_revision`, `price_ref`, `amount_minor`), `term_start`, `term_end`, `payment_ref`, `amount_paid_minor`, `refund_minor`, `currency`, and `occurred_at`. Timestamps are ISO strings. The recipient verifies the local purchase and accepted catalogue, rejects wrong targets or mismatched immutable terms, queues sequence gaps, deduplicates delivery and business effect, commits local effects before acknowledgement, and treats redirect data only as a pull trigger. A replay after a lost acknowledgement must not grant credit twice.
 
@@ -383,6 +387,15 @@ Activation gate: before an app switches to the published catalogue, `python mana
 Synthetic examples: a retry of purchase `purchase-1` after timeout sends the same body and returns the existing `provider_ref`; changing its currency returns `idempotency_key_reused`. Delivery `delivery-1` with sequence 1 and kind `payment_confirmed` may be delivered twice; the second application has no additional effect. Sequence 3 arriving before 2 stays pending until the gap is resolved. An unknown checkout outcome remains open, with no entitlement until a verified delivery arrives.
 
 Participating apps register `billing_pull_payments` in their `SCHEDULED_COMMANDS` for bounded catch-up. The command reports counts and treats central unavailability as a retryable outage. Returns trigger one bounded pull and report local state; reconciliation queries expired open attempts without granting credit from status.
+
+For example, HTTP 409 with `{"code":"amount_exceeds_refundable"}` marks the local withdrawal
+`refused` with that code. It is final and changes neither access nor credits. BCO checks the
+purchase binding, currency and remaining refundable amount against the app's calculation.
+A timeout, HTTP 503 or a 4xx without a stable code leaves the identical request pending.
+Any 4xx that carries a stable code is final, including 401, 403, 408 and 429, so BCO must
+not attach a stable code to a transient condition.
+Codes are ASCII identifiers of at most 128 characters starting with a letter and containing
+letters, digits, underscores, dots or hyphens.
 
 Central withdrawal declarations retain their receipt time and the original local calculation. The
 stored request starts `pending`, with its idempotency key and calculation fixed before BCO is

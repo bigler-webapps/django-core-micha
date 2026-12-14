@@ -1,6 +1,7 @@
 """Authenticated client for the central payments v1 API."""
 import json
 import ipaddress
+import re
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -78,6 +79,10 @@ class CentralPaymentClient:
             raise
         except Exception as exc:
             raise CentralUnavailable("payments unavailable") from exc
+        if path == "/v1/withdrawals" and 400 <= status < 500:
+            code = result.get("code") if isinstance(result, dict) else None
+            if not isinstance(code, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_.-]{0,127}", code):
+                raise CentralUnavailable("invalid withdrawal response")
         if status >= 500 or status < 200 or status >= 400 and status < 500 and not isinstance(result, dict):
             if 400 <= status < 500:
                 raise CentralRefused("payments_refused", status)
@@ -109,5 +114,5 @@ class CentralPaymentClient:
     def pull(self, cursor, limit):
         return self._call("/v1/deliveries/pull", {"cursor": cursor, "limit": limit})
 
-    def acknowledge(self, delivery_ids):
-        return self._call("/v1/deliveries/acknowledge", {"delivery_ids": delivery_ids})
+    def acknowledge(self, results):
+        return self._call("/v1/deliveries/acknowledge", {"results": results})

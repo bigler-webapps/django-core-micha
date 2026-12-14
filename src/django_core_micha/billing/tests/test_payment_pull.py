@@ -35,7 +35,7 @@ class Queue:
             assert not connection.in_atomic_block
             if self.fail_ack:
                 raise TimeoutError()
-            self.acks.extend(body["delivery_ids"])
+            self.acks.extend(item["delivery_id"] for item in body["results"])
             return 200, {}
         return self.fake(method, path, body, headers, timeout)
 

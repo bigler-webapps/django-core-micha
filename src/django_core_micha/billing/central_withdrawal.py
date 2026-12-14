@@ -72,9 +72,12 @@ def execute_pending(pk):
         try:
             CentralPaymentClient(declaration.app).withdraw(declaration.contract.stripe_object_id,
                 data["calculation"], data["idempotency_key"])
-        except (CentralUnavailable, CentralRefused):
+        except CentralUnavailable:
             return
-        declaration.central_withdrawal = {**data, "state": "requested"}
+        except CentralRefused as exc:
+            declaration.central_withdrawal = {**data, "state": "refused", "code": exc.code}
+        else:
+            declaration.central_withdrawal = {**data, "state": "requested"}
         declaration.save(update_fields=("central_withdrawal",))
 
 
