@@ -109,6 +109,8 @@ Use the configured orchestrator workflow and independent review for this snapsho
 
 ## Gate record
 
+Gate #1 approved by the operator 2026-12-14 for the 2026-12-13 revised scope (central BCO payments), with the start instruction (BCO Expertenchat, answer "Ja, beide"). DCM-BILL-18 and DCM-BILL-19 have landed. No version bump, publish or consumer pin.
+
 2026-12-13 — Operator decision in the BCO planning chat (“Stripe zentral über BCO”): BCO alone handles Stripe for participating apps. DCM handles app authorization and local fulfillment. This amendment supersedes earlier direct payment assumptions. Gate #1 pending for the revised scope. Planning only, no new implementation, deployment or live payment approval.
 
 2026-12-13 — Operator decision in the BCO planning chat (“Gut, bitte alles so anpassen”): split local subscription protection into DCM-PRIV-14 after BILL-18, with separate chat and completion permissions for every app. Central selection stays in CHAT-38/39. This planning amendment supersedes conflicting release and scope notes. No new handover, activation or promotion approval.
