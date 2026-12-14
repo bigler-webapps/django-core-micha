@@ -134,7 +134,7 @@ class EmailDispatcher:
         params = notification.content.get("params", {})
         params = {**(params if isinstance(params, dict) else {}), **(ctx or {})}
         language = _recipient_language(recipient.user, app_profile_fallback=True)
-        presentation = resolve_presentation(policy, language, params)
+        presentation = resolve_presentation(policy, language, params, notification.content.get("body_key"))
         extra = {"presentation": presentation} if presentation else {}
         outcomes = _send_email(
             title=title,

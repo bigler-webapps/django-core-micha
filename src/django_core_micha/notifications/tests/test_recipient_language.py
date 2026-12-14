@@ -248,3 +248,49 @@ def test_structured_email_fallback_preserves_complete_legacy_body(settings, monk
     assert message.body == expected
     assert message.body.count(expected) == 1
     assert all(value not in message.body + message.alternatives[0][0] for value in ("structured", "{missing}", "fact-label", "fact-value"))
+
+
+@pytest.mark.parametrize("language", ("de", "en", "fr"))
+def test_email_variants_are_complete_and_select_by_body_key(language):
+    from django_core_micha.notifications.email_layout import resolve_presentation
+
+    variants = {}
+    for name in ("one", "two", "three"):
+        for part in ("impact", "label", "value", "detail"):
+            register_notification_text(f"{name}-{part}", {lang: f"{name}-{part}-{lang}" for lang in TRANSLATIONS})
+        variants[name] = {"impact_key": f"{name}-impact", "fact_keys": ((f"{name}-label", f"{name}-value"),), "detail_key": f"{name}-detail"}
+    register_notification_text("default-impact", {lang: f"default-{lang}" for lang in TRANSLATIONS})
+    for part in ("label", "value", "detail"):
+        register_notification_text(f"default-{part}", {lang: f"default-{part}-{lang}" for lang in TRANSLATIONS})
+    register_notification_text("bare-impact", {lang: f"bare-{lang}" for lang in TRANSLATIONS})
+    policy = NotificationType(key="variants", category="system", mode="event", resolution="user-done", active=True, email_impact_key="default-impact", email_fact_keys=(("default-label", "default-value"),), email_detail_key="default-detail", email_variants={**variants, "bare": {"impact_key": "bare-impact"}})
+    assert resolve_presentation(policy, language, {}, "bare") == (f"bare-{language}", [], None)
+    for name in variants:
+        assert resolve_presentation(policy, language, {}, name) == (f"{name}-impact-{language}", [(f"{name}-label-{language}", f"{name}-value-{language}")], f"{name}-detail-{language}")
+    for key in ("unknown", None, 3):
+        assert resolve_presentation(policy, language, {}, key) == (f"default-{language}", [(f"default-label-{language}", f"default-value-{language}")], f"default-detail-{language}")
+
+
+@pytest.mark.parametrize("failure", ("missing-key", "missing-param", "unsupported-language"))
+def test_selected_incomplete_variant_never_uses_default(failure):
+    from django_core_micha.notifications.email_layout import resolve_presentation
+
+    register_notification_text("default-impact", {"en": "Default"})
+    if failure == "missing-param":
+        register_notification_text("variant-impact", {"en": "Missing {param}"})
+    elif failure == "unsupported-language":
+        register_notification_text("variant-impact", {"de": "Deutsch"})
+    policy = NotificationType(key="variants", category="system", mode="event", resolution="user-done", active=True, email_impact_key="default-impact", email_variants={"selected": {"impact_key": "variant-impact"}})
+    presentation = resolve_presentation(policy, "it" if failure == "unsupported-language" else "en", {}, "selected")
+    assert presentation is None
+    from django_core_micha.notifications.email_layout import render_email
+    text, html = render_email("Title", "Complete legacy body", "", "en", presentation)
+    for part in (text, html):
+        assert part.count("Complete legacy body") == 1
+        assert "Default" not in part
+
+
+@pytest.mark.parametrize("variants", [None, [], {1: {"impact_key": "x"}}, {"": {"impact_key": "x"}}, {"x": []}, {"x": {}}, {"x": {"impact_key": ""}}, {"x": {"impact_key": "x", "fact_keys": [("a",)]}}, {"x": {"impact_key": "x", "fact_keys": [("a", "")]}}, {"x": {"impact_key": "x", "fact_keys": "bad"}}])
+def test_invalid_email_variant_declarations_are_rejected(variants):
+    with pytest.raises(ValueError):
+        NotificationType(key="invalid", category="system", mode="event", resolution="user-done", active=True, email_variants=variants)

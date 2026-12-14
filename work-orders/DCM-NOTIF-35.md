@@ -123,3 +123,16 @@ Gate #1 approved by the operator 2026-12-14 (dcm expert chat, own request "Über
 
 ## Completion
 
+- Released as dcm 3.75.0 (pyproject, CHANGELOG and docs/design/notifications-platform.md agree). New optional `NotificationType.email_variants` (dict body_key -> {impact_key, fact_keys, detail_key}), validated in `__post_init__`; `resolve_presentation(..., body_key)`; selected variant never falls back to the default, unknown body_key uses default then legacy body.
+- Routing: implementer codex/gpt-6.1-terra medium (run-worker, `--area` not yet accepted by the script at launch, omitted); one fix dispatch (fix_defect, same model) for round-1 test findings.
+- Review: round 1 (requirements, engineering, tests, sec_review; all codex/gpt-6.1-terra): 4 raised (all test-side defects), 4 accepted, fixed. Round 2 closing: no findings. No UI review (design unchanged).
+- Tests: backend scope `--full shared-core` 3689 green after the fix; T1 (test_recipient_language.py) and T2 (test_delivery.py, test_dispatch.py) green.
+- Self-check after closing review: the fix worker's placeholder assertion (`"{" not in part`) tripped on the HTML CSS braces; replaced by a regex for `{word}` placeholders in test_delivery.py (test-only, 3 lines), reran test_delivery.py green.
+- Environment note: the dcm backend scope needs `.venv-test\Scripts` first on PATH (Windows-style path in Bash), else the global dcm shadows the checkout.
+- Part B: accurate. Pre-existing red: none.
+
+| ID | Evidence | Status |
+|---|---|---|
+| T1 | test_recipient_language.py variant tests | pass |
+| T2 | test_delivery.py / test_dispatch.py | pass |
+

@@ -83,7 +83,14 @@ An optional `NotificationType.email_impact_key` identifies a registered notifica
 the existing registry language fallback and content parameters merged with transient
 delivery context. If the impact is absent or any declared text cannot be resolved or
 formatted, the complete legacy body is rendered once with its line breaks preserved.
-Presentation is email-only and is not stored in notification content.
+`email_variants` optionally maps body keys to complete dictionaries, for example
+`{"outage.body": {"impact_key": "outage.impact", "fact_keys": (("start.label", "start.value"),), "detail_key": "outage.detail"}}`.
+`impact_key` is required; `fact_keys` defaults to empty and `detail_key` to None.
+A declared variant is selected by the existing content `body_key` and inherits nothing
+from the default. If any selected variant text fails to resolve, the complete legacy body
+is used, never the default. An unknown, absent or non-string body key selects the default
+presentation, which itself falls back to the legacy body on failure. Unregistered types
+also use the legacy body. Presentation is email-only and is not stored in notification content.
 
 The subject is the title. HTML and plain text contain the project name, title and either
 the structured content or the legacy body. A usable HTTP(S) link adds one localized action;

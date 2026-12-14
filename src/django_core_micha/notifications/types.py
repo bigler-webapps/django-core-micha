@@ -1,5 +1,5 @@
 """Code-first notification type policies registered by consuming applications."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 VALID_NOTIFICATION_MODES = frozenset({"event", "provider"})
@@ -55,8 +55,30 @@ class NotificationType:
     email_impact_key: str | None = None
     email_fact_keys: tuple[tuple[str, str], ...] = ()
     email_detail_key: str | None = None
+    # Each body key maps to a complete presentation with impact_key, fact_keys and detail_key.
+    email_variants: dict[str, dict] = field(default_factory=dict)
 
     def __post_init__(self):
+        if not isinstance(self.email_variants, dict):
+            raise ValueError("email_variants must be a dict")
+        for body_key, variant in self.email_variants.items():
+            if not isinstance(body_key, str) or not body_key:
+                raise ValueError("Variant body keys must be non-empty strings")
+            if not isinstance(variant, dict):
+                raise ValueError("Each email variant must be a dict")
+            impact = variant.get("impact_key")
+            if not isinstance(impact, str) or not impact:
+                raise ValueError("Each email variant needs an impact key")
+            facts = variant.get("fact_keys", ())
+            if not isinstance(facts, (tuple, list)) or any(
+                not isinstance(pair, (tuple, list)) or len(pair) != 2
+                or any(not isinstance(key, str) or not key for key in pair)
+                for pair in facts
+            ):
+                raise ValueError("Variant facts must be pairs of non-empty strings")
+            detail = variant.get("detail_key")
+            if detail is not None and (not isinstance(detail, str) or not detail):
+                raise ValueError("Variant detail key must be a non-empty string or None")
         if self.mode not in VALID_NOTIFICATION_MODES:
             raise ValueError(f"Unknown notification mode: {self.mode}")
         if self.mode == "event" and not self.active and not self.passive:

@@ -1,4 +1,5 @@
 import json
+import re
 
 import pytest
 from django.contrib.auth import get_user_model
@@ -382,3 +383,43 @@ def test_incomplete_fact_or_detail_falls_back_wholly(monkeypatch, field, failure
     assert text.count("Complete\nlegacy body") == 1
     assert html.count("Complete<br>legacy body") == 1
     assert all(part not in text + html for part in ("structured-", "{missing}"))
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("situation", ("one", "two", "three", "incomplete"))
+def test_email_variant_multipart_for_two_languages(settings, monkeypatch, situation):
+    from types import SimpleNamespace
+    from django.core import mail
+    from django_core_micha.notifications import dispatch
+    from django_core_micha.notifications.text_registry import _REGISTRY as texts
+    from django_core_micha.notifications.types import NotificationType, _REGISTRY as types
+
+    settings.EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
+    variants = {}
+    for name in ("one", "two", "three", "incomplete"):
+        variants[name] = {"impact_key": f"{name}-impact", "fact_keys": ((f"{name}-label1", f"{name}-value1"), (f"{name}-label2", f"{name}-value2")), "detail_key": f"{name}-detail"}
+        for part in ("impact", "label1", "value1", "label2", "value2", "detail"):
+            if name == "incomplete" and part == "value2":
+                continue
+            monkeypatch.setitem(texts, f"{name}-{part}", {lang: f"Rendered {name} {part} {lang} {{job}} {{host}}" for lang in ("en", "fr")})
+    monkeypatch.setitem(texts, "default-impact", {"en": "Default impact", "fr": "Default impact"})
+    monkeypatch.setitem(types, "variant-multipart", NotificationType(key="variant-multipart", category="system", mode="event", resolution="user-done", active=True, email_impact_key="default-impact", email_variants=variants))
+    monkeypatch.setitem(texts, situation, {lang: f"Legacy {situation} {lang}" for lang in ("en", "fr")})
+    mail.get_connection()
+    for lang in ("en", "fr"):
+        user = get_user_model().objects.create_user(username=f"variant-{situation}-{lang}", email=f"{lang}@example.test")
+        user.profile = SimpleNamespace(language=lang)
+        notification = SimpleNamespace(notification_type="variant-multipart", content={"title_key": "Title", "body_key": situation, "params": {"job": "Build42", "host": "Server42"}})
+        assert dispatch.EmailDispatcher().deliver(notification, SimpleNamespace(user=user)).ok
+        message = mail.outbox[-1]
+        for part in (message.body, message.alternatives[0][0]):
+            if situation == "incomplete":
+                assert part.count(f"Legacy {situation} {lang}") == 1
+                assert "Default impact" not in part and "incomplete-impact" not in part
+            else:
+                assert part.count(f"Rendered {situation} impact {lang} Build42 Server42") == 1
+                expected = [f"Rendered {situation} {key} {lang} Build42 Server42" for key in ("label1", "value1", "label2", "value2", "detail")]
+                assert [part.index(value) for value in expected] == sorted(part.index(value) for value in expected)
+                assert "Legacy" not in part
+            assert not re.search(r"\{\w+\}", part)
+            assert all(f"{situation}-{key}" not in part for key in ("impact", "label1", "value1", "label2", "value2", "detail"))

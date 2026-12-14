@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.75.0
+
+- Notification types can declare complete email presentation variants selected by the event body key.
+
 ## 3.74.0
 
 - Notification types can opt into localized structured email presentation with safe links and an accessible accent, while other notification channels retain their existing payloads.

@@ -73,6 +73,47 @@ def test_email_presentation_does_not_change_other_channels_or_content(monkeypatc
             assert all(value not in str(payload) for value in ("Alice-only", "Bob-only"))
 
 
+@pytest.mark.django_db
+def test_email_variant_does_not_change_other_channels_or_content(monkeypatch):
+    from copy import deepcopy
+    from types import SimpleNamespace
+    from django_core_micha.notifications.delivery import EmailOutcome
+    from django_core_micha.notifications.text_registry import _REGISTRY as texts
+
+    users = [get_user_model().objects.create_user(username=f"isolated-{lang}", email=f"{lang}@example.test") for lang in ("en", "fr")]
+    for user, lang in zip(users, ("en", "fr")):
+        user.profile = SimpleNamespace(language=lang)
+    content = {"title_key": "Title", "body_key": "Body {name}", "params": {"name": "Stored"}, "link": "/item"}
+    notification = SimpleNamespace(notification_type="isolation", content=deepcopy(content), pk=42)
+    recipients = [SimpleNamespace(user=user, pk=7 + i) for i, user in enumerate(users)]
+    contexts = [{"private": "Alice-only"}, {"private": "Bob-only"}]
+    calls = []
+    monkeypatch.setitem(texts, "isolation-impact", {"en": "English {name} {private}", "fr": "French {name} {private}"})
+    monkeypatch.setattr(dispatch_module, "_send_email", lambda **kw: calls.append(("email", kw)) or {kw["users"][0].id: EmailOutcome.ACCEPTED})
+    monkeypatch.setattr(dispatch_module, "_send_push", lambda **kw: calls.append(("push", kw)))
+    monkeypatch.setattr(dispatch_module, "push_to_users", lambda users, payload: calls.append(("passive", (users, deepcopy(payload)))))
+    base = dict(key="isolation", category="system", mode="event", resolution="user-done", active=True, passive=True)
+    results = []
+    for metadata in ({}, {"email_variants": {"Body {name}": {"impact_key": "isolation-impact"}}}):
+        monkeypatch.setitem(_REGISTRY, "isolation", NotificationType(**base, **metadata))
+        calls.clear()
+        for recipient, context in zip(recipients, contexts):
+            for dispatcher in (dispatch_module.EmailDispatcher(), dispatch_module.PushDispatcher(), dispatch_module.ChipDispatcher(), dispatch_module.PopupDispatcher()):
+                assert dispatcher.deliver(notification, recipient, context).ok
+        results.append(list(calls))
+        assert notification.content == content
+    assert "presentation" not in results[0][0][1]
+    for i, (user, private, expected) in enumerate(zip(users, ("Alice-only", "Bob-only"), ("English", "French"))):
+        offset = i * 4
+        email = results[1][offset][1]
+        assert email["presentation"] == (f"{expected} Stored {private}", [], None)
+        assert email["users"] == [user]
+        assert contexts[1 - i]["private"] not in str(email)
+        assert results[0][offset + 1:offset + 4] == results[1][offset + 1:offset + 4]
+        for _, payload in results[1][offset + 1:offset + 4]:
+            assert all(value not in str(payload) for value in ("Alice-only", "Bob-only"))
+
+
 def test_dispatcher_registry_contains_singletons_for_all_known_channels():
     expected_types = {
         "chip": dispatch_module.ChipDispatcher,

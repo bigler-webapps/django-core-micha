@@ -9,9 +9,20 @@ from django_core_micha.emails import get_project_name
 from .text_registry import resolve_notification_text
 
 
-def resolve_presentation(policy, language, params):
+def resolve_presentation(policy, language, params, body_key=None):
     """Resolve every declared text or retain the complete legacy body."""
-    if policy is None or not policy.email_impact_key:
+    if policy is None:
+        return None
+    variant = policy.email_variants.get(body_key) if isinstance(body_key, str) else None
+    if variant is not None:
+        impact_key = variant["impact_key"]
+        fact_keys = variant.get("fact_keys", ())
+        detail_key = variant.get("detail_key")
+    else:
+        impact_key = policy.email_impact_key
+        fact_keys = policy.email_fact_keys
+        detail_key = policy.email_detail_key
+    if not impact_key:
         return None
     try:
         def resolve(key):
@@ -24,9 +35,9 @@ def resolve_presentation(policy, language, params):
             if not rendered.strip() or re.search(r"\{[^{}]+\}", rendered):
                 raise ValueError("Incomplete presentation text")
             return rendered
-        impact = resolve(policy.email_impact_key)
-        facts = [(resolve(label), resolve(value)) for label, value in policy.email_fact_keys]
-        detail = resolve(policy.email_detail_key) if policy.email_detail_key is not None else None
+        impact = resolve(impact_key)
+        facts = [(resolve(label), resolve(value)) for label, value in fact_keys]
+        detail = resolve(detail_key) if detail_key is not None else None
         return impact, facts, detail
     except (KeyError, ValueError, TypeError, IndexError, AttributeError):
         return None
