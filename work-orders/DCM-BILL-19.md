@@ -32,6 +32,16 @@ Use authenticated, environment-bound BCO requests over TLS with dedicated billin
 
 Retain existing local access, balances, limits and scheduled credits within verified paid terms when BCO is unavailable. No unconfirmed renewal, new paid access or fallback purchase. Keep uncertain operations pending until reconciled. Preserve timely local withdrawal requests during outages and route their existing calculation and provider execution through BCO once. Document the versioned request, delivery, acknowledgement, retry and refusal examples for BCO and UCM, including duplicate and unknown-outcome states.
 
+### Contract corrections before the pilot release (2026-12-14)
+
+The Central payments contract v1 is unreleased, so these corrections change v1 directly, with no compatibility path.
+
+- **Acknowledgement outcome.** `/v1/deliveries/acknowledge` reports every final delivery with its outcome instead of bare IDs: `results` entries with `delivery_id`, `outcome` (`applied`, `duplicate` or `rejected`) and, for `rejected`, the stable rejection `reason`. A rejected delivery keeps its effect unconsumed and holds later sequences of its contract as today, until a corrected redelivery for the same sequence arrives under a new `delivery_id`. The reason carries no payload, personal data or provider identifiers.
+- **Final withdrawal refusal.** Distinguish a final BCO refusal (4xx with a stable `code`) from an unavailable or unknown outcome (timeout, transport failure, 5xx). Only the latter stays pending and is retried with the same idempotency key and body. Record a final refusal once with its code, stop resending, keep the declaration, its receipt time and the original calculation, and show it as refused in the local withdrawal state. A refusal neither ends access nor grants anything.
+- The app keeps calculating the usage-based refund. BCO additionally checks the purchase binding, currency and the amount still refundable (BCO-AI-6).
+
+Document both corrections with synthetic examples in the Central payments contract v1.
+
 ## Scope + non-goals
 
 - Target: django-core-micha on main. Changes to linked repositories belong to their own orders.
@@ -43,7 +53,7 @@ Retain existing local access, balances, limits and scheduled credits within veri
 
 DCM-PRIV-14 (3.71.0) includes BILL-18. DCM-BILL-19 and DCM-BILL-20 precede CHAT-38/39 and BILL-21. No consumer rollout gates billing development. BCO work may continue in parallel.
 
-Tier 3 · Effort: 9/10 · shared core.
+Tier 3 · Effort: 9/10 · shared core. The 2026-12-14 contract corrections alone: Effort 3/10.
 
 Coordinate BCO-AI-4 and BCO-AI-6. Preserve DCM-BILL-11 price reconciliation and legacy billing.yaml consumers.
 
@@ -58,6 +68,7 @@ A stale or modified client could pay a lower amount or receive the wrong grant.
 ## Required evidence
 
 - DCM-BILL-19-T1 (backend) — Prove legacy compatibility, unsupported keys, immutable subscriptions, tampering, stale revision, BCO amount mismatch, annual versus monthly terms and duplicate payment delivery with fake BCO. Use fake Stripe only for unchanged direct legacy cases. Verify independent EUR prices for monthly, annual and package offers, unchanged credits, missing EUR, tampered currency and an annual price clearly paired with monthly credits. Exercise January 31, leap day, delayed job, BCO event replay, all twelve windows, cancellation, refund, legacy single grant and transition at the next eligible term. Test upgrade from the preceding schema, pre-write abort and forward correction with populated offer versions, price identities and existing subscriptions. Restore regression under BCO-UI-35. Replay an older offer after a price change. Reject stale checkout and keep existing paid terms. Verify compatibility with both the DCM-PRIV-13 and DCM-PRIV-14 baselines and consumers without managed modes. No billing operation may alter an app masking decision. Test a cancellation during a paid annual term with unused monthly and purchased credits, followed by term end and a fresh purchase. Prove purchased tokens remain usable on eligible free features and isolated from another app and team. Deny a mid-term change. Replay a BCO-confirmed refund and verify only the affected purchase changes once. Exhaustion creates no payment. Use fake BCO with Stripe access disabled and no Stripe secrets. Cover app-authorized checkout, isolated object payer, competing admins, duplicate start, tampered return, pending payment, provider success during app downtime, retry after lost acknowledgement, out-of-order delivery, cancelled term, duplicate refund and failed renewal. Prove one local effect, strict environment and subject isolation, historical replay safety, no direct provider call even on timeout, and no new credit from return data. Test a project Admin cancelling at term end without access to another payer's portal, deferred withdrawal and local access within the paid period while BCO is down.
+- DCM-BILL-19-T2 (backend) — With fake BCO acknowledge applied, duplicate and rejected deliveries in one batch and assert each outcome and the rejection reason reach BCO. The rejected delivery's successors stay pending, and a corrected redelivery for the same sequence under a new ID applies and releases them. A final withdrawal refusal is recorded once with its code and not resent; a timeout or 5xx keeps the same key and body pending. DCM-BILL-19-T1 stays green.
 
 Use synthetic actors and fixtures. Cover applicable permission and security tests, denial paths and the affected inventories. No real payments, prompts, credentials or personal records in evidence.
 
@@ -131,6 +142,8 @@ Cover the client and receipts in `billing/tests/test_central_payments.py` and `b
 Use the configured orchestrator workflow and independent review for this snapshot. Record actual routing, scoped tests, acceptance results per criterion and outstanding findings here. Keep every row unverified until evidence exists.
 
 ## Gate record
+
+2026-12-14 — Operator decision in the BCO Expertenchat ("Ja, Amendments schreiben") after a second static review of the landed implementation: `central_sync.py` acknowledges rejected deliveries by ID only, so BCO cannot tell them from applied ones, and `central_withdrawal.py` retries a final BCO refusal like an outage. DCM-BILL-19 reopens for the two contract corrections in Part A before the pilot release. No version bump, publish or consumer pin. Gate #1 pending for this amendment.
 
 2026-12-13 — Operator decision in the BCO planning chat (“Stripe zentral über BCO”): BCO alone handles Stripe for participating apps. DCM handles app authorization and local fulfillment. This amendment supersedes earlier direct payment assumptions. The earlier start instruction applies to the original scope. Reconcile the current candidate with this amendment before landing. Gate #1 pending for the revised scope. Planning only, no new implementation, deployment or live payment approval.
 
