@@ -143,6 +143,8 @@ Use the configured orchestrator workflow and independent review for this snapsho
 
 ## Gate record
 
+Gate #1 approved by the operator 2026-12-14 for the 2026-12-14 amendment (BCO Expertenchat, answer "Gate #1 freigeben"). No version bump, publish or consumer pin. Implementation still waits for an explicit start instruction.
+
 2026-12-14 — Operator decision in the BCO Expertenchat ("Ja, Amendments schreiben") after a second static review of the landed implementation: `central_sync.py` acknowledges rejected deliveries by ID only, so BCO cannot tell them from applied ones, and `central_withdrawal.py` retries a final BCO refusal like an outage. DCM-BILL-19 reopens for the two contract corrections in Part A before the pilot release. No version bump, publish or consumer pin. Gate #1 pending for this amendment.
 
 2026-12-13 — Operator decision in the BCO planning chat (“Stripe zentral über BCO”): BCO alone handles Stripe for participating apps. DCM handles app authorization and local fulfillment. This amendment supersedes earlier direct payment assumptions. The earlier start instruction applies to the original scope. Reconcile the current candidate with this amendment before landing. Gate #1 pending for the revised scope. Planning only, no new implementation, deployment or live payment approval.
