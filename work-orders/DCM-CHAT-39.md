@@ -18,12 +18,14 @@ An eligible Operator can see “Sonnet · Claude-Abo” and “Sonnet · Anthrop
 
 **Subscription boundary.** Use DCM-PRIV-14 on top of DCM-PRIV-13 per app, trusted group and exact funding route. Standard (default) preserves mandatory direct replacements and detector text. Context additionally detects every other eligible outbound text field, including new ones, except app exclusions. The app owns these rules. No Operator bypass, client override or silent downgrade. Use the mode resolved by DCM-CHAT-38 for Claude-Abo independently of Anthropic API. Preserve the legacy and PRIV-12 contracts, the PRIV-14 disclosure checks and the ban on paid fallback.
 
+**Summaries and titles of group-bound chats (carried from DCM-CHAT-38, amendment 2026-12-14).** A chat bound to a group selection under DCM-CHAT-38 is summarized automatically when its context crosses the configured limit, like any other chat. The summary uses a completion selection that the same group, funding route and masking mode authorize for the completion workload, revalidated at dispatch with the policy revision, never the chat's own chat-workload grant and never an ordinary route substituted for a private or subscription one. The generated title of DCM-CHAT-42 uses the same authorized completion selection. When no such selection exists, the chat stays usable: the summary is skipped as today and the title keeps the shortened first question; a long chat then reaches the context limit with the existing limit notice, not with a provider error.
+
 ## Scope + non-goals
 
 - Target: django-core-micha on main. Changes to linked repositories belong to their own orders.
 - Existing capabilities: DCM already resolves managed policy revisions and exposes assistant drivers. UCM consumes the public catalogue and selection contract.
 - Non-goals: No CLI installation, extra usage, live subscription login, credentials or changes to paid defaults. Preserve disabled and inapplicable ordinary routing.
-- Carried: none
+- Carried: b5918c10 (DCM-CHAT-38)
 
 ## Tier and prerequisites
 
@@ -43,6 +45,8 @@ A stale explicit selection could switch to a paid source or expose private conte
 
 - DCM-CHAT-39-T1 also verifies managed chat-only, completion-only, both and neither for two apps with the same model. Verify that older consumers receive no unsupported grant. Treat legacy and `field_selection` as compatibility cases only. Under `modes`, prove independent selection of Standard and Context for paid API, subscription chat and subscription completion at the final fake driver. Revoke a single grant or change its revision before retry. Verify the other workload is unchanged and no rejected request reaches either provider. Reuse the PRIV-14 disclosure matrix.
 
+- DCM-CHAT-39-T2 (backend) — Group-bound chat crossing the summary limit: summarized through the group-authorized completion selection at the fake driver, billed with purpose `summary`; the generated title uses the same selection. Without an authorized completion selection, or after its revocation or a policy revision change: no summary and no title call, shortened title kept, no provider error; no substitution of an ordinary route for a private or subscription one. Extend `tests/test_operator_route_recheck_and_summary.py`; new `src/django_core_micha/assistant/tests/test_group_chat_summary.py`.
+
 Use synthetic actors and fixtures. Cover applicable permission and security tests, denial paths and the affected inventories. No real payments, prompts, credentials or personal records in evidence.
 
 ## B. Implementation map
@@ -51,6 +55,7 @@ Use synthetic actors and fixtures. Cover applicable permission and security test
 
 - Existing scope: `src/django_core_micha/ai_policy/policy.py`, `src/django_core_micha/ai_policy/resolver.py`, `src/django_core_micha/ai_policy/transport.py`, `src/django_core_micha/assistant/drivers/claude_cli.py`, `src/django_core_micha/assistant/operator_route.py`, `src/django_core_micha/assistant/catalogue.py`, `src/django_core_micha/assistant/consumers.py`, `src/django_core_micha/assistant/turns.py`.
 - Evidence locations: `src/django_core_micha/assistant/tests/test_managed_policy.py`, `src/django_core_micha/assistant/tests/test_cli_bridge_answer.py`, `tests/test_operator_route_dispatch.py`, `tests/test_operator_route_recheck_and_summary.py`, `tests/test_policy_operator_route_v2.py`.
+- Group-chat summary and title: `src/django_core_micha/assistant/turns.py:321` (summary trigger), `:360` (summary route), `src/django_core_micha/assistant/group_chat_selection.py:21`, `:77`, `src/django_core_micha/assistant/title.py` (`_route`).
 - Environment: DCM test interpreter and existing database fixtures. PostgreSQL for concurrency.
 
 ## Preamble
@@ -124,6 +129,8 @@ The operator deferred implementation. Keep this WO planned and wait for an expli
 2026-12-12 — Operator requested coverage following the DCM-PRIV-12 completion report. The central AI and billing roadmap in `bigler-consult/WORK_ORDERS.md` requires both contracts where profiles are used. T1 now names the compatibility cases. DCM-PRIV-12 landed at fd590db9. The existing start instruction requirement and release order remain in force.
 
 Gate #1 approved by the operator 2026-12-14 (BCO Expertenchat: "Gate #1 für CHAT-38, CHAT-39 und BILL-21 freigeben"). It covers the revised scope of the 2026-12-13 amendments recorded above and ends the deferral; implementation may start. Order in this repo: DCM-CHAT-38, then DCM-CHAT-39, then DCM-BILL-21, which owns the pilot release. Release, major version and promotion gates stay in effect.
+
+2026-12-14 — Operator decision in the BCO Expertenchat after the DCM-CHAT-38 acceptance ("Ja, in CHAT-39"): the carried finding b5918c10 (group-bound chats are not summarized) joins this WO, together with the generated title for those chats. Gate #1 approved by the operator for this amended scope in the same message.
 
 ## Completion
 
