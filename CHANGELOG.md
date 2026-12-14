@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.73.0
+
+- Apps without project-based chat or billing can opt into managed receipt and bank statement extraction under Access v1 and v2. User, Privileged, Operator and the app must explicitly agree on one OpenAI or Anthropic API source and model. Conflicts stop extraction before dispatch. The option defaults to off. See the [managed AI contract](docs/design/assistant-chat.md#managed-document-extraction).
+
 ## 3.72.0
 
 - Published offers use central BCO checkout and verified payment delivery for personal, team and project purchases. Fixed EUR and CHF prices, annual installments, reconciliation, refunds and withdrawal handling keep each effect on the original payer. Legacy checkout stays available for apps outside central mode.

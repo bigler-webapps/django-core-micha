@@ -102,12 +102,17 @@ def test_anthropic_modality_content_has_no_cache_directive(mode):
     (None, None, 0),
 ])
 @override_settings(AI_COST_LIMIT_ENABLED=True, AI_DAILY_COST_LIMIT_CENTS=100,
-                   DCM_AI_POLICY_ENABLED=True)
+                   DCM_AI_POLICY_ENABLED=True, DCM_AI_POLICY_APP_ID="test-app",
+                   DCM_AI_POLICY_ENVIRONMENT="test")
 def test_prefix_provider_usage_reaches_billing_and_budget_settlement(usage, expected_cost, expected_cents):
+    from django_core_micha.ai_policy.policy import apply_policy
     from django_core_micha.billing.models import AICostRecord
     from django_core_micha.extraction.cost_guard import _reservation_buckets, _reservation_key, _today_key
     import time
 
+    apply_policy({"app_id": "test-app", "environment": "test", "revision": 1,
+                  "allowed": {"test-source": ["claude-sonnet-5"]},
+                  "standard": {"source_id": "test-source", "model_id": "claude-sonnet-5"}})
     cache.clear()
     client = _anthropic_client()
     client.messages.response.usage = usage

@@ -180,7 +180,10 @@ def family_identity_for_route(source, model, driver=None, *, state=None):
     return matches[0] if len(matches) == 1 else None
 
 
-def local_rows(rows, user=None, *, refresh=True, workload=None):
+_UNSET = object()
+
+
+def local_rows(rows, user=None, *, refresh=True, workload=None, _state=_UNSET):
     rows = [dict(row) for row in rows]
     if not policy_enabled():
         return rows
@@ -189,13 +192,15 @@ def local_rows(rows, user=None, *, refresh=True, workload=None):
             refresh_policy()
         except Exception:
             pass
-    state = current_policy()
+    state = current_policy() if _state is _UNSET else _state
     if not state:
         return []
-    # Access v1 requires a project-bound selection. Legacy callers cannot safely
+    # Access requires a project-bound selection. Legacy callers cannot safely
     # consume group modes or distinguish funding routes.
-    if state.access:
-        return []
+    if state.access is not None:
+        if workload != "extraction" or getattr(settings, "DCM_AI_POLICY_SHARED_EXTRACTION_DEFAULT", False) is not True:
+            return []
+        return _shared_extraction_rows(rows, user, state)
     if state.families:
         return _family_policy_rows(rows, user, state, workload)
     allowed = state.allowed or {}
@@ -209,6 +214,53 @@ def local_rows(rows, user=None, *, refresh=True, workload=None):
     return result
 
 
+def _shared_extraction_rows(rows, user, state):
+    """Build only the identical, explicitly selected API default of all groups."""
+    from types import SimpleNamespace
+    from .policy import policy_dict, validate_policy
+
+    try:
+        checked = validate_policy(policy_dict(state))
+        access = checked.access
+        route = (checked.standard_source_id, checked.standard_model_id)
+        if not access or access["contract_version"] not in (1, 2):
+            return []
+        choices = []
+        for group in (access[name] for name in ("user", "privileged", "operator")):
+            if (group["standard"]["source_id"], group["standard"]["model_id"]) != route:
+                return []
+            if route[1] not in group["allowed"].get(route[0], ()):
+                return []
+            matches = [row for row in group["families"] if (row["source_id"], row["model_id"]) == route]
+            if len(matches) != 1:
+                return []
+            choices.append(matches[0])
+        top = [row for row in checked.families if (row["source_id"], row["model_id"]) == route]
+        if len(top) != 1:
+            return []
+        choices.append(top[0])
+        identity = (top[0]["provider"], top[0]["family"])
+        if identity != (checked.default_provider, checked.default_family):
+            return []
+        if any((row["provider"], row["family"]) != identity or "extraction" not in row["capabilities"] for row in choices):
+            return []
+        config = source_config(route[0]) or {}
+        if config.get("driver") not in ("openai_api", "anthropic_api"):
+            return []
+        efforts = set(top[0].get("efforts") or ("low", "medium", "high", "max"))
+        for choice in choices:
+            efforts.intersection_update(choice.get("efforts") or ("low", "medium", "high", "max"))
+        if not efforts:
+            return []
+        choice = {**top[0], "efforts": [effort for effort in ("low", "medium", "high", "max") if effort in efforts]}
+        result = _family_policy_rows(rows, user, SimpleNamespace(families=[choice], revision=state.revision), "extraction")
+        for row in result:
+            row["_shared_extraction_default"] = True
+        return result
+    except (ValueError, TypeError, KeyError, AttributeError):
+        return []
+
+
 def resolve_workload(user, *, rows=None, entry=None, source=None, driver=None, model=None,
                     provider=None, family=None, effort=None, workload=None, refresh=True, eligible=None):
     if rows is None:
@@ -218,12 +270,29 @@ def resolve_workload(user, *, rows=None, entry=None, source=None, driver=None, m
             rows = entries()
         else:
             rows = ()
-    candidates = local_rows(rows, user, refresh=refresh, workload=workload)
+    enabled = policy_enabled()
+    if enabled and refresh:
+        try:
+            refresh_policy()
+        except Exception:
+            pass
+    state = current_policy() if enabled else None
+    candidates = local_rows(rows, user, refresh=False, workload=workload, _state=state)
     if eligible is not None:
         candidates = [row for row in candidates if eligible(user, row)]
-    state = current_policy() if policy_enabled() else None
+    if enabled:
+        from .policy import policy_dict
+        latest = current_policy() if policy_enabled() else None
+        if (state is None) != (latest is None) or (state and policy_dict(state) != policy_dict(latest)):
+            raise ValueError("unavailable")
     if state and state.families:
         explicit = any(value is not None for value in (entry, source, driver, model, provider, family))
+        if state.access and workload == "extraction":
+            # Every supplied selector narrows the exact route; legacy aliases and
+            # family identity alone must never redirect a document.
+            candidates = [row for row in candidates if all(value is None or actual == value for value, actual in (
+                (entry, _entry_id(row)), (source, source_id(row)), (driver, row.get("driver")),
+                (model, row.get("model")), (provider, row.get("provider")), (family, row.get("family"))))]
         if provider is not None or family is not None:
             if provider is None or family is None:
                 raise ValueError("invalid_selection")

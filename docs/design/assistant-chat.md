@@ -22,6 +22,14 @@ Managed hosted execution requires an exact source, model, driver and tool match 
 
 For a managed completion or extraction initiated by a user, the billing record keeps settlement pending until `DCM_AI_USAGE_SETTLEMENT_HOOK(user, record)` succeeds. The app adapter applies its existing tariff, exemptions and ledger rules and must use `record.operation_reference` as its idempotency reference. It receives normalized input, output, cache-read and cache-write counts; it must not use the upstream cost as the user's tariff. `settle_ai_usage(record.pk)` retries a reported pending operation under a database lock. Missing provider usage stays unresolved and is not sent to the adapter; a later `record_ai_call` with reported usage can settle the same operation. If the billing app is installed, a managed user request is rejected before provider dispatch when its tariff adapter is missing; apps must explicitly encode exemptions in their adapter. A failing adapter leaves settlement pending. App/system work without a user is not charged to a user. Chat replies use the existing assistant usage hook, which is likewise required before a managed user chat call.
 
+### Managed document extraction
+
+Set `DCM_AI_POLICY_SHARED_EXTRACTION_DEFAULT = True` in trusted Django settings to allow document extraction without a project binding under Access v1 or v2. Leave it unset to keep the default refusal. Never derive this setting from a request. Policies without Access retain their existing selection rules.
+
+For receipts and bank statements, configure the same explicit API source and model as the app default and the default for User, Privileged and Operator. All four must allow that route. The provider, family, driver, effort and extraction capability must agree. Only OpenAI and Anthropic API drivers qualify. A shared list of allowed models alone is insufficient.
+
+An explicit selection can only narrow the default. If the route changes or becomes unavailable before dispatch, extraction fails without trying another source or subscription. Receipt consent, provider disclosure and cost limits still apply. This option requires neither Assistant nor Billing and grants no chat or completion access.
+
 ## App hooks and settings
 
 - `DCM_ASSISTANT_SYSTEM_PROMPT_BUILDER(chat) -> str`

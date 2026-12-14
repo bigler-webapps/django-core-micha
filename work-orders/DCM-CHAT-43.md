@@ -98,4 +98,24 @@ Gate #1 approved by the operator 2026-12-14 (BCO coordination chat 01a27611-4c49
 
 ## Completion
 
-Pending.
+
+<!-- acceptance:begin -->
+Acceptance (local-stack, ; derived cause: none)
+
+| ID | Type | Status | Run time | Evidence | Reason |
+|---|---|---|---|---|---|
+| DCM-CHAT-43-T1 | T | pass | 2026-12-14 21:49 | .claude/scratch/acceptance-DCM-CHAT-43 @c398570+581b19dc; scope backend, 90 tests; wall 10.32s; reported test time 7.92s; files/classes: tests.test_ai_policy 7.92s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup; wall 19.80s; reported test time 7.17s; files/classes: src.django_core_micha.receipts.tests.test_managed_receipts 7.17s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup; wall 32.71s; reported test time 10.17s; files/classes: src.django_core_micha.assistant.tests.test_managed_policy 10.17s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup |  |
+<!-- acceptance:end -->
+Part B: errors: the implementer identified the direct dispatch boundary in `src/django_core_micha/extraction/service.py`, omitted from the map. Part A already requires this check. Existing assistant tests cover the unchanged project path.
+
+Confirmed main 53deeb6 and PyPI 3.72.0. Only WO records changed since 516c67f. The trusted Django option is `DCM_AI_POLICY_SHARED_EXTRACTION_DEFAULT = True`. Off by default. No consumer changes.
+
+Implementation via run-worker.py on Codex/gpt-6.1-terra. The first medium brief omitted Part A. The corrected medium dispatch identified the missing map entry. Neither wrote source. High effort with the corrected map produced the implementation and partial tests. The initial receipt fixture needed the accounting adapter. The first targeted tests.py run passed 42 cases. One high fix_blocker dispatch per round completed the tests and dispatch checks. Claude writing routes skipped for unverified hooks. No runtime fallback. The closing worker's test setup collided with the active PostgreSQL suite and could not drop its database. Only sequential Orchestrator evidence counts.
+
+Independent Codex reviews via review-lenses.py rounds 1 and 2. Envelope, regression, tests and sec_review used gpt-6.1-terra, duplication used gpt-6-luna. Round 1 raised six findings, five accepted including overlapping group-test coverage. Added refusal, selector, stale selection and budget assertions. The cited stable-family regression fixture has no Access. Refusing an unbound Access route without opt-in is required. Self-check identified a policy change between reads. Check the candidate snapshot and revalidate after reservation, releasing on refusal.
+
+Round 2 raised four findings. Fixed both blockers (missing policy with empty or unknown source, Access appearing during admission) and the group effort test gap. The masking suggestion is outside Part A. Assistant masking does not govern receipt or statement processing. No extraction masking was added. No open accepted findings. Round 2 patch delta 702d0c7d, regression and sec_review on Codex/gpt-6.1-terra, both clear. Checked the final selection for eligibility, consent, disclosure, source and credential binding, budget release and safe failure. No provider fallback, policy format, dependency, schema or app change.
+
+The corrected source exposed five cache pricing cases enabling policy without providing one. Codex/gpt-6.1-terra high supplied a synthetic legacy policy in tests/test_extraction_cache_safety.py without changing costs or assertions. Restored the original missing-policy node with all three sources in a loop. Delta attempt 2 (9f858073) covered the corrected tests and both blocker fixes. Regression and security independently clear, verified against the working tree. Main advanced to c398570 with unrelated WO records only. Rechecked PyPI and HEAD at 3.72.0.
+
+With the DCM test venv first on PATH and --repo django-core-micha --wo DCM-CHAT-43, tests.py --scope backend --full shared-core then tests.py --scope backend --select tests/test_extraction_cache_safety.py --select tests/test_ai_policy.py gave a GREEN gate after the two-file rerun. 3626 historical units including three skips, 3546 from 53deeb6+98c5a205 and 80 from c398570+581b19dc, zero red or missing. acceptance.py --ids DCM-CHAT-43-T1 passed 90 tests on the latter tree. Synthetic provider boundaries only.

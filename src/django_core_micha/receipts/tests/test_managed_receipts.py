@@ -11,6 +11,52 @@ from .test_receipts import fake_result, image_bytes, payload, user
 pytestmark=pytest.mark.django_db
 
 
+def test_shared_access_receipt_dispatch_and_disclosure(monkeypatch):
+    from copy import deepcopy
+    from django_core_micha.extraction import service
+
+    monkeypatch.setattr("django_core_micha.ai_policy.resolver.find_spec", lambda name: object())
+    monkeypatch.setattr("django_core_micha.ai_policy.resolver.refresh_policy", lambda: None)
+    row = {"provider": "openai", "family": "sol", "source_id": "central", "model_id": "model",
+           "capabilities": ["chat", "extraction"], "efforts": ["low"]}
+    group = {"allowed": {"central": ["model"]}, "standard": {"source_id": "central", "model_id": "model"},
+             "masking": {"central": {"mode": "standard", "route": "openai_api"}},
+             "claude_subscription": False, "families": [row], "verified_execution": []}
+    data = {"app_id": "bigler-consult", "environment": "staging", "revision": 1,
+            "allowed": {"central": ["model"]}, "standard": group["standard"], "families": [row],
+            "default_family": {"provider": "openai", "family": "sol"},
+            "access": {"contract_version": 1, **{name: deepcopy(group) for name in ("user", "privileged", "operator")}}}
+    calls = []
+    monkeypatch.setattr(service.openai_driver, "extract", lambda *args, **kwargs: calls.append(True) or fake_result(payload()))
+    monkeypatch.setattr(service, "reserve_for_extraction", lambda **kwargs: None)
+    monkeypatch.setattr(service, "charge_user_for_response", lambda **kwargs: None)
+    with override_settings(DCM_AI_POLICY_ENABLED=True, DCM_AI_POLICY_APP_ID="bigler-consult",
+            DCM_AI_POLICY_ENVIRONMENT="staging", DCM_AI_POLICY_SHARED_EXTRACTION_DEFAULT=True,
+            DCM_AI_POLICY_SOURCES={"central": {"driver": "openai_api", "credential_setting": "TEST_RECEIPT_KEY"}},
+            TEST_RECEIPT_KEY="synthetic", DCM_RECEIPTS_EFFORT="low", DCM_RECEIPTS_PROVIDER="openai",
+            DCM_AI_USAGE_SETTLEMENT_HOOK=lambda **kwargs: None,
+            DCM_RECEIPTS_AI_POLICY_CATALOGUE=()):
+        apply_policy(data)
+        account = user()
+        with pytest.raises(ReceiptError, match="consent_required"):
+            reader.read_receipts(account, image_bytes())
+        assert calls == []
+        grant(account)
+        assert reader.read_receipts(account, image_bytes())[0]["merchant"] == "Cafe"
+        assert calls == [True]
+        from django_core_micha.extraction.cost_guard import AICostLimitExceeded
+        def refuse_budget(**kwargs):
+            raise AICostLimitExceeded(user_id=account.pk, used_cents=1, limit_cents=1)
+        monkeypatch.setattr(service, "reserve_for_extraction", refuse_budget)
+        with pytest.raises(ReceiptError, match="spend_cap_reached"):
+            reader.read_receipts(account, image_bytes())
+        assert calls == [True]
+        with override_settings(DCM_RECEIPTS_DISCLOSED_PROVIDERS=["anthropic"]):
+            with pytest.raises(ReceiptError, match="provider_unavailable"):
+                reader.read_receipts(account, image_bytes())
+        assert calls == [True]
+
+
 @pytest.fixture
 def managed(monkeypatch):
     monkeypatch.setattr("django_core_micha.ai_policy.resolver.find_spec",
