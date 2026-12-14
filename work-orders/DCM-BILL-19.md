@@ -154,6 +154,8 @@ Use the configured orchestrator workflow and independent review for this snapsho
 
 ## Gate record
 
+Gate #1 approved by the operator 2026-12-14 for the withdrawal refusal follow-up (BCO Expertenchat, answer "Freigeben, Übergabetext"). No version bump, publish or consumer pin.
+
 2026-12-14 — Operator decisions in the BCO Expertenchat on the two carried defects of the landed amendment (3d1c244): only HTTP 409 and 422 with a stable code are final ("Nur 409 und 422"); a refused declaration stays valid and an operator command resubmits a corrected calculation ("Erklärung bleibt, neu einreichen"). DCM-BILL-19 reopens for the withdrawal refusal follow-up in Part A. No version bump, publish or consumer pin. Gate #1 pending for this follow-up.
 
 Gate #1 approved by the operator 2026-12-14 for the 2026-12-14 amendment (BCO Expertenchat, answer "Gate #1 freigeben"). No version bump, publish or consumer pin. Implementation still waits for an explicit start instruction.
