@@ -1,6 +1,10 @@
 # DCM-BILL-22 — Recurring team subscriptions and monthly team credits
 
-# A. Envelope
+## A. Envelope
+
+### Restore replay clarification (2026-12-15)
+
+The existing Orchestrator may directly correct the blocked replay case. When only the delivery status has rolled back to pending, confirm an exact match to the already recorded payment, team, contract and paid term without granting a second credit. Inconsistent or incomplete evidence must not authorize another grant. Preserve ordering and isolate subsequent valid events. Verify the matching and conflicting cases with independent review and the original T1 and T2 gates.
 
 ## Goal and expected outcome
 
