@@ -106,4 +106,6 @@ Run `work-orders/DCM-BILL-23.acceptance.json` (T rows through `tests.py --repo d
 
 2026-12-15 — Operator decisions in the BCO Expertenchat: transcription billing leaves MAANA-AI-8 and becomes its own package of DCM-BILL-23, BCO-AI-14 and MAANA-AI-12 ("Ja, herauslösen und als neue WO anlegen"); a transcription is billed by the measured audio duration, with the provider-reported duration as a control only ("Gemessene Audiodauer"); the first Maana activation (BCO-AI-9) waits for this package ("Nein, Aktivierung wartet"). Order: DCM-BILL-23 and BCO-AI-14 in parallel, then MAANA-AI-12.
 
+Gate #1 approved by the operator 2026-12-15 (BCO Expertenchat: "Gate 1 gegeben", together with "Bitte selbstständig durchgehen"). It covers DCM-BILL-23, BCO-AI-14 and MAANA-AI-12 as committed. Handover order: DCM-BILL-23 and BCO-AI-14 now; MAANA-AI-12 after DCM-BILL-23 is published and MAANA-AI-8 has landed. Release, major version and promotion gates stay in effect.
+
 ## Completion
