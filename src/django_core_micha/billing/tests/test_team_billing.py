@@ -2,7 +2,7 @@
 import json
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone as utc
 from threading import Barrier
 from uuid import UUID, uuid4
 
@@ -20,7 +20,7 @@ from django_core_micha.billing.payment_delivery import apply_delivery
 from django_core_micha.billing.services import InsufficientTokens, credit_purchase, token_balance
 from django_core_micha.billing.team_billing import (TeamContext, confirm_binding, original_payer,
     reserve_team_cost, team_preview)
-from django_core_micha.billing.tests.test_payment_delivery_team import catalogue, team_sale
+from django_core_micha.billing.tests.test_payment_delivery_team import catalogue, recurring_team_sale, team_sale
 from django_core_micha.billing.views import checkout, me
 
 pytestmark = pytest.mark.django_db
@@ -303,3 +303,157 @@ def test_recurring_team_context_fails_closed_and_hides_pending_payer(settings, d
                     replace(context, environment="production"), replace(context, member_id=other.pk)):
         settings.DCM_BILLING_TEAM_CONTEXT = lambda request, value=invalid: value
         assert verified_context(request) is None
+
+
+@pytest.fixture
+def recurring_access(recurring_team_sale, monkeypatch, settings, request):
+    from django_core_micha.billing.models import TeamPaidTerm
+
+    start = datetime(2024, 1, 31, 12, tzinfo=utc.utc)
+    monkeypatch.setattr(timezone, "now", lambda: start)
+    attempt, _, payload = recurring_team_sale(getattr(request, "param", "year"))
+    assert apply_delivery(payload) == "applied"
+    term = TeamPaidTerm.objects.get(checkout_attempt=attempt)
+    actor = attempt.user
+    context = TeamContext("sample", attempt.team_uuid, actor.pk, True, term.package_id, 1, True)
+    TeamSeat.objects.create(package=term.package, user=actor)
+    confirm_binding(actor, context, ceilings={})
+    settings.AI_MODEL_PRICES_USD_PER_MILLION = {"unit": {"input": "5000", "output": "0", "currency": "CHF"}}
+    return actor, context, term, payload
+
+
+def access_team(actor, context, entrypoint, **request):
+    if entrypoint == "preview":
+        return team_preview(actor, context)
+    return reserve_team_cost(actor, context, **dict(COST, **request))
+
+
+@pytest.mark.parametrize("entrypoint", ["preview", "reserve"])
+@pytest.mark.parametrize("index", [1, 3, 11])
+def test_access_issues_only_current_month_without_scheduler(recurring_access, monkeypatch, entrypoint, index):
+    from django_core_micha.billing.team_grants import grant_due
+
+    actor, context, term, _ = recurring_access
+    now = boundary(term.starts_at, index) + timedelta(days=1)
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    credit_purchase(actor, 333, reference="personal-untouched")
+    other = TeamPackage.objects.create(owner=actor, plan_key="legacy", seats=1,
+        starts_at=term.starts_at, ends_at=term.ends_at, stripe_ref="other-team")
+    credit_purchase(other, 77, reference="other-team-untouched")
+    first = access_team(actor, context, entrypoint)
+    assert access_team(actor, context, entrypoint) == first
+    rows = list(term.installments.order_by("index"))
+    assert [row.status for row in rows] == ["granted"] + ["missed"] * (index - 1) + ["granted"]
+    assert rows[-1].due_at == boundary(term.starts_at, index)
+    assert rows[-1].grant.expires_at == boundary(term.starts_at, index + 1)
+    assert rows[-1].grant.remaining == token_balance(term.package) == 10000
+    assert rows[-1].grant.account.team_package_id == term.package_id
+    assert grant_due(term, now=now) == []
+    assert token_balance(actor) == 333 and token_balance(other) == 77
+    term.package.refresh_from_db()
+    assert term.package.term_start == term.starts_at and term.package.term_revision == 1
+
+
+@pytest.mark.parametrize("entrypoint", ["preview", "reserve"])
+@pytest.mark.parametrize("recurring_access", ["month", "year"], indirect=True)
+def test_access_keeps_paid_credit_after_scheduled_cancellation(recurring_access, monkeypatch, entrypoint):
+    actor, context, term, first = recurring_access
+    cancel = dict(first, delivery_id="access-cancel", sequence=2, kind="cancellation_scheduled")
+    assert apply_delivery(cancel) == "applied"
+    index = 1 if term.interval == "year" else 0
+    now = boundary(term.starts_at, index) + timedelta(days=1)
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    access_team(actor, context, entrypoint)
+    assert token_balance(term.package) == 10000
+    assert term.installments.count() == index + 1
+    monkeypatch.setattr(timezone, "now", lambda: term.ends_at)
+    assert team_preview(actor, context)["reason"] == "team_expired"
+    with pytest.raises(MeteringError, match="team_expired"):
+        reserve_team_cost(actor, context, **COST)
+    assert term.installments.count() == index + 1
+
+
+@pytest.mark.parametrize("entrypoint", ["preview", "reserve"])
+@pytest.mark.parametrize("blocked,reason", [
+    ("member", "team_membership_required"), ("seat", "team_seat_required"),
+    ("binding", "team_revoked"), ("revision", "team_stale"),
+    ("subject", "team_purchase_mismatch"), ("expired", "team_expired"),
+    ("ended", "team_expired"), ("term-expired", "team_expired"),
+    ("term-subject", "team_expired"),
+])
+def test_blocked_access_never_issues_due_credit(recurring_access, monkeypatch, entrypoint, blocked, reason):
+    actor, context, term, _ = recurring_access
+    now = boundary(term.starts_at, 2) + timedelta(days=1)
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    credit_purchase(actor, 333, reference="no-fallback")
+    if blocked == "member":
+        context = replace(context, active_member=False)
+    elif blocked == "seat":
+        TeamSeat.objects.filter(package=term.package).update(active=False)
+    elif blocked == "binding":
+        TeamBinding.objects.filter(package=term.package).update(revoked=True)
+    elif blocked == "revision":
+        context = replace(context, revision=2)
+    elif blocked == "subject":
+        context = replace(context, team=uuid4())
+    elif blocked == "expired":
+        TeamPackage.objects.filter(pk=term.package_id).update(ends_at=now)
+    elif blocked == "ended":
+        type(term).objects.filter(pk=term.pk).update(ended_at=now)
+    elif blocked == "term-expired":
+        type(term).objects.filter(pk=term.pk).update(ends_at=now)
+    else:
+        type(term.claim).objects.filter(pk=term.claim_id).update(team=uuid4())
+    if entrypoint == "preview":
+        assert team_preview(actor, context) == {"available": False, "reason": reason}
+    else:
+        with pytest.raises(MeteringError, match=reason):
+            reserve_team_cost(actor, context, **COST)
+    assert term.installments.count() == 1
+    assert TokenEntry.objects.filter(kind="grant").count() == 1
+    assert not AIReservation.objects.exists() and token_balance(actor) == 333
+
+
+@pytest.mark.parametrize("kind", ["refund_confirmed", "withdrawal_confirmed"])
+def test_reversed_term_cannot_issue_due_credit(recurring_access, monkeypatch, kind):
+    actor, context, term, first = recurring_access
+    now = boundary(term.starts_at, 1) + timedelta(days=1)
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    reversal = dict(first, kind=kind, delivery_id="access-reversal", sequence=2,
+        occurred_at=now.isoformat(), refund_minor=first["amount_paid_minor"])
+    assert apply_delivery(reversal) == "applied"
+    assert team_preview(actor, context)["reason"] == "team_expired"
+    with pytest.raises(MeteringError, match="team_expired"):
+        reserve_team_cost(actor, context, **COST)
+    assert term.installments.count() == 1 and token_balance(term.package) == 0
+
+
+def test_due_credit_preserves_holds_and_member_term_ceiling(recurring_access, monkeypatch):
+    actor, context, term, _ = recurring_access
+    TeamBinding.objects.filter(package=term.package).update(ceilings={str(actor.pk): 2})
+    hold = reserve_team_cost(actor, context, **COST)
+    AIReservation.objects.filter(pk=hold.pk).update(status="uncertain")
+    now = boundary(term.starts_at, 1) + timedelta(days=1)
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    preview = team_preview(actor, context)
+    assert preview["team_remaining_chf"] == "99.99" and preview["member_remaining_chf"] == "0.01"
+    assert reserve_team_cost(actor, context, **COST) == hold
+    reserve_team_cost(actor, context, **dict(COST, reference="second"))
+    assert team_preview(actor, context)["reason"] == "member_limit"
+    with pytest.raises(MeteringError, match="member_limit"):
+        reserve_team_cost(actor, context, **dict(COST, reference="third"))
+    hold.refresh_from_db()
+    assert hold.status == "uncertain" and hold.team_term == 1
+    assert term.installments.count() == 2 and AIReservation.objects.count() == 2
+
+
+def test_one_off_access_never_calls_recurring_grants(purchases, monkeypatch):
+    actor, _, create = purchases
+    context, package, _ = create()
+    confirm_binding(actor, context, ceilings={})
+    def unexpected(*args, **kwargs):
+        pytest.fail("One-time purchases must retain their original grant")
+    monkeypatch.setattr("django_core_micha.billing.team_grants.grant_due", unexpected)
+    assert team_preview(actor, context)["team_remaining_chf"] == "0.8"
+    reserve_team_cost(actor, context, **COST)
+    assert token_balance(package) == 80 and not package.paid_terms.exists()

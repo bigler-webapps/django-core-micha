@@ -2,6 +2,10 @@
 
 ## A. Envelope
 
+### PostgreSQL refund concurrency evidence (2026-12-15)
+
+Retain the current draft. Authorize one L3 assignment solely to replace test_due_team_access_does_not_invert_refund_term_lock in src/django_core_micha/billing/tests/test_postgres_billing_locks.py. Race a full confirmed refund via the actual payment delivery path against authorized team access with a monthly credit due. Use separate PostgreSQL connections and a simultaneous start without forcing an outcome or manually holding a term lock. Allow both serial outcomes. Require both operations to finish and the refund to apply. Prove no spendable credit from that term remains and no later grant is possible. No changes to product code or other tests. Report any genuine error and stop before correcting it.
+
 ### Due monthly team credit at access (2026-12-15)
 
 For an authorized team balance preview or reservation, make the current paid month's grant available even when the scheduled installment run has not occurred. The entitlement comes only from that team's verified paid term. Concurrent access, retries and a racing or later scheduled run must yield exactly one grant for that month. Never accumulate expired credit. Preserve the original calendar anchor, member ceilings, existing reservations, paid access until a scheduled cancellation takes effect, and denial after expiry, reversal or loss of authority. No other account may fund the operation. Preserve personal and one-time products and all existing permission checks. No new job, deployment, release, consumer pin or activation.
@@ -113,6 +117,8 @@ Use orchestrate-codex for the approved scope, independent review, security and p
 
 ## Gate record
 
+2026-12-15 — Operator approved one L3 test replacement only and required reporting any real error before correction (BCO coordination 01a27611-4c49-7390-baa4-22ba243ca1c5, reply call_c97b25bca17840caa851270de74b4c13).
+
 Gate #1 approved by the operator 2026-12-15 (BCO coordination 01a27611-4c49-7390-baa4-22ba243ca1c5, reply call_0dc1706d16344e528f61eb5ca422ed65). Reopen DCM-BILL-22 for exactly-once current monthly team credit on authorized access before release and one further independent review round. No release or activation approved.
 
 2026-12-15 — Operator approved direct correction of exact team payment replay by the existing Orchestrator and independent review including security on the clarified Envelope (BCO coordination 01a27611-4c49-7390-baa4-22ba243ca1c5, direct reply accepting points 1, 3 and 4, point 1 only here).
@@ -125,14 +131,26 @@ Gate #1 approved by the operator 2026-12-15 (BCO coordination chat 01a27611-4c49
 
 ## Completion
 
+### Authorized access follow-up (2026-12-15)
+
+The approved access-time amendment reopens 0f8972cf and authorizes independent round 4. The first codex/gpt-6.1-sol L3 high worker left the access draft with a timeout in a test that held a term lock while waiting for a foreign-key write. The operator authorized a single test-only replacement. The second codex/gpt-6.1-sol L3 high worker changed only that test. No fallback. The test races the full confirmed refund delivery against a due team preview on separate PostgreSQL connections. Both serial outcomes are valid. Assertions cover completion, refund amount, entitlement end, zero usable credit and no subsequent grants.
+
+tests.py affected set 860/860 passed, zero skipped at 19ae63d+73afedb3. T1 and extended T2 passed at 19ae63d+3198eef3. The round 4 dry run selected L2 for requirements and engineering despite Tier 3. No reviewer launched on that plan.
+
+Resolved 0f8972cf with current paid-month grants on authorized team preview and reservation, including missed months and racing scheduler coverage. T1 passed 86 tests and T2 passed 127. The reviewed source and test diff remained unchanged since these runs.
+
+The approved access amendment authorized round 4. After WS-GOV-258 the fresh plan and independent review ran on codex/gpt-6.1-sol (requirements, engineering and sec_review L3 high, tests L2 medium). No fallback or subscription. The complete payload matched the landing diff. Two defects raised and accepted, worst defect. Requirements and security had no findings. Engineering flagged a possible package and term lock inversion through the installment foreign key. Tests flagged that simultaneous starts do not guarantee that interleaving. Both are recorded in carried.md. The approved real-path test allowed either serial outcome and passed without a database deadlock. No further product correction or forced lock ordering was authorized. Four earlier open findings remain unchanged.
+
+Lesson learned: distinguish a timeout induced by a test holding a lock from a database deadlock. Verify both completed operations and the final ledger, and report the limits of start synchronization separately. Part B: accurate.
+
 
 <!-- acceptance:begin -->
 Acceptance (local-stack, ; derived cause: none)
 
 | ID | Type | Status | Run time | Evidence | Reason |
 |---|---|---|---|---|---|
-| DCM-BILL-22-T1 | T | pass | 2026-12-15 08:51 | .claude/scratch/acceptance-DCM-BILL-22 @446e3b8+17fcc9f5; scope backend, 54 tests, batched x2; shared batch wall 39.23s; reported test time 36.16s; files/classes: src.django_core_micha.billing.tests.test_annual_installments 0.86s, src.django_core_micha.billing.tests.test_billing_migrations 7.08s, src.django_core_micha.billing.tests.test_central_checkout_attempts 3.12s, src.django_core_micha.billing.tests.test_offer_catalogue 7.50s, src.django_core_micha.billing.tests.test_payment_delivery_refunds 3.89s, src.django_core_micha.billing.tests.test_payment_delivery_team 8.38s, src.django_core_micha.billing.tests.test_postgres_billing_locks 2.03s, src.django_core_micha.billing.tests.test_team_billing 3.31s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup |  |
-| DCM-BILL-22-T2 | T | pass | 2026-12-15 08:51 | .claude/scratch/acceptance-DCM-BILL-22 @446e3b8+17fcc9f5; scope backend, 87 tests, batched x2; shared batch wall 39.23s; reported test time 36.16s; files/classes: src.django_core_micha.billing.tests.test_annual_installments 0.86s, src.django_core_micha.billing.tests.test_billing_migrations 7.08s, src.django_core_micha.billing.tests.test_central_checkout_attempts 3.12s, src.django_core_micha.billing.tests.test_offer_catalogue 7.50s, src.django_core_micha.billing.tests.test_payment_delivery_refunds 3.89s, src.django_core_micha.billing.tests.test_payment_delivery_team 8.38s, src.django_core_micha.billing.tests.test_postgres_billing_locks 2.03s, src.django_core_micha.billing.tests.test_team_billing 3.31s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup |  |
+| DCM-BILL-22-T1 | T | pass | 2026-12-15 10:52 | .claude/scratch/acceptance-DCM-BILL-22 @19ae63d+3198eef3; scope backend, 86 tests, batched x2; shared batch wall 65.93s; reported test time 62.80s; files/classes: src.django_core_micha.billing.tests.test_annual_installments 1.47s, src.django_core_micha.billing.tests.test_billing_migrations 10.58s, src.django_core_micha.billing.tests.test_central_checkout_attempts 3.27s, src.django_core_micha.billing.tests.test_offer_catalogue 8.20s, src.django_core_micha.billing.tests.test_payment_delivery_refunds 6.34s, src.django_core_micha.billing.tests.test_payment_delivery_team 10.52s, src.django_core_micha.billing.tests.test_postgres_billing_locks 9.27s, src.django_core_micha.billing.tests.test_team_billing 13.16s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup |  |
+| DCM-BILL-22-T2 | T | pass | 2026-12-15 10:52 | .claude/scratch/acceptance-DCM-BILL-22 @19ae63d+3198eef3; scope backend, 127 tests, batched x2; shared batch wall 65.93s; reported test time 62.80s; files/classes: src.django_core_micha.billing.tests.test_annual_installments 1.47s, src.django_core_micha.billing.tests.test_billing_migrations 10.58s, src.django_core_micha.billing.tests.test_central_checkout_attempts 3.27s, src.django_core_micha.billing.tests.test_offer_catalogue 8.20s, src.django_core_micha.billing.tests.test_payment_delivery_refunds 6.34s, src.django_core_micha.billing.tests.test_payment_delivery_team 10.52s, src.django_core_micha.billing.tests.test_postgres_billing_locks 9.27s, src.django_core_micha.billing.tests.test_team_billing 13.16s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup |  |
 <!-- acceptance:end -->
 Part B: accurate.
 

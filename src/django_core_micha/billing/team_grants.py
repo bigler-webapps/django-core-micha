@@ -3,14 +3,18 @@ from django.db import transaction
 from django.utils import timezone
 
 from .installment_schedule import boundary
-from .models import TeamPaidTerm, TeamTermInstallment, TokenAccount, TokenEntry
+from .models import TeamPackage, TeamPaidTerm, TeamTermInstallment, TokenAccount, TokenEntry
 from .services import grant_tokens
 
 
 def grant_due(term, now=None):
     now = now or timezone.now()
     with transaction.atomic():
-        term = TeamPaidTerm.objects.select_for_update().select_related("package").get(pk=term.pk)
+        # Access already locks the package. Use that same serialization point for
+        # scheduled grants, without taking a term lock ahead of it (refunds lock
+        # their payment term before the package). Reload entitlement after waiting.
+        package = TeamPackage.objects.select_for_update().get(pk=term.package_id)
+        term = TeamPaidTerm.objects.get(pk=term.pk, package=package)
         if now < term.starts_at:
             return []
         made = []
@@ -25,8 +29,8 @@ def grant_due(term, now=None):
             grant = None
             status = "missed" if expiry <= now else "granted"
             if status == "granted":
-                grant = grant_tokens(term.package, term.monthly_allowance, expires_at=expiry,
-                    reference=f"team-term:{term.pk}:{index}", purpose=f"plan:{term.package.plan_key}")
+                grant = grant_tokens(package, term.monthly_allowance, expires_at=expiry,
+                    reference=f"team-term:{term.pk}:{index}", purpose=f"plan:{package.plan_key}")
             made.append(TeamTermInstallment.objects.create(term=term, index=index, due_at=due,
                 expires_at=expiry, amount=term.monthly_allowance, status=status, grant=grant))
         return made
