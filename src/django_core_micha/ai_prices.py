@@ -22,6 +22,24 @@ def get_price_table():
     return getattr(settings, "AI_MODEL_PRICES_USD_PER_MILLION", _DEFAULT_PRICES)
 
 
+def get_price_row(model):
+    """Compose central token tariffs with the configured table's dynamic reads."""
+    table = get_price_table()
+    row = table.get(model) if isinstance(table, dict) else None
+    if isinstance(row, dict) and ("unit" in row or "price_per_audio_second" in row):
+        return row
+    from .billing.central_token_prices import price_row
+    central = price_row(model)
+    return central if central is not None else row
+
+
+def get_price_basis(row):
+    if isinstance(row, dict):
+        return row.get("price_basis", {"source": "configured" if hasattr(
+            settings, "AI_MODEL_PRICES_USD_PER_MILLION") else "built_in"})
+    return {"source": "legacy"}
+
+
 def _legacy_rates(model, *, provider_cache_rates=False):
     from django_core_micha.extraction.cost_guard import (
         _FALLBACK_COST_PER_1K_INPUT, _FALLBACK_COST_PER_1K_OUTPUT, get_cost_table,
@@ -45,8 +63,14 @@ def _legacy_rates(model, *, provider_cache_rates=False):
 
 def price_usage(model, *, input_tokens, output_tokens, cache_read_tokens=0, cache_write_tokens=0, provider_cache_rates=False):
     """Price normalized usage and return rounded integer micro-USD."""
-    table = get_price_table()
-    row = table.get(model) if isinstance(table, dict) else None
+    return price_usage_with_basis(model, input_tokens=input_tokens, output_tokens=output_tokens,
+        cache_read_tokens=cache_read_tokens, cache_write_tokens=cache_write_tokens,
+        provider_cache_rates=provider_cache_rates)[0]
+
+
+def price_usage_with_basis(model, *, input_tokens, output_tokens, cache_read_tokens=0, cache_write_tokens=0, provider_cache_rates=False):
+    """Return the amount and basis from the same price snapshot."""
+    row = get_price_row(model)
     if isinstance(row, dict) and ("unit" in row or "price_per_audio_second" in row):
         raise ValueError("unit_mismatch")
     if not isinstance(row, dict):
@@ -68,7 +92,8 @@ def price_usage(model, *, input_tokens, output_tokens, cache_read_tokens=0, cach
     write_rate = Decimal(str(rates.get("cache_write", input_rate)))
     amount = (int(input_tokens or 0) * input_rate + int(output_tokens or 0) * output_rate
               + int(cache_read_tokens or 0) * read_rate + int(cache_write_tokens or 0) * write_rate)
-    return int((amount / Decimal(1_000_000) * Decimal(1_000_000)).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+    basis = get_price_basis(row)
+    return int((amount / Decimal(1_000_000) * Decimal(1_000_000)).quantize(Decimal("1"), rounding=ROUND_HALF_UP)), basis
 
 
 def price_audio_usage(model, audio_seconds):

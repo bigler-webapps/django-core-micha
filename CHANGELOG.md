@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.78.0
+
+- Import central BCO USD token tariffs with `sync_ai_prices`, retaining the last snapshot on invalid or regressed publications. Token pricing and metering prefer central model rates and preserve built-in fallback and application speech tariffs.
+- Usage records retain the pricing basis; central metering pins include policy and tariff revisions. Apply the additive billing migration `0023_central_token_prices`.
+
 ## 3.77.0
 
 - Reserve and settle duration-priced AI workloads by audio seconds through the existing CHF ledger, with pinned tariffs, bounded charges and observational provider duration. See [billing design](docs/design/billing.md#duration-priced-workloads).

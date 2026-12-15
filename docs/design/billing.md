@@ -523,6 +523,25 @@ Extraordinary termination requiring an immediate or dated termination is refused
 term-end cancellation uses BCO.
 
 
+## Central token prices
+
+An enrolled app can run `sync_ai_prices` to pull its cost policy from
+`/api/ai-policy/cost-policy/enrollment/`. Configure the existing enrollment transport
+and `DCM_AI_POLICY_APP_ID` (or `DCM_BILLING_APP`; if both are set they must agree).
+Apply billing migration `0023_central_token_prices` before importing. The command
+sends its independently persisted revision and canonical content identity on every
+pull. Invalid content, identity conflicts, regressed policy or tariff revisions,
+and price changes without a higher tariff revision leave the snapshot unchanged.
+Removed models retain tariff revision history. Token entries require USD input
+and output rates; omitted cache rates use the input rate. Central rows have no tiers.
+
+Pricing reads the last imported snapshot on each call, falling back to the existing
+table for unlisted models or absent snapshots. Application table wrappers continue
+to supply their own duration routes. Cost records identify the pricing basis;
+metering reservations pin it with the rates and retain central policy and tariff
+revisions through settlement. Schedule the command in the consuming app at least
+hourly to adopt provider price changes within an hour; scheduling is app-owned.
+
 ## Managed effective billing
 
 A trusted server stores group and account rules with `store_billing_snapshot(app, scope_type, scope_key, revision, revoked, payload)`. Revisions are positive, monotonic per scope; identical replays are idempotent and revocations are retained as tombstones. An account scope key is the local user primary key. A synthetic fixture is a `user` group with `{"monthly_tokens": 100, "monthly_chf": 500, "request_chf": 20, "purchase_allowed": true}` and an account rule `{"group": "user"}`. Limits are integers, CHF limits in minor units; null personal limits inherit and zero is an explicit limit. Caps narrow limits. Aware ISO expiry is exclusive.

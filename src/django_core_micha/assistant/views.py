@@ -22,6 +22,7 @@ from .pagination import InvalidCursor, decode_cursor, encode_cursor
 from .turns import delete_session, reconcile_interrupted, turn_payload
 from django_core_micha.ai_policy.policy import current_policy, policy_enabled
 from django_core_micha.ai_policy.resolver import family_identity_for_route
+from django_core_micha.billing.central_token_prices import snapshot_scope
 from . import group_chat_selection as group_selection
 
 def _chat(user, chat_id):
@@ -86,6 +87,7 @@ def _family_selection(value):
     return provider, family, value.get("effort")
 def _cursor_context(kind,user,**extra): return {"kind":kind,"user":str(user.pk),**extra}
 
+@snapshot_scope()
 def _shape(request,rows,context_tokens):
     """Catalogue entry JSON; shared by the user catalogue and the admin model list."""
     from django_core_micha.ai_prices import price_usage

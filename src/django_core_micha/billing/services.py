@@ -184,11 +184,17 @@ def settle_ai_usage(record_id):
                 return False
             if (turn.sender_id or turn.chat.owner_id) != row.user_id or turn.source_id != row.source_id or turn.model != row.model:
                 raise ValueError("ai_cost_reference_route_changed")
-            from django_core_micha.ai_prices import price_usage
+            from django_core_micha.ai_prices import price_usage_with_basis
             counts = {"input_tokens":row.input_tokens,"output_tokens":row.output_tokens,
                       "cache_read_tokens":row.cache_read_tokens,"cache_write_tokens":row.cache_write_tokens}
             usage = {**(turn.usage or {}), **counts}
-            usage["cost_usd_micros"] = price_usage(row.model, **counts) + int(usage.get("execution_usd_micros", 0) or 0)
+            if row.cost_usd_micros is not None:
+                # The durable amount already includes the execution surcharge.
+                usage["cost_usd_micros"] = row.cost_usd_micros
+                usage["price_basis"] = row.price_basis
+            else:
+                micros, usage["price_basis"] = price_usage_with_basis(row.model, **counts)
+                usage["cost_usd_micros"] = micros + int(usage.get("execution_usd_micros", 0) or 0)
             turn.usage, turn.usage_reported = usage, True
             turn.save(update_fields=("usage", "usage_reported"))
             hook(turn.chat, row.user, turn, {"kind":"reply", **usage})
@@ -221,6 +227,7 @@ def record_ai_call(*,user,provider,model,input_tokens=0,output_tokens=0,cache_to
             read_tokens = max(0, read_tokens) if usage_reported else 0
             write_tokens = max(0, write_tokens) if usage_reported else 0
         status = "reported" if usage_reported else "unresolved"
+        price_basis = {}
         extra_micros = max(0, int(extra_cost_usd_micros or 0))
         micros = extra_micros or None
         if duration:
@@ -229,10 +236,11 @@ def record_ai_call(*,user,provider,model,input_tokens=0,output_tokens=0,cache_to
             if duration_micros is not None:
                 micros = duration_micros + extra_micros
         elif usage_reported:
-            from django_core_micha.ai_prices import price_usage
-            micros = price_usage(model, input_tokens=normalized_input, output_tokens=normalized_output,
+            from django_core_micha.ai_prices import price_usage_with_basis
+            micros, price_basis = price_usage_with_basis(model, input_tokens=normalized_input, output_tokens=normalized_output,
                                  cache_read_tokens=read_tokens, cache_write_tokens=write_tokens,
-                                 provider_cache_rates=provider_cache_rates) + extra_micros
+                                 provider_cache_rates=provider_cache_rates)
+            micros += extra_micros
             if source_id:
                 from django_core_micha.ai_policy.resolver import source_config
                 if (source_config(source_id) or {}).get("billing_source") == "subscription":
@@ -242,6 +250,7 @@ def record_ai_call(*,user,provider,model,input_tokens=0,output_tokens=0,cache_to
             "input_tokens":normalized_input,"output_tokens":normalized_output,"cache_tokens":read_tokens+write_tokens,
             "cache_read_tokens":read_tokens,"cache_write_tokens":write_tokens,
             "cost_usd_micros":max(0,micros) if micros is not None else None,"usage_status":status,
+            "price_basis":price_basis,
             "reference":reference,"purpose":purpose}
         needs_settlement = bool(not duration and user is not None and source_id)
         with transaction.atomic():
@@ -257,8 +266,14 @@ def record_ai_call(*,user,provider,model,input_tokens=0,output_tokens=0,cache_to
                         raise ValueError("ai_cost_reference_route_changed")
                     for key,value in values.items(): setattr(row,key,value)
                     row.save(update_fields=tuple(values))
-                elif not created and not (row.usage_status == status and all(getattr(row,key)==value for key,value in values.items())):
-                    raise ValueError("ai_cost_reference_reused")
+                elif not created:
+                    ignored = {"price_basis"}
+                    if (row.price_basis.get("source") == price_basis.get("source") == "central"
+                            and row.price_basis != price_basis):
+                        ignored.add("cost_usd_micros")
+                    if not (row.usage_status == status and all(
+                            getattr(row,key)==value for key,value in values.items() if key not in ignored)):
+                        raise ValueError("ai_cost_reference_reused")
             else:
                 row = AICostRecord.objects.create(app=app,**values,
                     settlement_status="pending" if needs_settlement else "not_required")

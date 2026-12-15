@@ -166,6 +166,16 @@ class AISettlementReversal(ImmutableMeteringModel):
     created_at=models.DateTimeField(default=timezone.now)
 class StripeEvent(models.Model):
     event_id=models.CharField(max_length=255,unique=True); type=models.CharField(max_length=120); status=models.CharField(max_length=24); received_at=models.DateTimeField(default=timezone.now); processed_at=models.DateTimeField(null=True,blank=True); error_text=models.CharField(max_length=120,blank=True)
+class CentralTokenPricePolicy(models.Model):
+    """Last accepted cost policy and tariff history, including removed models."""
+    id = models.PositiveSmallIntegerField(primary_key=True, default=1, editable=False)
+    app_id = models.CharField(max_length=128)
+    revision = models.PositiveBigIntegerField(default=0)
+    identity = models.CharField(max_length=64, default="")
+    data = models.JSONField(default=dict)
+    tariff_history = models.JSONField(default=dict)
+
+
 class AICostRecord(models.Model):
     provider=models.CharField(max_length=80); model=models.CharField(max_length=120); user=models.ForeignKey(User,null=True,blank=True,on_delete=models.SET_NULL)
     unit=models.CharField(max_length=16,default="token")
@@ -175,6 +185,7 @@ class AICostRecord(models.Model):
     cache_tokens=models.PositiveBigIntegerField(default=0); cache_read_tokens=models.PositiveBigIntegerField(default=0)
     cache_write_tokens=models.PositiveBigIntegerField(default=0)
     cost_usd_micros=models.PositiveBigIntegerField(null=True,blank=True)
+    price_basis=models.JSONField(default=dict)
     usage_status=models.CharField(max_length=16,choices=(("reported","reported"),("unresolved","unresolved")),default="reported")
     settlement_status=models.CharField(max_length=16,choices=(("pending","pending"),("settled","settled"),("not_required","not_required")),default="not_required")
     purpose=models.CharField(max_length=120); reference=models.CharField(max_length=255,blank=True); operation_reference=models.CharField(max_length=255,null=True,blank=True); app=models.CharField(max_length=80,blank=True,default="",db_index=True); created_at=models.DateTimeField(default=timezone.now)

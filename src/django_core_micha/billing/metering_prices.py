@@ -20,8 +20,7 @@ def _rate(value):
 
 
 def pin_tariff(model):
-    table = ai_prices.get_price_table()
-    row = table.get(model) if isinstance(table, dict) else None
+    row = ai_prices.get_price_row(model)
     try:
         if (not isinstance(row, dict) or "unit" in row or "price_per_audio_second" in row
                 or "input" not in row or "output" not in row):
@@ -48,6 +47,7 @@ def pin_tariff(model):
             version = hashlib.sha256(canonical.encode()).hexdigest()[:16]
         if not isinstance(version, str) or not version or len(version) > 80:
             raise ValueError
+        rates["price_basis"] = ai_prices.get_price_basis(row)
         return {"tariff_version": version, "source_currency": currency, "rates": rates}
     except (ValueError, TypeError, InvalidOperation, KeyError) as exc:
         raise UnpricedRoute("unpriced_route") from exc

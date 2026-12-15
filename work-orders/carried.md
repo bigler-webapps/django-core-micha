@@ -49,6 +49,8 @@ Accepted findings of a closing review pass that were deliberately not fixed. One
 | 2026-12-15 | DCM-BILL-22 | tests/test_payment_delivery_team.py | Add negative tests for extraordinary cancellation, requested dates and inactive team contracts. | defect |
 | 2026-12-15 | DCM-BILL-22 | team_grants.py | A refund locking the term before the package could conflict with an access-time installment foreign-key check. The real-path race did not reproduce a deadlock. Investigate package-first ordering across both transactions. | defect |
 | 2026-12-15 | DCM-BILL-22 | tests/test_postgres_billing_locks.py | Simultaneous starts cover both serial outcomes but cannot guarantee a particular lock interleaving. A separate deterministic regression check would need to observe real lock acquisition without manufacturing a wait cycle. | defect |
+| 2026-12-15 | DCM-BILL-25 | `src/django_core_micha/billing/services.py` (`record_ai_call` replay check) | Replaying an existing reference after a central tariff refresh ignores the whole cost difference, so a changed `extra_cost_usd_micros` (execution surcharge) is accepted and the old amount kept; the surcharge needs its own validation independent of the token price, with a test that combines a refresh and a changed surcharge. Callers are trusted server code and the replay-after-refresh corner is narrow. | defect |
+| 2026-12-15 | DCM-BILL-25 | `src/django_core_micha/billing/services.py` (`record_ai_call` replay check) | The replay tolerance applies only when both the stored and the new basis are central; a retry after a model is added to or removed from the central snapshot (central to built-in or the reverse) still raises `ai_cost_reference_reused` for identical usage. | defect |
 
 ## Resolved
 

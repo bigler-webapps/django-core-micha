@@ -428,7 +428,7 @@ async def _summarize_if_needed(chat, user, message, turn=None):
                     app=getattr(settings, "DCM_BILLING_APP", ""), purpose="summary",
                     reference=summary_reference).first)()
             cost_usd_micros = (cost_record.cost_usd_micros if cost_record and cost_record.cost_usd_micros is not None
-                               else price_usage(configured.model if family_choice else configured["model"],
+                               else await sync_to_async(price_usage)(configured.model if family_choice else configured["model"],
                                                 **{key: usage[key] for key in ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")}))
         usage["cost_usd_micros"] = cost_usd_micros
         usage["context_tokens"] = usage["input_tokens"] + usage["cache_read_tokens"] + usage["cache_write_tokens"]
