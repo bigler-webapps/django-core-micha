@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "wo": "DCM-BILL-23",
+  "environment": {
+    "mode": "local-stack",
+    "base_url": "http://127.0.0.1:8000",
+    "scope": "backend"
+  },
+  "actors": {},
+  "criteria": [
+    {
+      "id": "DCM-BILL-23-T1",
+      "type": "T",
+      "scope": "backend",
+      "select": [
+        "src/django_core_micha/billing/tests/test_ai_metering_duration.py",
+        "src/django_core_micha/billing/tests/test_metering_prices.py"
+      ]
+    },
+    {
+      "id": "DCM-BILL-23-T2",
+      "type": "T",
+      "scope": "backend",
+      "select": [
+        "src/django_core_micha/billing/tests/test_ai_metering_flow.py",
+        "src/django_core_micha/billing/tests/test_ai_metering_fx_and_tariffs.py",
+        "src/django_core_micha/billing/tests/test_ai_metering_compatibility.py"
+      ]
+    }
+  ]
+}
