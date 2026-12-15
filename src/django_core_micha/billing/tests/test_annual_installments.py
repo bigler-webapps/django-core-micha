@@ -113,3 +113,73 @@ def test_existing_legacy_lump_sum_is_not_supplemented(annual):
     assert issue_due_installments(sub, dt(2024, 3, 31), plan=plan()) == []
     assert not AnnualInstallment.objects.exists()
     assert list(TokenEntry.objects.filter(kind="grant").values_list("amount", flat=True)) == [240]
+
+
+@pytest.fixture
+def team_term(django_user_model):
+    from uuid import uuid4
+    from django_core_micha.billing.installment_schedule import boundary
+    from django_core_micha.billing.models import CheckoutAttempt, TeamPackage, TeamPaidTerm, TeamSubscriptionClaim
+
+    owner = django_user_model.objects.create_user(username="team-installments")
+    start = dt(2024, 1, 31)
+    attempt = CheckoutAttempt.objects.create(reference="team-installments", user=owner,
+        app="sample", plan_key="team_5", context="team_subscription")
+    package = TeamPackage.objects.create(owner=owner, plan_key="team_5", seats=5,
+        starts_at=start, ends_at=boundary(start, 12), stripe_ref="team-installments")
+    claim = TeamSubscriptionClaim.objects.create(app="sample", environment="test", team=uuid4())
+    return TeamPaidTerm.objects.create(claim=claim, checkout_attempt=attempt, package=package,
+        settlement_reference="team-payment", starts_at=start, ends_at=boundary(start, 12),
+        interval="year", monthly_allowance=10000)
+
+
+def test_team_annual_catchup_and_command_are_idempotent(team_term):
+    from django.core.management import call_command
+    from django_core_micha.billing.models import TeamTermInstallment
+    from django_core_micha.billing.team_grants import grant_due
+
+    grant_due(team_term, dt(2024, 1, 31))
+    call_command("billing_issue_installments", now=dt(2024, 5, 1).isoformat())
+    call_command("billing_issue_installments", now=dt(2024, 5, 1).isoformat())
+    rows = list(TeamTermInstallment.objects.order_by("index"))
+    assert [row.status for row in rows] == ["granted", "missed", "missed", "granted"]
+    assert rows[1].due_at == dt(2024, 2, 29)
+    assert rows[3].grant.expires_at == dt(2024, 5, 31)
+    assert all(row.grant.account.team_package == team_term.package for row in rows if row.grant)
+    assert grant_due(team_term, dt(2024, 5, 1)) == []
+
+
+def test_team_scheduler_catches_up_after_entire_term(team_term):
+    from django.core.management import call_command
+    call_command("billing_issue_installments", now=dt(2025, 2, 1).isoformat())
+    call_command("billing_issue_installments", now=dt(2025, 2, 1).isoformat())
+    assert list(team_term.installments.order_by("index").values_list("status", flat=True)) == ["missed"] * 12
+    assert not TokenEntry.objects.exists()
+
+
+def test_team_month_and_renewal_keep_separate_grants(team_term):
+    from django_core_micha.billing.installment_schedule import boundary
+    from django_core_micha.billing.models import TeamPaidTerm, TeamTermInstallment
+    from django_core_micha.billing.team_grants import grant_due
+
+    team_term.interval = "month"
+    team_term.ends_at = boundary(team_term.starts_at, 1)
+    team_term.save(update_fields=("interval", "ends_at"))
+    grant_due(team_term, team_term.starts_at)
+    renewal = TeamPaidTerm.objects.create(claim=team_term.claim, checkout_attempt=team_term.checkout_attempt,
+        package=team_term.package, settlement_reference="renewal", starts_at=team_term.ends_at,
+        ends_at=boundary(team_term.ends_at, 1), interval="month", monthly_allowance=10000)
+    grant_due(renewal, renewal.starts_at)
+    assert grant_due(team_term, renewal.starts_at) == []
+    assert list(TeamTermInstallment.objects.order_by("term_id").values_list("index", flat=True)) == [0, 0]
+    assert TokenEntry.objects.filter(kind="grant").count() == 2
+
+
+def test_team_ended_term_does_not_issue_future_grants(team_term):
+    from django_core_micha.billing.team_grants import grant_due
+
+    grant_due(team_term, team_term.starts_at)
+    team_term.ended_at = dt(2024, 2, 15)
+    team_term.save(update_fields=("ended_at",))
+    assert grant_due(team_term, dt(2024, 3, 31)) == []
+    assert team_term.installments.count() == 1

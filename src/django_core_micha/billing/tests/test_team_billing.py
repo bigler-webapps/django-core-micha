@@ -278,3 +278,28 @@ def test_early_renewal_waits_for_boundary_and_keeps_hold(purchases, monkeypatch)
     settled = settle_ai_reservation(original_payer(hold), "job", input_tokens=2, output_tokens=0)
     assert settled.reservation.team_term == 1
     assert token_balance(package) == 79 and team_preview(owner, ctx)["member_remaining_chf"] == "0.02"
+
+
+def test_recurring_team_context_fails_closed_and_hides_pending_payer(settings, django_user_model):
+    from django_core_micha.billing.models import TeamSubscriptionClaim
+    from django_core_micha.billing.team_contracts import team_state, verified_context
+
+    payer = django_user_model.objects.create_user(username="team-context-payer")
+    other = django_user_model.objects.create_user(username="team-context-other")
+    settings.DCM_BILLING_APP = "sample"
+    settings.BCO_PAYMENTS_ENVIRONMENT = "test"
+    context = TeamContext("sample", TEAM, payer.pk, True, authority=True, can_purchase=True, environment="test")
+    settings.DCM_BILLING_TEAM_CONTEXT = lambda request: context
+    request = RequestFactory().get("/me/?team_subscriptions=1")
+    request.user = payer
+    assert verified_context(request) == context
+    assert team_state(request, context) == {"team_uuid": str(TEAM), "can_purchase": True, "pending": False, "contract": None}
+    attempt = CheckoutAttempt.objects.create(reference="pending-team", user=other, app="sample", plan_key="team_5",
+        context="default", idempotency_key="pending-team-key", stripe_price_id="price", team_uuid=TEAM, team_environment="test")
+    TeamSubscriptionClaim.objects.create(app="sample", environment="test", team=TEAM, pending_attempt=attempt)
+    assert team_state(request, context) == {"team_uuid": str(TEAM), "can_purchase": False, "pending": True, "contract": None}
+    for invalid in (replace(context, active_member=False), replace(context, authority=False),
+                    replace(context, can_purchase=False), replace(context, ambiguous=True),
+                    replace(context, environment="production"), replace(context, member_id=other.pk)):
+        settings.DCM_BILLING_TEAM_CONTEXT = lambda request, value=invalid: value
+        assert verified_context(request) is None

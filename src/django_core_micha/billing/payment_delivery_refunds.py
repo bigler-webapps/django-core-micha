@@ -60,6 +60,12 @@ def apply_confirmed_refund(delivery):
     if (payment.term_start != parse_datetime(payload["term_start"]) or
             payment.term_end != parse_datetime(payload["term_end"])):
         return "payment_binding"
+    team_term = None
+    if contract.kind == "team_subscription":
+        from .team_reversals import locked_payment_term
+        team_term = locked_payment_term(payment)
+        if not team_term:
+            return "payment_binding"
     if delivery.kind == "withdrawal_confirmed" and not contract.purchase_id:
         return "payment_binding"
     pending = Refund.objects.select_for_update().filter(payment=payment,
@@ -98,12 +104,19 @@ def apply_confirmed_refund(delivery):
         declaration.effective_at = occurred
         declaration.save(update_fields=("central_withdrawal", "status", "effective_at"))
     is_withdrawal = delivery.kind == "withdrawal_confirmed" or matches
-    if is_withdrawal:
+    if is_withdrawal and not team_term:
         complete_withdrawal(contract.purchase_id, now=occurred, refund_cents=amount,
             refund_id=payload.get("refund_id") or "", provider_cancel=False)
         contract.status = "withdrawn"
         contract.save(update_fields=("status", "updated_at"))
     if is_withdrawal or payment.refunded_cents >= payment.amount_paid_cents:
+        if team_term:
+            from .team_reversals import reverse_team_term
+            later = reverse_team_term(team_term, payment, occurred)
+            if not later and contract.status not in ("ended", "withdrawn"):
+                contract.status = "withdrawn" if is_withdrawal else "ended"
+                contract.save(update_fields=("status", "updated_at"))
+            return ""
         _reverse_payment_grants(payment)
         end_refunded_payment(payment, occurred)
         if not is_withdrawal and payment.refunded_cents >= payment.amount_paid_cents:

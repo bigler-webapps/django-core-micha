@@ -43,6 +43,11 @@ Accepted findings of a closing review pass that were deliberately not fixed. One
 | 2026-12-14 | DCM-CHAT-39 | test_group_chat_summary.py | Exercise chat rebinding inside the final CLI authorization callback for a derived call. Rebinding before dispatch and revocation inside the regular CLI callback are covered separately. | defect |
 | 2026-12-14 | DCM-CHAT-39 | test_policy_operator_route_v2.py | Pin rejection of disabled and ineligible CLI source configuration separately. | defect |
 | 2026-12-15 | DCM-CHAT-44 | group_authority.py | Local Operator attestation is Boolean. A withdrawal denies access while in force, but after reinstatement an old selector can match again if policy and rule revisions did not change. A durable local attestation revision would distinguish these grants. | defect |
+| 2026-12-15 | DCM-BILL-22 | team_billing.py | A delayed scheduler can delay monthly team credit until its next run. Cover access-time catch-up. | defect |
+| 2026-12-15 | DCM-BILL-22 | billing_issue_installments.py | Historical terms are revisited every run. Bound the scan and measure query cost. | defect |
+| 2026-12-15 | DCM-BILL-22 | docs/design/billing.md | Document existing 403 team_purchase_required for non-team checkout in team context. | defect |
+| 2026-12-15 | DCM-BILL-22 | team_contracts.py | A verified non-paying administrator cannot see the subscription dates or cancellation state. Keep payer references and operations private. | defect |
+| 2026-12-15 | DCM-BILL-22 | tests/test_payment_delivery_team.py | Add negative tests for extraordinary cancellation, requested dates and inactive team contracts. | defect |
 
 ## Resolved
 

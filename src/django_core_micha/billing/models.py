@@ -474,3 +474,52 @@ class BillingRuleSnapshot(models.Model):
             models.UniqueConstraint(fields=("app", "scope_type", "scope_key"), name="dcm_bill_rule_scope_unique"),
             models.CheckConstraint(condition=Q(revision__gt=0), name="dcm_bill_rule_revision_positive"),
         ]
+
+class TeamSubscriptionClaim(models.Model):
+    app = models.CharField(max_length=80)
+    environment = models.CharField(max_length=80)
+    team = models.UUIDField()
+    pending_attempt = models.OneToOneField(CheckoutAttempt, null=True, blank=True, on_delete=models.PROTECT, related_name="team_subscription_claim")
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=("app", "environment", "team"), name="dcm_team_claim_identity_uq"),
+            models.CheckConstraint(condition=~Q(app="") & ~Q(environment=""), name="dcm_team_claim_nonempty"),
+        ]
+
+
+class TeamPaidTerm(models.Model):
+    claim = models.ForeignKey(TeamSubscriptionClaim, on_delete=models.PROTECT, related_name="paid_terms")
+    checkout_attempt = models.ForeignKey(CheckoutAttempt, on_delete=models.PROTECT, related_name="team_paid_terms")
+    package = models.ForeignKey(TeamPackage, on_delete=models.PROTECT, related_name="paid_terms")
+    settlement_reference = models.CharField(max_length=255, unique=True)
+    starts_at = models.DateTimeField()
+    ends_at = models.DateTimeField()
+    interval = models.CharField(max_length=5, choices=[("month", "month"), ("year", "year")])
+    monthly_allowance = models.PositiveBigIntegerField()
+    ended_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=("claim", "starts_at"), name="dcm_team_term_start_uq"),
+            models.CheckConstraint(condition=Q(ends_at__gt=models.F("starts_at")), name="dcm_team_term_dates_valid"),
+            models.CheckConstraint(condition=Q(monthly_allowance__gt=0), name="dcm_team_term_allowance_pos"),
+            models.CheckConstraint(condition=Q(interval__in=("month", "year")), name="dcm_team_term_interval_valid"),
+            models.CheckConstraint(condition=~Q(settlement_reference=""), name="dcm_team_term_settlement_nonempty"),
+        ]
+
+
+class TeamTermInstallment(models.Model):
+    term = models.ForeignKey(TeamPaidTerm, on_delete=models.PROTECT, related_name="installments")
+    index = models.PositiveSmallIntegerField()
+    due_at = models.DateTimeField()
+    expires_at = models.DateTimeField()
+    amount = models.PositiveBigIntegerField()
+    status = models.CharField(max_length=8, choices=[(x, x) for x in ("granted", "missed", "ended")])
+    grant = models.ForeignKey(TokenEntry, null=True, blank=True, on_delete=models.PROTECT)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=("term", "index"), name="dcm_team_installment_uq"),
+            models.CheckConstraint(condition=Q(index__lt=12) & Q(amount__gt=0) & Q(expires_at__gt=models.F("due_at")), name="dcm_team_installment_valid"),
+        ]

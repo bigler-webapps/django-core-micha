@@ -359,7 +359,29 @@ An app can opt into published offers with `catalogue: published` in `billing.yam
 
 An app opts in with `app: <app-key>`, `catalogue: published`, and `token_rates` in its YAML; legacy `currency` and `plans` cannot be combined with this mode. Deliver snapshots with `accept_validated_catalogue_snapshot(app=..., scope=..., revision=..., content=...)`. Each scope (`offers` for subscriptions, `packages` for team and token packages) has a positive externally supplied revision and content shaped as `{"offers": [...]}`. An offer has `key`, `kind`, `name`, `tax_code`, and `prices`; optional `available` is boolean. Subscription prices use `month` and/or `year`; team and token packages use `once`. Team packages also specify `seats`, `term_months` and optionally `token_allowance`; token packages specify `tokens`. Subscriptions may specify `token_allowance` for the monthly term and must specify `monthly_allowance` for an annual term. Each price map contains positive integer minor units under `chf` and optionally an independently fixed `eur`. Missing EUR is unavailable; no conversion or zero-price fallback occurs. Quantities do not depend on currency.
 
+Recurring team offers use a distinct `team_subscription` kind in `offers`, with positive integer `seats` and explicit positive integer `monthly_allowance`, and `month` and/or `year` prices. They have neither `term_months` nor a one-off `token_allowance`. The existing `team_package` stays in `packages` with its one-time terms. The app-facing `/billing/me` plan list includes recurring team offers only when the reader opts in with `team_subscriptions=1`; each projected term includes `interval`, `seats`, `credit_per_month`, `prices` and `offer_revision`. The allowance is the same explicit monthly amount for either term, never a division of the annual price or grant. For example, `team_5` revision 7 can specify five seats, `monthly_allowance: 10000`, monthly CHF 12000 / EUR 11000 and annual CHF 120000 / EUR 110000 (minor units). Its annual CHF reference uses the existing SHA-256 derivation over UTF-8 `maana|team_5|year|chf|7|120000`.
+
 The latest accepted revision is retained independently per app and scope. An identical replay is idempotent; lower revisions and conflicting equal revisions are rejected. No missing revision is minted locally. BCO owns the restore procedure and must preserve and redeliver the latest accepted values across a staging restore.
+
+### Recurring team API (DCM-BILL-22)
+
+Authenticated GET `me/?team_subscriptions=1` requests the extended representation. Only a server-verified team context can return top-level `team_subscription` and recurring entries in `plans`. The host supplies the team display name (for example Team Nord). The query flag grants no rights. Require current membership, administration and purchase permission for checkout. Recheck app, environment, team and binding on every operation. Missing fields mean unavailable.
+
+Synthetic eligible state for maana (other response fields omitted)
+
+```json
+{"team_subscription":{"team_uuid":"11111111-1111-4111-8111-111111111111","can_purchase":true,"pending":false,"contract":null},"plans":[{"kind":"team_subscription","key":"team_5","name":"Team 5","interval":"year","seats":5,"credit_per_month":10000,"prices":{"chf":120000,"eur":110000},"offer_revision":7}]}
+```
+
+POST `checkout/` with the existing idempotency key and `{"plan_key":"team_5","term":"year","currency":"chf","offer_revision":7,"team_uuid":"11111111-1111-4111-8111-111111111111"}`. The UUID is a required match against the trusted context. Pending means `pending:true`, `can_purchase:false` and no new sale.
+
+Synthetic paid state for the authorized payer
+
+```json
+{"team_subscription":{"team_uuid":"11111111-1111-4111-8111-111111111111","can_purchase":false,"pending":false,"contract":{"reference":"demo_team_5","plan_key":"team_5","interval":"year","currency":"chf","amount_cents":120000,"seats":5,"credit_per_month":10000,"current_period_start":"2026-01-31T00:00:00Z","current_period_end":"2027-01-31T00:00:00Z","renews":true,"cancel_at_period_end":false,"can_portal":true,"can_cancel":true}}}
+```
+
+POST `portal/` with `{"contract_reference":"demo_team_5"}` returns `{"url":"https://example.invalid/portal"}`. After confirmation POST `contracts/demo_team_5/cancel/` with `{"cancellation_type":"ordinary"}`, then refresh. Scheduled cancellation changes `renews` and `can_cancel` to false and `cancel_at_period_end` to true. The same period end becomes the effective end. Monthly grants continue until then. Only the verified payer in the matching team can use these operations. Another account receives no payer reference or management rights.
 
 Accepted catalogue snapshots create immutable identities per revision, offer, term and currency, with the opaque reference stored in `PublishedPriceIdentity.price_ref`. Published checkout requires `plan_key`, `term`, `currency` and integer `offer_revision`, and binds the identity to the BCO request. Invalid or missing revision returns `invalid_offer_revision`; an older revision returns `stale_offer_revision`; unavailable currency returns `currency_unavailable`; an unknown offer or term returns `unknown_offer`. A missing or mismatched identity returns `published_price_unavailable`. A current paid personal subscription returns `personal_subscription_active`. BCO validates the payment and DCM validates its delivery against the accepted identity and original snapshot. Published sales are ignored on the Stripe webhook path and fulfilled only from BCO deliveries.
 

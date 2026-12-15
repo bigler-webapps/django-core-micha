@@ -4,7 +4,7 @@ from uuid import UUID
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
-from django.db.models import Sum
+from django.db.models import Q, Sum
 from django.utils import timezone
 
 from .metering import (OPEN, TOKEN_PICO, MeteringError, _credits, _fingerprint, _holds,
@@ -22,6 +22,8 @@ class TeamContext:
     revision: int | None = None
     authority: bool = False
     ambiguous: bool = False
+    can_purchase: bool = False
+    environment: str | None = None
 
 
 def check_actor(actor, context, *, administer=False):
@@ -99,6 +101,15 @@ def bound_package(actor, context, *, administer=False):
 
 def _access(actor, context):
     package, binding = bound_package(actor, context)
+    now = timezone.now()
+    term = package.paid_terms.filter(starts_at__lte=now, ends_at__gt=now).filter(
+        Q(ended_at__isnull=True) | Q(ended_at__gt=now)).order_by("-starts_at").first()
+    if term and package.term_start != term.starts_at:
+        from .models import PaymentDelivery
+        delivery = PaymentDelivery.objects.get(contract_ref=package.stripe_ref,
+            kind="payment_confirmed", payload__payment_ref=term.settlement_reference, status="applied")
+        package.term_start, package.term_revision = term.starts_at, delivery.sequence
+        package.save(update_fields=["term_start", "term_revision"])
     if not TeamSeat.objects.select_for_update().filter(package=package, user=actor, active=True).first():
         raise MeteringError("team_seat_required")
     account = _locked(package)
@@ -128,6 +139,28 @@ def apply_paid_term(attempt, delivery, plan, start, end):
     if plan.token_allowance:
         grant_tokens(package, plan.token_allowance, expires_at=end,
                      reference=term_reference(delivery.contract_ref, start), purpose=f"plan:{plan.key}")
+
+
+def apply_recurring_paid_term(attempt, delivery, plan, start, end, now):
+    """Record a confirmed term against its original team and isolated package."""
+    from .team_grants import grant_due
+    from .team_terms import TeamClaimConflict, record_team_paid_term
+    package, _ = TeamPackage.objects.select_for_update().get_or_create(
+        stripe_ref=delivery.contract_ref, defaults={"owner": attempt.user, "plan_key": plan.key,
+        "seats": plan.seats, "starts_at": start, "ends_at": end, "purchase_attempt": attempt})
+    if (package.purchase_attempt_id != attempt.pk or package.owner_id != attempt.user_id
+            or package.plan_key != plan.key or package.seats != plan.seats):
+        raise TeamClaimConflict("team_purchase_mismatch")
+    term = record_team_paid_term(attempt, package=package,
+        settlement_reference=delivery.payload["payment_ref"], starts_at=start, ends_at=end,
+        interval=plan.interval, monthly_allowance=plan.token_allowance)
+    package.ends_at = max(package.ends_at, end)
+    fields = ["ends_at"]
+    if start <= now and (package.term_start is None or package.term_start <= start):
+        package.term_start, package.term_revision = start, delivery.sequence
+        fields += ["term_start", "term_revision"]
+    package.save(update_fields=fields)
+    grant_due(term, now=now)
 
 
 def _remaining(actor, package, binding, account):

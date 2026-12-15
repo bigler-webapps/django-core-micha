@@ -42,18 +42,19 @@ def _new_attempt_reference(locale):
     token = secrets.token_urlsafe(24)
     return f"v1-{locale}-{token}" if locale is not None else token
 
-def _plans():
+def _plans(*, team_subscriptions=False):
     config=load_billing_config()
     by_key={p.key:p for p in config.plans}
     result=[]
     for p in config.plans:
-        if p.kind == "continuation" or not p.available: continue
+        if p.kind == "continuation" or not p.available or (p.kind == "team_subscription" and not team_subscriptions): continue
         row={"key":p.key,"kind":p.kind,"name":p.name,"amount_cents":p.amount_cents,"token_allowance":p.token_allowance}
         for k in ("interval","term_months","seats","tokens","member_limit"):
             v=getattr(p,k)
             if v is not None: row[k]=v
         if getattr(p,"prices",None) is not None:  # published offer: explicit per-currency prices, bound revision, cadence
             row["prices"]=dict(p.prices); row["offer_revision"]=p.offer_revision
+            if p.kind == "team_subscription": row["credit_per_month"]=p.token_allowance
             if p.cadence=="monthly_installments": row.update(cadence=p.cadence,payment_interval="year",credit_interval="month",credit_per_month=p.token_allowance)
         follow=by_key.get(getattr(p,"continuation",None) or "")
         if follow is not None:
@@ -78,7 +79,10 @@ def _grant_origin(entry):
 def me(request):
     if not request.user.is_authenticated: return JsonResponse({"detail":"authentication_required"},status=401)
     resolver = getattr(settings, "DCM_BILLING_TEAM_CONTEXT", None)
-    if resolver:
+    extended = request.GET.get("team_subscriptions") == "1"
+    from .team_contracts import verified_context, team_state
+    verified = verified_context(request) if extended else None
+    if resolver and not extended:
         context = resolver(request)
         if context is not None:
             from .team_billing import team_preview
@@ -114,7 +118,9 @@ def me(request):
         team={"plan_key":owned.plan_key,"plan_name":plans.get(owned.plan_key,""),"ends_at":owned.ends_at.isoformat(),"seats_total":owned.seats,"seats_used":len(holders),"seat_holders":[{"user_id":x.user_id,"name":x.user.get_full_name() or "","email":x.user.email} for x in holders]}
     from .contracts import contract_summary
     chosen_contract=Contract.objects.filter(user=request.user,app=getattr(settings,"DCM_BILLING_APP",""),stripe_object_id=chosen.stripe_subscription_id).first() if chosen else None
-    result={"access":{"status":s.status,"source":s.source,"ends_at":s.ends_at.isoformat() if s.ends_at else None},"tokens":{"balance":token_balance(request.user),"grants":grants,"pool":pool},"plans":_plans(),"subscription":subscription,"team":team}
+    result={"access":{"status":s.status,"source":s.source,"ends_at":s.ends_at.isoformat() if s.ends_at else None},"tokens":{"balance":token_balance(request.user),"grants":grants,"pool":pool},"plans":_plans(team_subscriptions=True) if verified is not None else _plans(),"subscription":subscription,"team":team}
+    if verified is not None:
+        result["team_subscription"] = team_state(request, verified)
     if getattr(settings, "DCM_BILLING_PLAN_FEATURES", None):
         from .effective import resolve_effective_billing
         effective = resolve_effective_billing(app=getattr(settings, "DCM_BILLING_APP", ""), user=request.user)
@@ -195,10 +201,24 @@ def _published_checkout(request,cfg,data,locale):
         # The default context depends on the accepted offer kind.
         candidate=next((p for p in cfg.plans if p.key==data.get("plan_key") and p.interval==data.get("term")),None)
         retry_context=context or ("published_personal" if candidate and candidate.kind=="subscription" else "default")
-        retry_ref=retry_price_for_personal(cfg,data,request.user,locale,retry_context,idem)
+        resolver = getattr(settings, "DCM_BILLING_TEAM_CONTEXT", None)
+        team = resolver(request) if resolver else None
+        retry_ref=retry_price_for_personal(cfg,data,request.user,locale,retry_context,idem,
+                                           team_context=team)
         plan,price=resolve_published_checkout(cfg,data,retry_price_ref=retry_ref)
         if plan.kind == "object_subscription":
             return JsonResponse({"detail":"unknown_plan"},status=400)
+        if team is not None and plan.kind not in ("team_package", "team_subscription"):
+            return JsonResponse({"detail": "team_purchase_required"}, status=403)
+        if plan.kind == "team_subscription":
+            from uuid import UUID
+            from .team_billing import TeamContext
+            try:
+                requested_team = UUID(data.get("team_uuid"))
+            except (TypeError, ValueError, AttributeError):
+                return JsonResponse({"detail":"team_uuid_required"},status=400)
+            if not isinstance(team, TeamContext) or requested_team != team.team:
+                return JsonResponse({"detail":"team_mismatch"},status=403)
         if context is not None:
             contexts,_=load_checkout_contexts()
             if not isinstance(context,str) or context not in contexts:
@@ -208,10 +228,6 @@ def _published_checkout(request,cfg,data,locale):
         else:
             context="published_personal" if plan.kind == "subscription" else "default"
             idem=None
-        resolver = getattr(settings, "DCM_BILLING_TEAM_CONTEXT", None)
-        team = resolver(request) if resolver else None
-        if team is not None and plan.kind != "team_package":
-            return JsonResponse({"detail": "team_purchase_required"}, status=403)
         attempt=personal_checkout(cfg,plan,price,request.user,locale,context=context,idempotency_key=idem,
                                   team_context=team)
         return JsonResponse(_checkout_body(attempt.stripe_checkout_url,attempt if data.get("context") is not None else None))
@@ -338,6 +354,9 @@ def portal(request):
             return JsonResponse({"detail":"contract_reference_required"},status=400)
         contract=Contract.objects.filter(app=getattr(settings,"DCM_BILLING_APP",""),reference=data["contract_reference"]).first()
         if not contract or contract.user_id != request.user.pk:
+            return JsonResponse({"detail":"forbidden"},status=403)
+        from .team_contracts import may_manage
+        if not may_manage(request, contract):
             return JsonResponse({"detail":"forbidden"},status=403)
         if contract.published_price_id:
             from .central_payments import CentralPaymentClient, CentralRefused, CentralUnavailable
@@ -522,14 +541,19 @@ def contracts_list(request):
     if not _contract_config_enabled(): return JsonResponse({"code":"not_found"},status=404)
     if not request.user.is_authenticated: return JsonResponse({"detail":"authentication_required"},status=401)
     from .contracts import contract_summary
-    rows=Contract.objects.filter(user=request.user,app=getattr(settings,"DCM_BILLING_APP","" )).order_by("-started_at","-pk")
+    rows=Contract.objects.filter(user=request.user,app=getattr(settings,"DCM_BILLING_APP","" )).exclude(kind="team_subscription").order_by("-started_at","-pk")
     response=JsonResponse({"contracts":[contract_summary(c) for c in rows]}); response["Cache-Control"]="no-store"
     return response
 
 
 def _own_contract(request,reference):
     from django.shortcuts import get_object_or_404
-    return get_object_or_404(Contract.objects.select_related("purchase","user"),reference=reference,user=request.user,app=getattr(settings,"DCM_BILLING_APP",""))
+    contract = get_object_or_404(Contract.objects.select_related("purchase","user"),reference=reference,user=request.user,app=getattr(settings,"DCM_BILLING_APP",""))
+    from .team_contracts import may_manage
+    from django.http import Http404
+    if not may_manage(request, contract):
+        raise Http404
+    return contract
 
 
 @csrf_protect
@@ -553,6 +577,8 @@ def contract_cancel(request,reference):
     reason=data.get("reason",""); message=data.get("message","")
     if not isinstance(reason,str) or len(reason)>2000 or (cancellation_type=="extraordinary" and not reason.strip()): return JsonResponse({"code":"invalid_reason"},status=400)
     if not isinstance(message,str) or len(message)>2000: return JsonResponse({"code":"invalid_message"},status=400)
+    if contract.kind == "team_subscription" and (cancellation_type != "ordinary" or requested_date is not None or contract.status != "active"):
+        return JsonResponse({"code":"cancellation_unavailable"},status=400)
     if contract.published_price_id and cancellation_type == "ordinary":
         from .central_payments import CentralPaymentClient, CentralRefused, CentralUnavailable
         try:

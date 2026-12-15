@@ -150,3 +150,125 @@ def test_uncertain_retry_after_new_catalogue_revision(catalogue, settings, monke
     assert post(user, **changes)[0] == 200
     assert fake.calls[0][2] == fake.calls[1][2]
     assert CheckoutAttempt.objects.count() == 1
+
+
+def test_recurring_team_checkout_claims_and_payload(catalogue, settings, monkeypatch, django_user_model):
+    from dataclasses import replace
+    from uuid import uuid4
+    from django_core_micha.billing.offer_catalogue import accept_validated_catalogue_snapshot
+    from django_core_micha.billing.team_billing import TeamContext
+    from django_core_micha.billing.published_prices import price_reference
+
+    fake = install(monkeypatch, settings)
+    offer = {"key": "team_5", "kind": "team_subscription", "name": "Team 5", "tax_code": "tx",
+             "seats": 5, "monthly_allowance": 10000, "prices": {
+                 "month": {"chf": 12000, "eur": 11000}, "year": {"chf": 120000, "eur": 110000}}}
+    accept_validated_catalogue_snapshot(app="sample", scope="offers", revision=7, content={"offers": [offer]})
+    user = django_user_model.objects.create_user(username="team-payer")
+    rival = django_user_model.objects.create_user(username="team-rival")
+    team = uuid4()
+    context = TeamContext("sample", team, user.pk, True, authority=True, can_purchase=True, environment="test")
+    settings.DCM_BILLING_TEAM_CONTEXT = lambda request: context
+    selection = dict(plan_key="team_5", term="year", currency="chf", offer_revision=7, team_uuid=str(team))
+    assert post(user, **{k: v for k, v in selection.items() if k != "team_uuid"})[0] == 400
+    assert post(user, **dict(selection, team_uuid=str(uuid4())))[0] == 403
+    for invalid in (None, replace(context, active_member=False), replace(context, authority=False),
+                    replace(context, ambiguous=True), replace(context, app="other"),
+                    replace(context, can_purchase=False), replace(context, environment="staging"),
+                    replace(context, package_id=123, revision=1), replace(context, revision=1)):
+        settings.DCM_BILLING_TEAM_CONTEXT = lambda request, value=invalid: value
+        assert post(user, **selection)[0] == 403
+    assert not fake.calls
+    settings.DCM_BILLING_TEAM_CONTEXT = lambda request: context
+    assert post(user, **dict(selection, currency="usd"))[0] == 400
+    assert not fake.calls
+    assert post(user, **selection)[0] == 200
+    body = fake.calls[0][2]
+    assert body["beneficiary"] == {"type": "team", "id": str(team)}
+    assert body["payer_ref"] == str(user.pk)
+    assert body["price_ref"] == price_reference("sample", "team_5", "year", "chf", 7, 120000)
+    assert post(user, **selection)[0] == 200 and len(fake.calls) == 1
+    settings.DCM_BILLING_TEAM_CONTEXT = lambda request: replace(context, member_id=rival.pk)
+    assert post(rival, **selection)[0] == 409 and len(fake.calls) == 1
+    other = uuid4()
+    settings.DCM_BILLING_TEAM_CONTEXT = lambda request: replace(context, team=other)
+    assert post(user, **dict(selection, team_uuid=str(other), term="month", currency="eur"))[0] == 200
+    assert len(fake.calls) == 2
+
+
+def test_team_uncertain_retry_and_definitive_refusal(catalogue, settings, monkeypatch, django_user_model):
+    from uuid import uuid4
+    from django_core_micha.billing.offer_catalogue import accept_validated_catalogue_snapshot
+    from django_core_micha.billing.team_billing import TeamContext
+
+    fake = install(monkeypatch, settings)
+    offer = {"key": "team_5", "kind": "team_subscription", "name": "Team", "tax_code": "tx",
+             "seats": 5, "monthly_allowance": 10000, "prices": {"month": {"chf": 12000}}}
+    accept_validated_catalogue_snapshot(app="sample", scope="offers", revision=7, content={"offers": [offer]})
+    user = django_user_model.objects.create_user(username="team-uncertain")
+    rival = django_user_model.objects.create_user(username="team-retry-rival")
+    team = uuid4()
+    settings.DCM_BILLING_TEAM_CONTEXT = lambda request: TeamContext(
+        "sample", team, request.user.pk, True, authority=True, can_purchase=True, environment="test")
+    selection = dict(plan_key="team_5", term="month", currency="chf", offer_revision=7, team_uuid=str(team))
+    def uncertain(*args):
+        fake(*args)
+        raise TimeoutError()
+    monkeypatch.setattr(central_payments, "_transport", uncertain)
+    assert post(user, **selection)[0] == 502
+    assert post(rival, **selection)[0] == 409
+    assert len(fake.calls) == 1
+    monkeypatch.setattr(central_payments, "_transport", fake)
+    assert post(user, **selection)[0] == 200
+    assert fake.calls[0][2] == fake.calls[1][2]
+    assert len(fake.sessions) == 1
+
+    other = uuid4()
+    settings.DCM_BILLING_TEAM_CONTEXT = lambda request: TeamContext(
+        "sample", other, request.user.pk, True, authority=True, can_purchase=True, environment="test")
+    selection["team_uuid"] = str(other)
+    monkeypatch.setattr(central_payments, "_transport", lambda *args: (422, {"code": "declined"}))
+    assert post(user, **selection) == (422, {"detail": "declined"})
+    monkeypatch.setattr(central_payments, "_transport", fake)
+    assert post(rival, **selection)[0] == 200
+
+
+@pytest.mark.django_db(transaction=True)
+def test_competing_team_payers_are_serialized(catalogue, settings, monkeypatch, django_user_model):
+    from uuid import uuid4
+    from django_core_micha.billing.offer_catalogue import accept_validated_catalogue_snapshot
+    from django_core_micha.billing.team_billing import TeamContext
+
+    if connection.vendor != "postgresql":
+        pytest.skip("requires PostgreSQL row locking")
+    fake = install(monkeypatch, settings)
+    offer = {"key": "team_5", "kind": "team_subscription", "name": "Team", "tax_code": "tx",
+             "seats": 5, "monthly_allowance": 10000, "prices": {"year": {"chf": 120000}}}
+    accept_validated_catalogue_snapshot(app="sample", scope="offers", revision=7, content={"offers": [offer]})
+    users = [django_user_model.objects.create_user(username=f"team-race-{i}") for i in range(2)]
+    team = uuid4()
+    settings.DCM_BILLING_TEAM_CONTEXT = lambda request: TeamContext(
+        "sample", team, request.user.pk, True, authority=True, can_purchase=True, environment="test")
+    selection = dict(plan_key="team_5", term="year", currency="chf", offer_revision=7, team_uuid=str(team))
+    def run(user):
+        close_old_connections()
+        try:
+            return post(user, **selection)[0]
+        finally:
+            close_old_connections()
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(run, users))
+    assert sorted(results) == [200, 409]
+    assert len(fake.calls) == len(fake.sessions) == 1
+
+
+@pytest.mark.parametrize("selection", [{}, {"plan_key": "tokens", "term": "once"}])
+def test_team_context_refuses_non_team_checkout(catalogue, settings, monkeypatch, django_user_model, selection):
+    from uuid import uuid4
+    from django_core_micha.billing.team_billing import TeamContext
+    fake = install(monkeypatch, settings)
+    user = django_user_model.objects.create_user(username="team-refusal")
+    settings.DCM_BILLING_TEAM_CONTEXT = lambda request: TeamContext(
+        "sample", uuid4(), user.pk, True, authority=True, can_purchase=True, environment="test")
+    assert post(user, **selection) == (403, {"detail": "team_purchase_required"})
+    assert not fake.calls

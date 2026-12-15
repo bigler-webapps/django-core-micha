@@ -6,6 +6,8 @@ from django.test import override_settings
 
 from django_core_micha.billing.config import load_billing_config
 from django_core_micha.billing.offer_catalogue import accept_validated_catalogue_snapshot, validate_offer_snapshot
+from django_core_micha.billing.published_prices import price_reference
+from django_core_micha.billing.views import _plans
 
 pytestmark = pytest.mark.django_db
 
@@ -16,6 +18,56 @@ def offer(**changes):
               "prices": {"month": {"chf": 1000, "eur": 900}, "year": {"chf": 10000, "eur": 8500}}}
     result.update(changes)
     return result
+
+
+def team_offer():
+    return {"key": "team_5", "kind": "team_subscription", "name": "Team 5", "tax_code": "tx",
+            "seats": 5, "monthly_allowance": 10000,
+            "prices": {"month": {"chf": 12000, "eur": 11000},
+                       "year": {"chf": 120000, "eur": 110000}}}
+
+
+def test_recurring_team_publication_and_projection(tmp_path):
+    from django_core_micha.billing.models import PublishedPriceIdentity
+    from hashlib import sha256
+
+    with write_config(tmp_path):
+        snapshot, _ = accept_validated_catalogue_snapshot(app="sample", scope="offers", revision=7,
+                                                          content={"offers": [team_offer()]})
+        month, year = load_billing_config().plans
+        assert [(p.kind, p.interval, p.seats, p.token_allowance, p.offer_revision) for p in (month, year)] == [
+            ("team_subscription", "month", 5, 10000, 7), ("team_subscription", "year", 5, 10000, 7)]
+        assert _plans() == []
+        rows = _plans(team_subscriptions=True)
+        assert [(r["interval"], r["credit_per_month"], r["prices"]) for r in rows] == [
+            ("month", 10000, {"chf": 12000, "eur": 11000}),
+            ("year", 10000, {"chf": 120000, "eur": 110000})]
+        assert PublishedPriceIdentity.objects.filter(catalogue=snapshot).count() == 4
+    expected = "dcmp_" + sha256(b"maana|team_5|year|chf|7|120000").hexdigest()[:40]
+    assert price_reference("maana", "team_5", "year", "chf", 7, 120000) == expected
+
+
+@pytest.mark.parametrize("change", [
+    {"seats": 0}, {"monthly_allowance": 0}, {"monthly_allowance": None},
+    {"token_allowance": 10000}, {"term_months": 12},
+    {"prices": {"once": {"chf": 12000}}}, {"prices": {"month": {"eur": 11000}}},
+])
+def test_recurring_team_rejects_invalid_or_ambiguous_contract(change):
+    with pytest.raises(ValueError):
+        validate_offer_snapshot({"offers": [dict(team_offer(), **change)]}, "offers", 7)
+
+
+def test_recurring_team_requires_explicit_monthly_allowance_and_offers_scope():
+    item = team_offer()
+    del item["monthly_allowance"]
+    with pytest.raises(ValueError):
+        validate_offer_snapshot({"offers": [item]}, "offers", 7)
+    with pytest.raises(ValueError):
+        validate_offer_snapshot({"offers": [team_offer()]}, "packages", 7)
+    item = team_offer()
+    item["prices"] = {"month": {"chf": 12000}}
+    plan, = validate_offer_snapshot({"offers": [item]}, "offers", 7)
+    assert plan.token_allowance == 10000 and plan.prices == {"chf": 12000}
 
 
 def write_config(tmp_path, **extra):

@@ -9,6 +9,7 @@ from django_core_micha.billing.models import (AnnualInstallment, Contract, Contr
 from django_core_micha.billing.payment_delivery import apply_delivery
 from django_core_micha.billing.tests.central_fakes import catalogue, identity_for
 from django_core_micha.billing.tests.test_payment_delivery import sale
+from django_core_micha.billing.tests.test_payment_delivery_team import recurring_team_sale
 
 pytestmark = pytest.mark.django_db
 
@@ -161,3 +162,48 @@ def test_full_refund_of_an_earlier_term_keeps_the_current_term(sale):
     sub = Subscription.objects.get()
     assert sub.status == "active" and sub.ended_at is None
     assert Contract.objects.get().status != "ended"
+
+
+@pytest.mark.parametrize("kind", ["refund_confirmed", "withdrawal_confirmed"])
+def test_recurring_team_reversal_after_renewal_is_term_scoped(recurring_team_sale, monkeypatch, kind):
+    from django_core_micha.billing.installment_schedule import boundary
+    from django_core_micha.billing.models import TeamPaidTerm, TeamTermInstallment
+    from django_core_micha.billing.team_grants import grant_due
+
+    _, _, first = recurring_team_sale("month")
+    assert apply_delivery(first) == "applied"
+    start = datetime.fromisoformat(first["term_end"])
+    monkeypatch.setattr("django_core_micha.billing.payment_delivery.timezone.now", lambda: start)
+    renewal = {**first, "delivery_id": "team-renewal", "sequence": 2,
+        "payment_ref": "team-renewal-payment", "term_start": start.isoformat(),
+        "term_end": boundary(datetime.fromisoformat(first["term_start"]), 2).isoformat(), "occurred_at": start.isoformat()}
+    assert apply_delivery(renewal) == "applied"
+    partial = confirmed(first, 100, seq=3)
+    assert apply_delivery(partial) == "applied"
+    old, current = list(TeamPaidTerm.objects.order_by("starts_at"))
+    assert old.ended_at is None
+    reversal = confirmed(first, first["amount_paid_minor"] - 100, seq=4, kind=kind)
+    assert apply_delivery(reversal) == "applied"
+    assert apply_delivery(reversal) == "duplicate"
+    old.refresh_from_db()
+    current.refresh_from_db()
+    assert old.ended_at is not None and current.ended_at is None
+    assert TeamTermInstallment.objects.get(term=old).grant.remaining == 0
+    assert TeamTermInstallment.objects.get(term=current).grant.remaining == 10000
+    assert grant_due(old, now=start) == []
+    assert Contract.objects.get().status == "active"
+    assert current.package.ends_at == current.ends_at
+
+
+def test_recurring_annual_full_refund_stops_grants(recurring_team_sale):
+    from django_core_micha.billing.models import TeamPaidTerm
+    from django_core_micha.billing.team_grants import grant_due
+
+    _, _, payload = recurring_team_sale("year")
+    assert apply_delivery(payload) == "applied"
+    refund = confirmed(payload, payload["amount_paid_minor"])
+    assert apply_delivery(refund) == "applied"
+    term = TeamPaidTerm.objects.get()
+    assert term.ended_at is not None
+    assert grant_due(term, now=datetime.fromisoformat(payload["term_start"]) + timedelta(days=40)) == []
+    assert not TokenEntry.objects.filter(kind="grant", remaining__gt=0).exists()

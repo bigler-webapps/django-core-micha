@@ -2,6 +2,10 @@
 
 ## A. Envelope
 
+### Operator decisions
+
+Retain the checkout draft. One High completion assignment for checkout 1b is authorized to verify competing payers for one team UUID, definitive refusal, uncertain outcomes and safe resumption without duplicate payment. No further retry after BLOCKED.
+
 ### Restore replay clarification (2026-12-15)
 
 The existing Orchestrator may directly correct the blocked replay case. When only the delivery status has rolled back to pending, confirm an exact match to the already recorded payment, team, contract and paid term without granting a second credit. Inconsistent or incomplete evidence must not authorize another grant. Preserve ordering and isolate subsequent valid events. Verify the matching and conflicting cases with independent review and the original T1 and T2 gates.
@@ -102,10 +106,33 @@ Use orchestrate-codex for the approved scope, independent review, security and p
 
 ## Gate record
 
+2026-12-15 — Operator approved direct correction of exact team payment replay by the existing Orchestrator and independent review including security on the clarified Envelope (BCO coordination 01a27611-4c49-7390-baa4-22ba243ca1c5, direct reply accepting points 1, 3 and 4, point 1 only here).
+
+2026-12-15 — Operator approved retaining the draft and exactly one High checkout completion assignment (BCO coordination 01a27611-4c49-7390-baa4-22ba243ca1c5, reply call_c951d0974d0a43f7a2a92fb0a5fc71da).
+
 Gate #1 approved by the operator 2026-12-15 (BCO coordination chat 01a27611-4c49-7390-baa4-22ba243ca1c5, reply to call_8d30b7d0d0b849048aa07900d677d740). Implement DCM-BILL-22 at 293e1ce, UCM-BILL-14 at 84e3331 with prototype 441ab49, and the BCO-AI-6 amendment at 965190d in parallel using the same synthetic contract. Only the previously approved single High retry applies to BCO-AI-6 part 1c. No release, app pin, live payment, activation or promotion.
 
 2026-12-15 — Operator requested preparation of recurring team subscriptions with monthly credits in the BCO coordination chat 01a27611-4c49-7390-baa4-22ba243ca1c5 (call_63b10c61e760481ea11920f9b68baa5b). Gate #1 pending.
 
 ## Completion
 
-No implementation or acceptance evidence yet.
+
+<!-- acceptance:begin -->
+Acceptance (local-stack, ; derived cause: none)
+
+| ID | Type | Status | Run time | Evidence | Reason |
+|---|---|---|---|---|---|
+| DCM-BILL-22-T1 | T | pass | 2026-12-15 08:51 | .claude/scratch/acceptance-DCM-BILL-22 @446e3b8+17fcc9f5; scope backend, 54 tests, batched x2; shared batch wall 39.23s; reported test time 36.16s; files/classes: src.django_core_micha.billing.tests.test_annual_installments 0.86s, src.django_core_micha.billing.tests.test_billing_migrations 7.08s, src.django_core_micha.billing.tests.test_central_checkout_attempts 3.12s, src.django_core_micha.billing.tests.test_offer_catalogue 7.50s, src.django_core_micha.billing.tests.test_payment_delivery_refunds 3.89s, src.django_core_micha.billing.tests.test_payment_delivery_team 8.38s, src.django_core_micha.billing.tests.test_postgres_billing_locks 2.03s, src.django_core_micha.billing.tests.test_team_billing 3.31s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup |  |
+| DCM-BILL-22-T2 | T | pass | 2026-12-15 08:51 | .claude/scratch/acceptance-DCM-BILL-22 @446e3b8+17fcc9f5; scope backend, 87 tests, batched x2; shared batch wall 39.23s; reported test time 36.16s; files/classes: src.django_core_micha.billing.tests.test_annual_installments 0.86s, src.django_core_micha.billing.tests.test_billing_migrations 7.08s, src.django_core_micha.billing.tests.test_central_checkout_attempts 3.12s, src.django_core_micha.billing.tests.test_offer_catalogue 7.50s, src.django_core_micha.billing.tests.test_payment_delivery_refunds 3.89s, src.django_core_micha.billing.tests.test_payment_delivery_team 8.38s, src.django_core_micha.billing.tests.test_postgres_billing_locks 2.03s, src.django_core_micha.billing.tests.test_team_billing 3.31s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup |  |
+<!-- acceptance:end -->
+Part B: accurate.
+
+After assignment 1 reported BLOCKED, the Orchestrator prematurely split the work and dispatched checkout 1b before clarification. That draft also reported BLOCKED on incomplete T1 evidence. The approved single High completion succeeded. RAN: codex/gpt-6.1-terra medium for 1, 1a, 2a, 1b, 2b, 2c, 3a, 3b and 3c. High for checkout completion and both fix_blocker assignments. No fallback. The parent restored the default _plans call for legacy readers and documented the API.
+
+Independent review codex/gpt-6.1-terra · lenses: requirements, engineering, tests, sec_review. Round 1 raised 9, accepted 8, worst blocker (early renewal limits), one duplicate. Round 2 raised 6, accepted 6. Restored legacy checkout refusal and added endpoint, renewal and recovery evidence. Two scheduler defects in carried.md. Delta engineering and sec_review raised one documentation finding (existing 403 restored, recorded in carried.md). Delta ledger ingestion looked for r2-delta instead of r2-patch-delta. Both full rounds recorded.
+
+The closing fix worker stopped on the restored pending receipt (810/811 on the earlier tree). The operator-approved Envelope clarification at 446e3b8 authorized the Orchestrator as author and independent round 3. No new implementer. Exact payment, account, team, contract and original term evidence now repairs only the receipt. Conflicts remain rejected. Historical receipts preserve later renewals, termination and sequence processing.
+
+Round 3 codex/gpt-6.1-terra · lenses: requirements, engineering, tests, sec_review · 4 raised · 4 accepted · worst accepted: blocker. Fixed historical receipt recovery. Three non-blocking findings recorded in carried.md, including the already tracked historical scheduler scan, for five unique open findings overall. Delta 1 engineering and sec_review found one defect, fixed to avoid delaying the next valid event. Delta 2 clean. Delta 3 clean after the BCO integration check for monthly team renewals from January 31 through February 28/29 to March 31, including expiry, reordered events and replay. Other product timing unchanged. Delta 4 clean after the test-only positional argument separator for generated withdrawal references starting with a dash. Dispatcher selected codex/gpt-6-luna high effort (level low) for both final delta roles. Verified delta attempt 4 against the current diff. Full-round quality ingestion succeeded. Delta ingestion looked for r3-delta instead of r3-patch-delta-a4. Collected results retained in .claude/scratch/review-DCM-BILL-22-r3-patch-delta-a4.
+
+tests.py affected set 820/820 green (807 at 446e3b8+ee18baa6 plus all 13 withdrawal resubmission tests at 446e3b8+11d00749). The earlier transient change4 failure was recorded in flakes.jsonl. Final acceptance T1 54 and T2 87 passed. No release, pin, app execution or live payment.

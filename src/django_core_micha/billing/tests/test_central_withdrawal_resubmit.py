@@ -29,7 +29,7 @@ def test_resubmit_preserves_declaration_and_uses_new_key(sale, monkeypatch, djan
                  "used_cents": purchase.amount_paid_cents - 1}
     import json
     with django_capture_on_commit_callbacks(execute=True):
-        call_command("billing_resubmit_withdrawal", declaration.reference, json.dumps(corrected))
+        call_command("billing_resubmit_withdrawal", "--", declaration.reference, json.dumps(corrected))
     declaration.refresh_from_db()
     data = declaration.central_withdrawal
     assert declaration.received_at == now
@@ -45,7 +45,7 @@ def test_resubmit_preserves_declaration_and_uses_new_key(sale, monkeypatch, djan
     declaration.refresh_from_db()
     assert declaration.central_withdrawal["state"] == "requested"
     with pytest.raises(CommandError, match="withdrawal_not_refused"):
-        call_command("billing_resubmit_withdrawal", declaration.reference, json.dumps(corrected))
+        call_command("billing_resubmit_withdrawal", "--", declaration.reference, json.dumps(corrected))
 
 
 @pytest.mark.parametrize("resubmit", [False, True])
@@ -60,7 +60,7 @@ def test_confirmation_stops_resending(sale, monkeypatch, django_capture_on_commi
     if resubmit:
         import json
         with django_capture_on_commit_callbacks(execute=True):
-            call_command("billing_resubmit_withdrawal", declaration.reference, json.dumps(declaration.central_withdrawal["calculation"]))
+            call_command("billing_resubmit_withdrawal", "--", declaration.reference, json.dumps(declaration.central_withdrawal["calculation"]))
     delivery = confirmed(payload, calc.refund_cents, kind=kind)
     if kind == "refund_confirmed":
         declaration.refresh_from_db()
@@ -86,7 +86,7 @@ def test_refund_requires_reference_and_matches_earlier_calculation(sale, monkeyp
     key = declaration.central_withdrawal["idempotency_key"]
     corrected = {**declaration.central_withdrawal["calculation"], "refund_cents": 1, "used_cents": purchase.amount_paid_cents - 1}
     with django_capture_on_commit_callbacks(execute=True):
-        call_command("billing_resubmit_withdrawal", declaration.reference, json.dumps(corrected))
+        call_command("billing_resubmit_withdrawal", "--", declaration.reference, json.dumps(corrected))
     unrelated = confirmed(payload, 1, seq=2)
     assert apply_delivery(unrelated) == "applied"
     declaration.refresh_from_db()
@@ -125,6 +125,6 @@ def test_invalid_correction_is_not_sent(sale, monkeypatch, django_capture_on_com
     declaration = Declaration.objects.get()
     before = declaration.central_withdrawal
     with pytest.raises(CommandError, match="invalid_calculation"):
-        call_command("billing_resubmit_withdrawal", declaration.reference, json.dumps({**before["calculation"], **change}))
+        call_command("billing_resubmit_withdrawal", "--", declaration.reference, json.dumps({**before["calculation"], **change}))
     declaration.refresh_from_db()
     assert declaration.central_withdrawal == before and transport.call_count == 1
