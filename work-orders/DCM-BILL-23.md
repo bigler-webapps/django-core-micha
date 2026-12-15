@@ -109,3 +109,26 @@ Run `work-orders/DCM-BILL-23.acceptance.json` (T rows through `tests.py --repo d
 Gate #1 approved by the operator 2026-12-15 (BCO Expertenchat: "Gate 1 gegeben", together with "Bitte selbstständig durchgehen"). It covers DCM-BILL-23, BCO-AI-14 and MAANA-AI-12 as committed. Handover order: DCM-BILL-23 and BCO-AI-14 now; MAANA-AI-12 after DCM-BILL-23 is published and MAANA-AI-8 has landed. Release, major version and promotion gates stay in effect.
 
 ## Completion
+
+**Landing 1 (code), version 3.77.0, 2026-12-15.** Tier 3 · implementer codex/gpt-6.1-sol (L3, effort high) · two fix dispatches codex/gpt-6.1-sol (L2, effort medium).
+
+Built as specified, with these shapes (the commit message and `docs/design/billing.md` "Duration-priced workloads" carry the integration detail):
+
+- Price row `{"unit": "audio_second", "price_per_audio_second", "currency", "version"}`; `pin_duration_tariff` for duration rows, `pin_tariff` and `price_usage` refuse them (`unpriced_route` / `unit_mismatch`), the duration pin refuses token rows.
+- `reserve_ai_duration(owner, reference=, purpose=, model=, max_audio_seconds=, ...)` and `settle_ai_duration(owner, reference, audio_seconds=, provider_audio_seconds=None)`. The token calls keep signatures and results; they share the reserve and settle cores. `settle_ai_reservation` on a duration reservation and the reverse raise `ai_unit_mismatch` before any ledger effect.
+- Seconds are `int`, `Decimal` or numeric `str` (no float, bool, negative or NaN), canonicalised and bounded (at most 13 integer digits, 9 fractional digits after stripping trailing zeros, 30 significant digits) before any formatting. Idempotency fingerprint covers unit and measured seconds only; the provider duration is stored in `AISettlement.usage` as observation and never changes `actual_pico`/`charged_pico`.
+- Additive migration `billing 0022_ai_cost_duration`: `AICostRecord.unit` (default `token`) and `AICostRecord.audio_seconds` (DecimalField 16/3). `record_ai_call(..., audio_seconds=)` records a duration workload (token counts 0, `settlement_status` not_required, USD micros only for an explicit USD duration row, `extra_cost_usd_micros` preserved).
+- Reports (operator overview and cost report): additive `audio_seconds` totals and `by_purpose` (purpose, unit, calls, audio_seconds, cost). A `by_model` entry carries `audio_seconds` only when the group holds duration records and `unit` only when it holds nothing else, so token-only output keeps its key set. `reserve_team_cost` is untouched (non-goal).
+
+Review (Tier 3, requirements, engineering, tests, sec_review, all codex/gpt-6.1-sol, fresh instances, no fallback):
+
+- Round 1: 3 raised, 3 accepted (defects): reports lacked the purpose axis; duration `record_ai_call` dropped `extra_cost_usd_micros`; unbounded Decimal exponent in the seconds normaliser (memory). Fixed in one L2 dispatch.
+- Round 2 (closing): 5 reported, 4 distinct (one field-overflow finding by two lenses), all accepted defects, no blocker: `audio_seconds` 11 integer digits against 13 accepted; `"1.0000000000"` refused while `1` accepted; two test gaps (sub-millisecond precision, mixed token/duration model group in reports). sec_review: no findings in either round. All fixed in one L2 dispatch after the closing pass, no further review (fixes of findings). Findings are deduplicated totals: 7 raised, 7 accepted, worst accepted: defect, carried 0.
+- The full-scope run after round 2 also found one red existing test (`test_operator_endpoints.py`, exact `by_model` key set): the reports now omit duration keys for token-only groups; the test file is unchanged and green.
+
+Tests (the repo's venv first on PATH, `tests.py --repo django-core-micha --scope backend --wo DCM-BILL-23 --full shared-core`, a justified whole-scope run for a shared-core and money change): 3898 tests, 0 failures, 0 errors, 3 skipped, exit 0, tree `3dbfb48+c00c2ed7`; includes T1 (`test_ai_metering_duration.py`, `test_metering_prices.py`) and T2 (the three existing token metering files, unmodified), and `test_billing_migrations.py`. The gate summary reads INCOMPLETE only because the first, mis-selected attempt wrote five artefact units named like `.py::src.django_core_micha.billing.tests.test_ai_metering_duration` into the gate file (no test with that name exists; the real node ids of those five files are all green in the same list). No hand edit of the gate file.
+
+Part B: accurate (line anchors of `metering.py`/`metering_settlement.py` were as listed; the migration name is `0022_ai_cost_duration`).
+pre-existing red: none found.
+
+Release and publish evidence: see the section below, added after the workflow run.

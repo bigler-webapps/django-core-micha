@@ -1,5 +1,5 @@
 """Shared provider token pricing in USD per million tokens."""
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal, ROUND_HALF_UP, localcontext
 
 from django.conf import settings
 
@@ -47,6 +47,8 @@ def price_usage(model, *, input_tokens, output_tokens, cache_read_tokens=0, cach
     """Price normalized usage and return rounded integer micro-USD."""
     table = get_price_table()
     row = table.get(model) if isinstance(table, dict) else None
+    if isinstance(row, dict) and ("unit" in row or "price_per_audio_second" in row):
+        raise ValueError("unit_mismatch")
     if not isinstance(row, dict):
         rates = _legacy_rates(model, provider_cache_rates=provider_cache_rates)
     else:
@@ -67,3 +69,18 @@ def price_usage(model, *, input_tokens, output_tokens, cache_read_tokens=0, cach
     amount = (int(input_tokens or 0) * input_rate + int(output_tokens or 0) * output_rate
               + int(cache_read_tokens or 0) * read_rate + int(cache_write_tokens or 0) * write_rate)
     return int((amount / Decimal(1_000_000) * Decimal(1_000_000)).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+
+
+def price_audio_usage(model, audio_seconds):
+    """Return USD micros only for an explicitly priced USD duration route."""
+    from .billing.metering_prices import UnpricedRoute, exact_duration_amount, pin_duration_tariff
+    try:
+        tariff = pin_duration_tariff(model)
+        if tariff["source_currency"] != "USD":
+            return None
+        amount = exact_duration_amount(tariff["rates"], audio_seconds=audio_seconds)
+        with localcontext() as context:
+            context.prec = max(80, len(amount.as_tuple().digits) + abs(amount.as_tuple().exponent) + 20)
+            return int((amount * Decimal(1_000_000)).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+    except (UnpricedRoute, ValueError):
+        return None

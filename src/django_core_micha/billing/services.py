@@ -205,18 +205,30 @@ def settle_ai_usage(record_id):
         row.save(update_fields=("settlement_status",))
     return True
 
-def record_ai_call(*,user,provider,model,input_tokens=0,output_tokens=0,cache_tokens=0,cache_read_tokens=0,cache_write_tokens=0,purpose,reference="",extra_cost_usd_micros=0,source_id="",usage_reported=True,provider_cache_rates=False):
+def record_ai_call(*,user,provider,model,input_tokens=0,output_tokens=0,cache_tokens=0,cache_read_tokens=0,cache_write_tokens=0,purpose,reference="",extra_cost_usd_micros=0,source_id="",usage_reported=True,provider_cache_rates=False,audio_seconds=None):
     try:
-        read_tokens = int(cache_read_tokens or 0) + (int(cache_tokens or 0) if not cache_read_tokens and not cache_write_tokens else 0)
-        write_tokens = int(cache_write_tokens or 0)
-        normalized_input = max(0,int(input_tokens)) if usage_reported else 0
-        normalized_output = max(0,int(output_tokens)) if usage_reported else 0
-        read_tokens = max(0, read_tokens) if usage_reported else 0
-        write_tokens = max(0, write_tokens) if usage_reported else 0
+        duration = audio_seconds is not None
+        seconds = None
+        if duration:
+            from .metering_prices import normalize_audio_seconds
+            seconds = Decimal(normalize_audio_seconds(audio_seconds)).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
+            normalized_input = normalized_output = read_tokens = write_tokens = 0
+        else:
+            read_tokens = int(cache_read_tokens or 0) + (int(cache_tokens or 0) if not cache_read_tokens and not cache_write_tokens else 0)
+            write_tokens = int(cache_write_tokens or 0)
+            normalized_input = max(0,int(input_tokens)) if usage_reported else 0
+            normalized_output = max(0,int(output_tokens)) if usage_reported else 0
+            read_tokens = max(0, read_tokens) if usage_reported else 0
+            write_tokens = max(0, write_tokens) if usage_reported else 0
         status = "reported" if usage_reported else "unresolved"
         extra_micros = max(0, int(extra_cost_usd_micros or 0))
         micros = extra_micros or None
-        if usage_reported:
+        if duration:
+            from django_core_micha.ai_prices import price_audio_usage
+            duration_micros = price_audio_usage(model, audio_seconds)
+            if duration_micros is not None:
+                micros = duration_micros + extra_micros
+        elif usage_reported:
             from django_core_micha.ai_prices import price_usage
             micros = price_usage(model, input_tokens=normalized_input, output_tokens=normalized_output,
                                  cache_read_tokens=read_tokens, cache_write_tokens=write_tokens,
@@ -226,20 +238,21 @@ def record_ai_call(*,user,provider,model,input_tokens=0,output_tokens=0,cache_to
                 if (source_config(source_id) or {}).get("billing_source") == "subscription":
                     micros = extra_micros
         values = {"user":user,"provider":provider,"model":model,"source_id":str(source_id or "")[:192],
+            "unit":"audio_second" if duration else "token","audio_seconds":seconds,
             "input_tokens":normalized_input,"output_tokens":normalized_output,"cache_tokens":read_tokens+write_tokens,
             "cache_read_tokens":read_tokens,"cache_write_tokens":write_tokens,
             "cost_usd_micros":max(0,micros) if micros is not None else None,"usage_status":status,
             "reference":reference,"purpose":purpose}
-        needs_settlement = bool(user is not None and source_id)
+        needs_settlement = bool(not duration and user is not None and source_id)
         with transaction.atomic():
             app = getattr(settings,"DCM_BILLING_APP","")
             if reference:
                 row, created = AICostRecord.objects.get_or_create(app=app,purpose=purpose,operation_reference=reference,
                     defaults={**values, "settlement_status": "pending" if needs_settlement else "not_required"})
                 if not created and row.usage_status == "unresolved" and usage_reported:
-                    identity = (row.user_id, row.provider, row.model, row.source_id)
+                    identity = (row.user_id, row.provider, row.model, row.source_id, row.unit)
                     updated_identity = (values["user"].pk if values["user"] is not None else None,
-                        values["provider"], values["model"], values["source_id"])
+                        values["provider"], values["model"], values["source_id"], values["unit"])
                     if identity != updated_identity:
                         raise ValueError("ai_cost_reference_route_changed")
                     for key,value in values.items(): setattr(row,key,value)

@@ -185,9 +185,14 @@ def cost_report(request):
     app=getattr(settings,"DCM_BILLING_APP","")
     rows=AICostRecord.objects.filter(app=app,created_at__gte=start,created_at__lt=end)
     debit=TokenEntry.objects.filter(kind="debit",app=app,created_at__gte=start,created_at__lt=end).aggregate(v=Sum("amount"))["v"] or 0
-    agg=rows.aggregate(calls=Count("id"),cost=Sum("cost_usd_micros"),inp=Sum("input_tokens"),out=Sum("output_tokens"),cache=Sum("cache_tokens"))
-    by=[{"provider":r["provider"],"model":r["model"],"calls":r["calls"],"cost_usd_micros":r["cost"] or 0} for r in rows.values("provider","model").annotate(calls=Count("id"),cost=Sum("cost_usd_micros")).order_by("provider","model")]
-    return JsonResponse({"app":getattr(settings,"DCM_BILLING_APP",""),"month":month,"calls":agg["calls"] or 0,"ai_cost_usd_micros":agg["cost"] or 0,"input_tokens":agg["inp"] or 0,"output_tokens":agg["out"] or 0,"cache_tokens":agg["cache"] or 0,"tokens_debited":-debit,"by_model":by})
+    agg=rows.aggregate(calls=Count("id"),cost=Sum("cost_usd_micros"),inp=Sum("input_tokens"),out=Sum("output_tokens"),cache=Sum("cache_tokens"),seconds=Sum("audio_seconds"))
+    by=[{"provider":r["provider"],"model":r["model"],"calls":r["calls"],"cost_usd_micros":r["cost"] or 0,
+        **({"audio_seconds":str(r["seconds"] or 0)} if r["duration"] else {}), **({"unit":"audio_second"} if r["duration"] == r["calls"] else {})}
+        for r in rows.values("provider","model").annotate(calls=Count("id"),cost=Sum("cost_usd_micros"),seconds=Sum("audio_seconds"),duration=Count("id",filter=Q(unit="audio_second"))).order_by("provider","model")]
+    by_purpose=[{"purpose":r["purpose"],"unit":r["unit"],"calls":r["calls"],
+        "audio_seconds":str(r["seconds"] or 0),"cost_usd_micros":r["cost"] or 0}
+        for r in rows.values("purpose","unit").annotate(calls=Count("id"),seconds=Sum("audio_seconds"),cost=Sum("cost_usd_micros")).order_by("purpose","unit")]
+    return JsonResponse({"app":getattr(settings,"DCM_BILLING_APP",""),"month":month,"calls":agg["calls"] or 0,"ai_cost_usd_micros":agg["cost"] or 0,"input_tokens":agg["inp"] or 0,"output_tokens":agg["out"] or 0,"cache_tokens":agg["cache"] or 0,"audio_seconds":str(agg["seconds"] or 0),"tokens_debited":-debit,"by_model":by,"by_purpose":by_purpose})
 
 def _published_checkout(request,cfg,data,locale):
     """Create a central checkout from the accepted, server-side offer."""

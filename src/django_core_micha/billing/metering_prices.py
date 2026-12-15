@@ -23,7 +23,8 @@ def pin_tariff(model):
     table = ai_prices.get_price_table()
     row = table.get(model) if isinstance(table, dict) else None
     try:
-        if not isinstance(row, dict) or "input" not in row or "output" not in row:
+        if (not isinstance(row, dict) or "unit" in row or "price_per_audio_second" in row
+                or "input" not in row or "output" not in row):
             raise ValueError
         currency = row.get("currency", "USD")
         if currency not in ("USD", "EUR", "CHF"):
@@ -50,6 +51,69 @@ def pin_tariff(model):
         return {"tariff_version": version, "source_currency": currency, "rates": rates}
     except (ValueError, TypeError, InvalidOperation, KeyError) as exc:
         raise UnpricedRoute("unpriced_route") from exc
+
+
+def pin_duration_tariff(model):
+    table = ai_prices.get_price_table()
+    row = table.get(model) if isinstance(table, dict) else None
+    try:
+        if (not isinstance(row, dict) or row.get("unit") != "audio_second"
+                or any(key in row for key in ("input", "output", "cache_read", "cache_write", "tiers"))):
+            raise ValueError
+        currency = row.get("currency", "USD")
+        if currency not in ("USD", "EUR", "CHF"):
+            raise ValueError
+        rates = {"unit": "audio_second", "audio_second": _rate(row.get("price_per_audio_second"))}
+        version = row.get("version")
+        if version is None:
+            canonical = json.dumps(row, sort_keys=True, separators=(",", ":"), default=str)
+            version = hashlib.sha256(canonical.encode()).hexdigest()[:16]
+        if not isinstance(version, str) or not version or len(version) > 80:
+            raise ValueError
+        return {"tariff_version": version, "source_currency": currency, "rates": rates}
+    except (ValueError, TypeError, InvalidOperation, KeyError) as exc:
+        raise UnpricedRoute("unpriced_route") from exc
+
+
+def normalize_audio_seconds(value):
+    try:
+        if isinstance(value, bool) or not isinstance(value, (int, Decimal, str)):
+            raise ValueError
+        number = Decimal(value)
+        if not number.is_finite() or number < 0:
+            raise ValueError
+        if not number:
+            return "0"
+        parts = number.as_tuple()
+        end = len(parts.digits)
+        while parts.digits[end - 1] == 0:
+            end -= 1
+        exponent = parts.exponent + len(parts.digits) - end
+        number = Decimal((parts.sign, parts.digits[:end], exponent))
+        if number.adjusted() > 12 or end > 30 or exponent < -9:
+            raise ValueError
+        result = format(number, "f")
+        return result.rstrip("0").rstrip(".") if "." in result else result
+    except (ValueError, TypeError, InvalidOperation) as exc:
+        raise ValueError("invalid_usage") from exc
+
+
+def exact_duration_amount(pinned_rates, *, audio_seconds):
+    seconds = normalize_audio_seconds(audio_seconds)
+    rate = pinned_rates["audio_second"]
+    with localcontext() as context:
+        context.prec = max(80, len(str(rate)) + len(seconds) + 20)
+        return Decimal(rate) * Decimal(seconds)
+
+
+def worst_case_duration_amount(pinned_rates, *, max_audio_seconds):
+    try:
+        seconds = normalize_audio_seconds(max_audio_seconds)
+        if Decimal(seconds) <= 0:
+            raise ValueError
+    except ValueError as exc:
+        raise UnpricedRoute("unbounded_cost") from exc
+    return exact_duration_amount(pinned_rates, audio_seconds=seconds)
 
 
 def _applicable(rates, prompt):

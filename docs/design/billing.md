@@ -323,7 +323,7 @@ After settling CHF 0.004 and CHF 0.009 it is:
 Stable errors include `insufficient_tokens`, `unpriced_route`, `unbounded_cost`,
 `fx_quote_stale`, `fx_quote_missing`, `fx_currency_unsupported`,
 `fx_snapshot_invalid`, `fx_conflicting_revision`, `fx_revision_regressed`,
-`ai_reservation_reference_reused`, `ai_usage_conflict`, `reservation_released`,
+`ai_reservation_reference_reused`, `ai_usage_conflict`, `ai_unit_mismatch`, `reservation_released`,
 `reservation_settled`, `unknown_reservation`, `unknown_settlement`,
 `reference_and_purpose_required`, `unsupported_debit_precedence`,
 `reason_required`, `invalid_usage`, `reference_too_long` (reservation
@@ -353,6 +353,70 @@ The following three dictionaries show the same scenario in order: before any hol
 {"currency":"CHF","token_value_chf":"0.01","tokens":2,"fractional_carry_chf":"0.004","open_holds_chf":"0","spendable_chf":"0.016","settled_chf":"0.004","overrun_chf":"0","settlements":1}
 {"currency":"CHF","token_value_chf":"0.01","tokens":2,"fractional_carry_chf":"0.009","open_holds_chf":"0","spendable_chf":"0.011","settled_chf":"0.009","overrun_chf":"0","settlements":2}
 ```
+
+## Duration-priced workloads
+
+Duration routes use the same price table, account, CHF ledger, FX snapshots,
+fractional carry and debit precedence as token routes. For example:
+
+```python
+AI_MODEL_PRICES_USD_PER_MILLION = {
+    "speech": {"unit": "audio_second", "price_per_audio_second": "0.0001",
+               "currency": "CHF", "version": "speech-1"},
+}
+```
+
+Currency is USD by default; USD, EUR and CHF are supported. Version is optional
+and otherwise derived from the row's content. A duration row cannot contain
+token rates or tiers, and a token row cannot contain a duration price or unit.
+The rate must be finite and non-negative; an explicit zero makes a test provider
+free. Missing or invalid routes fail with `unpriced_route`, never a zero fallback.
+`price_usage` refuses duration rows with `ValueError("unit_mismatch")`.
+
+```python
+from django_core_micha.billing.metering import reserve_ai_duration
+from django_core_micha.billing.metering_settlement import settle_ai_duration
+
+hold = reserve_ai_duration(user, reference="transcription:42", purpose="transcription",
+                          model="speech", max_audio_seconds="60")
+result = settle_ai_duration(user, "transcription:42", audio_seconds="42.5",
+                           provider_audio_seconds="43")
+# hold.reserved_pico == 6000000000
+# result.charged_pico == 4250000000
+# result.usage == {"unit": "audio_second", "audio_seconds": "42.5",
+#                  "provider_audio_seconds": "43"}
+```
+
+Seconds accept integers, Decimals or numeric strings, never floats or booleans.
+The bound must be positive (`unbounded_cost`); measured and optional provider
+seconds must be finite and non-negative (`invalid_usage`). Equivalent decimal
+representations have the same identity. Reservation retries keep the pinned
+tariff and FX even after a tariff change. Settlement charges at most the hold
+and available funds, records excess as overrun and releases unused capacity.
+Repeating measured seconds returns the original settlement; changing them fails
+with `ai_usage_conflict`. Provider duration is observational only: it never
+changes the charge or fingerprint, and a different retry observation changes
+nothing. Settling a token hold through the duration call, or vice versa, fails
+with `ai_unit_mismatch` before any ledger effect. Token and duration requests
+cannot reuse one reference (`ai_reservation_reference_reused`).
+
+Release, reversal, expiry reconciliation, account deletion, team context refusal
+and trial-first precedence retain the token rules. Apps own audio measurement
+and the provider adapter; these functions do not call a speech provider.
+
+Additive migration `0022_ai_cost_duration` adds `AICostRecord.unit` (default
+`token`) and nullable `audio_seconds` (14 digits, three decimal places).
+`record_ai_call(..., audio_seconds="42.5", purpose="transcription")` records
+unit `audio_second`, zero token counts and `settlement_status="not_required"`;
+reserve/settle owns the charge. `price_audio_usage(model, audio_seconds)` supplies
+rounded USD micros for valid USD duration rows only; EUR/CHF, invalid, missing
+and token rows leave cost null. Cost-record seconds are stored at millisecond
+precision; metering uses the full measured precision. Cost reports preserve
+existing fields and add summed `audio_seconds` strings at totals and per-model
+entries, with `unit="audio_second"` for groups containing only duration rows.
+The bearer-authenticated `GET /billing/cost-report/` retains its authentication,
+month query and errors; operator overview retains its operator guard. No
+additional request fields are introduced by these report additions.
 
 An app can opt into published offers with `catalogue: published` in `billing.yaml`, replacing the legacy `currency` and `plans` keys. Published snapshots define CHF and optional fixed EUR prices per term; no accepted snapshot means no offers. Deliver snapshots through `accept_validated_catalogue_snapshot`.
 ## Published catalogues and installments

@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.77.0
+
+- Reserve and settle duration-priced AI workloads by audio seconds through the existing CHF ledger, with pinned tariffs, bounded charges and observational provider duration. See [billing design](docs/design/billing.md#duration-priced-workloads).
+- Cost records and reports include audio seconds; apply the additive migrations through billing 0022.
+
 ## 3.76.0
 
 - Apps can opt into managed API chat and completion choices with `DCM_AI_POLICY_GROUP_ONLY` independently of billing activation. The setting defaults to off. Choices expire when the relevant group authority changes. Existing usage limits and purchase permissions still apply.

@@ -9,7 +9,8 @@ from django.db.models import F, Sum
 from django.utils import timezone
 
 from .fx import chf_pico, pin_fx_snapshot
-from .metering_prices import pin_tariff, worst_case_source_amount
+from .metering_prices import (UnpricedRoute, normalize_audio_seconds, pin_duration_tariff,
+    pin_tariff, worst_case_duration_amount, worst_case_source_amount)
 from .models import AIReservation, AISettlement, TokenAccount
 from .services import InsufficientTokens, _account, models_q_expiry
 
@@ -51,17 +52,31 @@ def _existing(account, reference, fingerprint):
 def reserve_ai_cost(owner, *, reference, purpose, model, max_input_tokens, max_output_tokens,
                     source_id="", precedence="expiration_first", now=None, feature=None, paid_plan=None):
     """Hold bounded cost on one locked account; retries retain original price and FX."""
-    from .models import TeamPackage
-    if isinstance(owner, TeamPackage) and (getattr(settings, "DCM_BILLING_TEAM_CONTEXT", None)
-            or TeamPackage.objects.filter(pk=owner.pk, purchase_attempt__isnull=False).exists()):
-        raise MeteringError("team_context_required")
+    _require_team_context(owner)
     return _reserve_cost(owner, reference=reference, purpose=purpose, model=model,
         max_input_tokens=max_input_tokens, max_output_tokens=max_output_tokens, source_id=source_id,
         precedence=precedence, now=now, feature=feature, paid_plan=paid_plan)
 
 
-def _reserve_cost(owner, *, reference, purpose, model, max_input_tokens, max_output_tokens,
-                  source_id="", precedence="expiration_first", now=None, feature=None, paid_plan=None):
+def reserve_ai_duration(owner, *, reference, purpose, model, max_audio_seconds,
+                        source_id="", precedence="expiration_first", now=None, feature=None, paid_plan=None):
+    """Hold a bounded duration workload on the existing account and ledger."""
+    _require_team_context(owner)
+    return _reserve_cost(owner, reference=reference, purpose=purpose, model=model,
+        max_audio_seconds=max_audio_seconds, unit="audio_second", source_id=source_id,
+        precedence=precedence, now=now, feature=feature, paid_plan=paid_plan)
+
+
+def _require_team_context(owner):
+    from .models import TeamPackage
+    if isinstance(owner, TeamPackage) and (getattr(settings, "DCM_BILLING_TEAM_CONTEXT", None)
+            or TeamPackage.objects.filter(pk=owner.pk, purchase_attempt__isnull=False).exists()):
+        raise MeteringError("team_context_required")
+
+
+def _reserve_cost(owner, *, reference, purpose, model, max_input_tokens=None, max_output_tokens=None,
+                  source_id="", precedence="expiration_first", now=None, feature=None, paid_plan=None,
+                  unit="token", max_audio_seconds=None):
     if not reference or not purpose:
         raise MeteringError("reference_and_purpose_required")
     if type(reference) is not str or len(reference) > MAX_REFERENCE_LENGTH:
@@ -69,6 +84,14 @@ def _reserve_cost(owner, *, reference, purpose, model, max_input_tokens, max_out
     if precedence not in ("expiration_first", "trial_first"):
         raise MeteringError("unsupported_debit_precedence")
     identity = [purpose, model, source_id, max_input_tokens, max_output_tokens, precedence]
+    if unit == "audio_second":
+        try:
+            bound = normalize_audio_seconds(max_audio_seconds)
+            if bound == "0":
+                raise ValueError
+        except ValueError as exc:
+            raise UnpricedRoute("unbounded_cost") from exc
+        identity = [purpose, model, source_id, {"unit": "audio_second", "max_audio_seconds": bound}, precedence]
     if feature is not None or paid_plan not in (None, "free"):
         identity += [feature, paid_plan]
     fingerprint = _fingerprint(identity)
@@ -81,9 +104,13 @@ def _reserve_cost(owner, *, reference, purpose, model, max_input_tokens, max_out
         old = _existing(account, reference, fingerprint)
         if old:
             return old
-    tariff = pin_tariff(model)
-    worst = worst_case_source_amount(tariff["rates"], max_input_tokens=max_input_tokens,
-                                     max_output_tokens=max_output_tokens)
+    if unit == "audio_second":
+        tariff = pin_duration_tariff(model)
+        worst = worst_case_duration_amount(tariff["rates"], max_audio_seconds=bound)
+    else:
+        tariff = pin_tariff(model)
+        worst = worst_case_source_amount(tariff["rates"], max_input_tokens=max_input_tokens,
+                                         max_output_tokens=max_output_tokens)
     snapshot = pin_fx_snapshot(tariff["source_currency"], now=now)
     reserved = chf_pico(str(worst), tariff["source_currency"], snapshot.rates if snapshot else None)
     expires = now + timedelta(seconds=getattr(settings, "DCM_BILLING_HOLD_SECONDS", 3600))

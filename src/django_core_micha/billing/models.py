@@ -168,6 +168,8 @@ class StripeEvent(models.Model):
     event_id=models.CharField(max_length=255,unique=True); type=models.CharField(max_length=120); status=models.CharField(max_length=24); received_at=models.DateTimeField(default=timezone.now); processed_at=models.DateTimeField(null=True,blank=True); error_text=models.CharField(max_length=120,blank=True)
 class AICostRecord(models.Model):
     provider=models.CharField(max_length=80); model=models.CharField(max_length=120); user=models.ForeignKey(User,null=True,blank=True,on_delete=models.SET_NULL)
+    unit=models.CharField(max_length=16,default="token")
+    audio_seconds=models.DecimalField(max_digits=16,decimal_places=3,null=True,blank=True)
     source_id=models.CharField(max_length=192,blank=True,default="",db_index=True)
     input_tokens=models.PositiveBigIntegerField(default=0); output_tokens=models.PositiveBigIntegerField(default=0)
     cache_tokens=models.PositiveBigIntegerField(default=0); cache_read_tokens=models.PositiveBigIntegerField(default=0)

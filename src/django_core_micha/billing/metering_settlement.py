@@ -5,7 +5,7 @@ from django.utils import timezone
 
 from .fx import chf_pico
 from .metering import MeteringError, TOKEN_PICO, _credits, _fingerprint, _locked
-from .metering_prices import exact_source_amount
+from .metering_prices import exact_duration_amount, exact_source_amount, normalize_audio_seconds
 from .models import AISettlement, AISettlementReversal, TokenEntry
 from .services import debit_tokens
 
@@ -13,15 +13,29 @@ from .services import debit_tokens
 def settle_ai_reservation(owner, reference, *, input_tokens, output_tokens,
                           cache_read_tokens=0, cache_write_tokens=0, now=None):
     """Settle once at the reserved prices; excess cost is absorbed by the operator."""
-    now = now or timezone.now()
     usage = dict(input_tokens=input_tokens, output_tokens=output_tokens,
                  cache_read_tokens=cache_read_tokens, cache_write_tokens=cache_write_tokens)
-    fingerprint = _fingerprint(usage)
+    return _settle(owner, reference, usage=usage, unit="token", now=now)
+
+
+def settle_ai_duration(owner, reference, *, audio_seconds, provider_audio_seconds=None, now=None):
+    """Charge measured seconds once; provider duration is observational only."""
+    usage = {"unit": "audio_second", "audio_seconds": normalize_audio_seconds(audio_seconds)}
+    if provider_audio_seconds is not None:
+        usage["provider_audio_seconds"] = normalize_audio_seconds(provider_audio_seconds)
+    return _settle(owner, reference, usage=usage, unit="audio_second", now=now)
+
+
+def _settle(owner, reference, *, usage, unit, now):
+    now = now or timezone.now()
+    fingerprint = _fingerprint({key: value for key, value in usage.items() if key != "provider_audio_seconds"})
     with transaction.atomic():
         account = _locked(owner)
         row = account.ai_reservations.select_related("fx_snapshot").filter(reference=reference).first() if account else None
         if not row:
             raise MeteringError("unknown_reservation")
+        if row.pinned_rates.get("unit", "token") != unit:
+            raise MeteringError("ai_unit_mismatch")
         if row.status == "released":
             raise MeteringError("reservation_released")
         if row.status == "settled":
@@ -31,7 +45,8 @@ def settle_ai_reservation(owner, reference, *, input_tokens, output_tokens,
             return settlement
         if TokenEntry.objects.filter(account=account, kind="debit", reference=f"ai:{reference}").exists():
             raise MeteringError("ai_debit_reference_conflict")  # a foreign debit already owns the settlement reference
-        amount = exact_source_amount(row.pinned_rates, **usage)
+        amount = (exact_duration_amount(row.pinned_rates, audio_seconds=usage["audio_seconds"])
+                  if unit == "audio_second" else exact_source_amount(row.pinned_rates, **usage))
         actual = chf_pico(str(amount), row.source_currency, row.fx_snapshot.rates if row.fx_snapshot else None)
         before = account.fractional_carry_pico
         # debit_tokens judges expiry on the wall clock; never plan more than it can take.
