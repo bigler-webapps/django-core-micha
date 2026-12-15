@@ -110,6 +110,15 @@ Gate #1 approved by the operator 2026-12-15 (BCO Expertenchat: "Gate 1 gegeben",
 
 ## Completion
 
+
+<!-- acceptance:begin -->
+Acceptance (local-stack, ; derived cause: none)
+
+| ID | Type | Status | Run time | Evidence | Reason |
+|---|---|---|---|---|---|
+| DCM-BILL-23-T1 | T | pass | 2026-12-15 16:33 | .claude/scratch/acceptance-DCM-BILL-23 @4887cc2+da39a3ee; scope backend, 101 tests, batched x2; shared batch wall 24.74s; reported test time 21.14s; files/classes: src.django_core_micha.billing.tests.test_ai_metering_compatibility 0.34s, src.django_core_micha.billing.tests.test_ai_metering_duration 18.81s, src.django_core_micha.billing.tests.test_ai_metering_flow 1.33s, src.django_core_micha.billing.tests.test_ai_metering_fx_and_tariffs 0.50s, src.django_core_micha.billing.tests.test_metering_prices 0.16s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup |  |
+| DCM-BILL-23-T2 | T | pass | 2026-12-15 16:33 | .claude/scratch/acceptance-DCM-BILL-23 @4887cc2+da39a3ee; scope backend, 9 tests, batched x2; shared batch wall 24.74s; reported test time 21.14s; files/classes: src.django_core_micha.billing.tests.test_ai_metering_compatibility 0.34s, src.django_core_micha.billing.tests.test_ai_metering_duration 18.81s, src.django_core_micha.billing.tests.test_ai_metering_flow 1.33s, src.django_core_micha.billing.tests.test_ai_metering_fx_and_tariffs 0.50s, src.django_core_micha.billing.tests.test_metering_prices 0.16s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup |  |
+<!-- acceptance:end -->
 **Landing 1 (code), version 3.77.0, 2026-12-15.** Tier 3 · implementer codex/gpt-6.1-sol (L3, effort high) · two fix dispatches codex/gpt-6.1-sol (L2, effort medium).
 
 Built as specified, with these shapes (the commit message and `docs/design/billing.md` "Duration-priced workloads" carry the integration detail):
@@ -131,4 +140,12 @@ Tests (the repo's venv first on PATH, `tests.py --repo django-core-micha --scope
 Part B: accurate (line anchors of `metering.py`/`metering_settlement.py` were as listed; the migration name is `0022_ai_cost_duration`).
 pre-existing red: none found.
 
-Release and publish evidence: see the section below, added after the workflow run.
+**Release evidence (for MAANA-AI-12):**
+
+- Landing: code commit `ff4fbbbaa3cacfd5f8fa64a5b250403746b4f610`, register commit `4887cc25d5705d92b08f76faa1b3fd08c8edbfbe`, pushed to `main` (fast-forward).
+- Published version: **django-core-micha 3.77.0** (a minor; no major, no consumer pin set). MAANA-AI-12 pins `django-core-micha==3.77.0` (the next-lower PyPI release was 3.76.0).
+- Workflow: `publish.yml` run 49575296907 on `4887cc2`, success. Steps: decide-to-publish (version increased), install with extras, `pytest -q` in CI against PostgreSQL 18, build, publish to PyPI (all green).
+- PyPI artifact check (JSON API, 2026-12-15): version 3.77.0, `django_core_micha-3.77.0-py3-none-any.whl` (1,223,544 bytes, sha256 `d452b6bbc6082c15ea8fec9aace90e6839bbd7da891963fe76c93011c26f0f7f`, uploaded 15:29:05Z) and `django_core_micha-3.77.0.tar.gz` (1,083,240 bytes, sha256 `9f1473f3da1e52c001754995e9763857b72caa034d78d04232d2484cb3e16f36`); `latest` = 3.77.0; requires Python >=3.10.
+- Clean install: new empty venv, `pip install --no-cache-dir "django-core-micha[billing]==3.77.0"` from PyPI succeeded; `python -I` import check in that venv: dist version 3.77.0, `billing/migrations/0022_ai_cost_duration.py` present in the wheel, `normalize_audio_seconds("1.0000000000") == "1"`, `pin_duration_tariff` and `exact_duration_amount` work, `price_audio_usage("stt", "3600")` = 360000 USD micros for a price of 0.0001 per second. The Simple index lagged a few minutes behind the JSON API right after publishing (known), the first `pip` attempt in that window missed 3.77.0.
+- Consumers: apply the additive migration through billing 0022 (`dcm_billing`). Open follow-ups for the package: none; `reserve_team_cost` does not yet carry duration workloads (non-goal here, add a WO if a team-billed transcription appears).
+- Acceptance: `acceptance.py` T1 and T2 pass at `4887cc2`.
