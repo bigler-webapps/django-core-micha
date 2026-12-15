@@ -36,7 +36,8 @@ For a paid month, grant once at term start. For a paid year, grant twelve times 
 
 - Target: django-core-micha on main. Include bounded additive schema and migration changes only where necessary for this lifecycle, the billing API, contract documentation, fixtures and tests. Existing capabilities: DCM-BILL-19 central checkout and local settlement, DCM-BILL-21 team binding, annual personal installments and UCM billing controls.
 - No new dependency, provider setup, BCO code, live payment, price conversion, proration, plan switch, new refund UI, app activation, release or pin. Existing direct and one-off purchases retain their terms. No changes to legacy reconciliation, refusal semantics, pending delivery sequence holds or historical timestamp conventions.
-- Carried: none
+- Carried: 0f8972cf (DCM-BILL-22)
+- This amendment excludes scheduler scan optimization, unrelated checkout error documentation, additional administrator visibility and unrelated cancellation scenarios. Their existing findings remain open.
 
 ## Tier and prerequisites
 
