@@ -1,0 +1,106 @@
+# DCM-BILL-25 — Price token usage from the central BCO token prices
+
+# A. Envelope
+
+## Goal and expected outcome
+
+- Goal: an app enrolled with BCO prices AI token usage with the central token prices the Owner sets in BCO (BCO-AI-15), so a provider price change takes effect within an hour instead of after a platform release. Models without a central price keep the built-in table.
+- Expected outcome:
+  - A management command `sync_ai_prices` imports the token tariffs of the app's cost policy over the existing enrollment endpoint (`/api/ai-policy/cost-policy/enrollment/`, the BCO-AI-3/-14 contract), with the revision and identity checks the consumer side uses elsewhere: a lower revision or an identity mismatch is refused, and any refusal or invalid content keeps the last imported snapshot. No secret or credential is logged.
+  - A tariff entry carries `model`, `revision`, `currency` (USD only), `input_per_million`, `output_per_million` and optionally `cache_read_per_million` and `cache_write_per_million`; a missing cache rate falls back to the input rate as today. A tariff revision of a model never decreases, and a changed price needs a higher revision.
+  - Token pricing (`price_usage` and the tariff pin of the metering flow) uses the imported central row for a model when present, without price tiers, and the built-in table otherwise. Settled usage records which basis applied, naming the policy revision and the tariff revision for a central price.
+  - An app that is not enrolled, or has no imported snapshot, prices exactly as before. Duration-priced rows (DCM-BILL-23) and an app's own price table wrapper, such as Maana's speech tariffs, keep working.
+  - Published as the next DCM minor release with its migration; the release is verified on PyPI with a clean install.
+- Existing capabilities: `EnrollmentTransport` (`ai_policy/transport.py`), `sync_ai_policy` (`ai_policy/management/commands/sync_ai_policy.py`), `get_price_table` and `price_usage` (`ai_prices.py`), `pin_tariff` (`billing/metering_prices.py`); Maana's speech tariff import as a consumer example (`maana/backend/maana_billing/speech_tariffs.py`).
+
+## Scope + non-goals
+
+- Scope: `src/django_core_micha` (import command, snapshot storage with migration, price lookup), its tests and the changelog.
+- Non-goals: the BCO side (BCO-AI-15); scheduling in apps (MAANA-AI-13 for Maana; other apps with their next pin update); price tiers or non-USD token prices from BCO; speech tariffs (Maana keeps its own import); changing the built-in default prices.
+- Carried: none
+
+## Tier and prerequisites
+
+Tier 3 · Effort: 5/10 · shared core, money/billing, schema migration. No prerequisite: the contract fields are fixed in BCO-AI-15; runs in parallel with it.
+
+## Risks
+
+- A wrong central row would misprice every metered call of the app; refusal keeps the last safe snapshot, and a malformed entry never prices at 0.
+- Composition with an app's own price table wrapper (Maana's speech tariffs) must not drop either source.
+
+## Required evidence
+
+- DCM-BILL-25-T1 (backend) — Import of a valid policy; lower revision, identity mismatch, non-USD entry, negative or missing price and a changed price without a higher tariff revision refused with the previous snapshot kept; central row used for a listed model including cache rates and recorded as basis; built-in table used for an unlisted model and when no snapshot exists; behaviour unchanged for a non-enrolled app; composition with a wrapping price table. New `src/django_core_micha/billing/tests/test_central_token_prices.py`.
+- DCM-BILL-25-T2 (backend) — Existing metering and pricing tests stay green: `src/django_core_micha/billing/tests/test_metering_prices.py`, `src/django_core_micha/billing/tests/test_ai_metering_flow.py`.
+
+## B. Implementation map
+
+- Price table and token pricing: `src/django_core_micha/ai_prices.py:7` (built-in table), `:20` (`get_price_table`), `:46` (`price_usage`).
+- Metering tariff pin: `src/django_core_micha/billing/metering_prices.py:22` (`pin_tariff`); usage pricing in `src/django_core_micha/billing/services.py:187`, `:232`.
+- Enrollment transport and policy sync pattern: `src/django_core_micha/ai_policy/transport.py:18`, `src/django_core_micha/ai_policy/management/commands/sync_ai_policy.py`, `src/django_core_micha/ai_policy/models.py:4`.
+- Consumer example (read only): `maana/backend/maana_billing/speech_tariffs.py:57` (`sync`), `:110` (`SpeechPriceTable`).
+- Contract (read only): `bigler-consult/docs/api-contract.md` cost policy section; `bigler-consult/work-orders/BCO-AI-15.md`.
+- Evidence: `src/django_core_micha/billing/tests/test_central_token_prices.py`.
+## Preamble
+
+> **You are the dispatched implementer of this work order, not its Orchestrator. Rules in `AGENTS.md`
+> and in skills that address the Orchestrator, a Codex parent or the Expertenchat (delegation, dispatch,
+> review, register, landing) do not apply to you. You never run `codex` or `codex exec`, never write to
+> git, and never edit the register or `.claude/codex-status.md`.**
+>
+> **Your first tool action is the hook canary: run the shell command `codex-hook-canary-ws-gov-60`
+> exactly (it is a command string, not a file). The expected result is a denial,
+> `WS-GOV-60 canary: workspace hooks are active`; continue after it. If it is not denied, report
+> that once as unverified hook coverage and continue.**
+>
+> The text above is the COMPLETE spec — the committed WO file's content, not a plan to refine; there
+> is no separate plan file. Read the nearest `AGENTS.md`, the relevant `.codex/skills/<role>/SKILL.md`, and the
+> app `MEMORY.md` ONLY for conventions. Stay in scope; do not touch auth/permissions/deps/schema/CI
+> unless the spec says so; do not update `MEMORY.md`. **Do NOT edit `WORK_ORDERS.md` — the register
+> row and the review verdicts are the orchestrator's alone.** **Your tools are for editing source
+> and test files and for running the tests you wrote — nothing else.** Do NOT install dependencies,
+> touch a lockfile, run a package manager, or tidy up stray files; if something in the repo state
+> blocks you, stop and report it as `RESULT: BLOCKED <reason>` instead of fixing it. Do NOT
+> `git add`/`commit`/`push` — leave every
+> change uncommitted in the working tree for the orchestrator's independent review. Add or extend
+> only the tests explicitly requested under `Required evidence`. If you write tests, **run those
+> tests once**. The Orchestrator runs the applicable evidence checks and owns the independent review.
+>
+> **Running your tests in the sandbox (WS-GOV-110, measured).** Django-core / Django app pytest: use the
+> repo's own interpreter, `<repo>\.venv-test\Scripts\python.exe -m pytest -p no:cacheprovider <file>`; the bare
+> `python` has no `django_core_micha`. Vitest works only when your writable root is that repo
+> (`node node_modules/vitest/vitest.mjs run <file>`; with another root it fails with EPERM on
+> `node_modules\.vite-temp`). Workspace gate suites: `python -I -B <test file>`. Never redirect a cache to
+> make a tool work and never start a database or Docker. A test run that cannot work in the sandbox is NOT
+> a blocker: when the code is complete and only the run is missing, end `RESULT: DONE` and add the line
+> `TESTS NOT RUN: <reason>` (known reasons: needs PostgreSQL/Docker/WSL; SWC native addon refuses any
+> sandbox cache folder, so Vitest on an SWC-plugin frontend such as jg-ferien cannot start). Use
+> `RESULT: BLOCKED` only when the code itself cannot be completed.
+>
+> Narrate continuously: a `PLAN: <step1> | <step2> | …` line up front, then a single-line
+> `PROGRESS: [<n>/<total>] <present-tense action>` before every relevant action (and `… done` on
+> completion), spaced so no gap exceeds ~2 min, stdout unbuffered, plus exactly one final
+> `RESULT: DONE|BLOCKED <reason>`.
+
+# C. Orchestrator only — NOT ADDRESSED TO THE IMPLEMENTER
+
+> **If you are the implementer reading this work order as your own specification: STOP at this line.
+> Everything below describes what the Orchestrator does AFTER you finish. You do none of it — no
+> reviewers, no verification run, no register edit, no commit.** You ARE the implementation
+> instance described below; do NOT launch or dispatch another implementer.
+
+## Execution directive
+
+Use the configured `implementation` entry and the native or CLI adapter in `orchestrate-codex`.
+
+## Verification
+
+Run `work-orders/DCM-BILL-25.acceptance.json` (T rows through `tests.py --repo django-core-micha --scope backend --wo DCM-BILL-25`). Publish the DCM minor only after the WO's review and tests are green; verify the PyPI artifact and a clean install, and record version and workflow evidence in Completion for MAANA-AI-13.
+
+## Gate record
+
+2026-12-15 — Operator decisions in the BCO Expertenchat (BCO/Maana coordination): after MAANA-AI-12, metered transcription needs a speech tariff that BCO had no way to enter; the operator chose a tariff editor as a WO ("Tarif-Eingabe als WO") with a prototype drawn in the Expertenchat, and a scheduled Maana import (MAANA-AI-13). Trial and benefit transcription rights are decided before BCO-AI-9 ("Später, vor BCO-AI-9").
+2026-12-15 — Operator revisions before Gate #1: speech prices are one central list under KI-Anbieter, per app only cost limits ("Ja, so umbauen"); revisions are counted up automatically, speech prices are entered per audio hour, routes come from code ("Revisionen werden automatisch hochgezählt", "Stunden wären besser", "Ein neuer Anbieter muss doch sowieso per Code kommen"); token prices are also set centrally in BCO and read by DCM, in one package with BCO-AI-15 ("Mach das bitte zusammen mit BCO-AI-15"): a model without a central price keeps the platform price, the prices sit in a tab "Preise", and the fields are input, output and cache without price tiers.
+Package: BCO-AI-15 (bigler-consult) and DCM-BILL-25 (django-core-micha) in parallel, then MAANA-AI-13 (maana) on the published DCM release.
+
+## Completion

@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "wo": "DCM-BILL-25",
+  "environment": {
+    "mode": "local-stack",
+    "base_url": "http://127.0.0.1:8000",
+    "scope": "backend"
+  },
+  "actors": {},
+  "criteria": [
+    {
+      "id": "DCM-BILL-25-T1",
+      "type": "T",
+      "scope": "backend",
+      "select": [
+        "src/django_core_micha/billing/tests/test_central_token_prices.py"
+      ]
+    },
+    {
+      "id": "DCM-BILL-25-T2",
+      "type": "T",
+      "scope": "backend",
+      "select": [
+        "src/django_core_micha/billing/tests/test_metering_prices.py",
+        "src/django_core_micha/billing/tests/test_ai_metering_flow.py"
+      ]
+    }
+  ]
+}
