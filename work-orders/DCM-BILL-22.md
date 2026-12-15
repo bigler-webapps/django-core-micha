@@ -2,6 +2,12 @@
 
 ## A. Envelope
 
+### Due monthly team credit at access (2026-12-15)
+
+For an authorized team balance preview or reservation, make the current paid month's grant available even when the scheduled installment run has not occurred. The entitlement comes only from that team's verified paid term. Concurrent access, retries and a racing or later scheduled run must yield exactly one grant for that month. Never accumulate expired credit. Preserve the original calendar anchor, member ceilings, existing reservations, paid access until a scheduled cancellation takes effect, and denial after expiry, reversal or loss of authority. No other account may fund the operation. Preserve personal and one-time products and all existing permission checks. No new job, deployment, release, consumer pin or activation.
+
+Extend DCM-BILL-22-T2 for both entry points without a scheduler, including a missed month, simultaneous requests, overlap with scheduled processing, cancellation, expired or revoked rights and unchanged legacy balances. Retain T1 and T2 and run an additional independent review including security.
+
 ### Operator decisions
 
 Retain the checkout draft. One High completion assignment for checkout 1b is authorized to verify competing payers for one team UUID, definitive refusal, uncertain outcomes and safe resumption without duplicate payment. No further retry after BLOCKED.
@@ -105,6 +111,8 @@ An ambiguous payer, stale team link or duplicate renewal can grant funds twice. 
 Use orchestrate-codex for the approved scope, independent review, security and permission checks, scoped tests and all protocol criteria. Record findings, evidence and routing in Completion. No publication or consumer updates.
 
 ## Gate record
+
+Gate #1 approved by the operator 2026-12-15 (BCO coordination 01a27611-4c49-7390-baa4-22ba243ca1c5, reply call_0dc1706d16344e528f61eb5ca422ed65). Reopen DCM-BILL-22 for exactly-once current monthly team credit on authorized access before release and one further independent review round. No release or activation approved.
 
 2026-12-15 — Operator approved direct correction of exact team payment replay by the existing Orchestrator and independent review including security on the clarified Envelope (BCO coordination 01a27611-4c49-7390-baa4-22ba243ca1c5, direct reply accepting points 1, 3 and 4, point 1 only here).
 
