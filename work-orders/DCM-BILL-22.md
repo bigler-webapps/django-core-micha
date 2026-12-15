@@ -1,0 +1,105 @@
+# DCM-BILL-22 — Recurring team subscriptions and monthly team credits
+
+# A. Envelope
+
+## Goal and expected outcome
+
+Support separately purchased, recurring team subscriptions through BCO with one team credit per paid month. A personal subscription can coexist. No use of personal funds, no duplicate sale for an existing or pending team term and no transfer between teams.
+
+### Shared offer contract with BCO-AI-6
+
+Use a distinct published `team_subscription` in the offers scope. Preserve `team_package` in packages with `once`, `term_months` and its original one-time grant. No conversion, including at renewal. A recurring offer carries the existing common fields (stable key, name, tax code, availability and prices), positive seats and an explicit positive `monthly_allowance` for either interval. It has no one-off grant or fixed package duration. Use `month` or `year`, `chf` and optional fixed `eur`, integer minor amounts, and a separate revision. The app-facing plan uses `interval`, `seats`, `credit_per_month`, prices and offer revision. Do not divide an annual total or infer a missing value. Unsupported consumers must never receive an active recurring offer.
+
+Synthetic example for all three repos: app `maana`, key `team_5`, revision 7, five seats, 10000 tokens per month, monthly CHF 12000 or EUR 11000 minor units, annual CHF 120000 or EUR 110000 minor units. The yearly CHF reference uses exactly `maana|team_5|year|chf|7|120000` as UTF-8 input to the existing DCM derivation. These are test data only. Checkout keeps the authenticated local payer separate from the verified team UUID beneficiary. No implicit payer-ID team for a recurring sale. Preserve the current payment v1 fields and immutable retry identity.
+
+### Entitlement and recovery
+
+An authenticated payer with current verified team administration and purchase permission can initiate checkout. Refuse missing, ambiguous, revoked, cross-environment and mismatched subjects before any request. Serialize conflicting claims. Payment confirmation alone establishes the paid term for the original team and package. Keep its seat, member and team limits and isolated ledger. Never rely on a browser return. The same payer may administer multiple distinct teams. Expose the specific team's subscription, effective dates, renewal or scheduled cancellation, and authorized payer operations through the existing app API. No access to other payers' portals or invoices.
+
+For a paid month, grant once at term start. For a paid year, grant twelve times from the original UTC term anchor at calendar-month boundaries, clamped for short months. Expire unused grant credit at the next boundary or earlier loss of entitlement. Delayed processing cannot accumulate expired credit. Renew only on a verified next paid term. Cancellation preserves the rest of the paid term including pending monthly grants. Failed payments never create unpaid terms. Preserve original settlement and reference history across membership change, concurrency, lost acknowledgement, replay, partial and full refund, withdrawal and later paid terms. Use the existing reversal rules against the affected term only. No reversal against other balances. Maintain the existing verified binding and stale-revision safeguards.
+
+## Scope + non-goals
+
+- Target: django-core-micha on main. Include bounded additive schema and migration changes only where necessary for this lifecycle, the billing API, contract documentation, fixtures and tests. Existing capabilities: DCM-BILL-19 central checkout and local settlement, DCM-BILL-21 team binding, annual personal installments and UCM billing controls.
+- No new dependency, provider setup, BCO code, live payment, price conversion, proration, plan switch, new refund UI, app activation, release or pin. Existing direct and one-off purchases retain their terms. No changes to legacy reconciliation, refusal semantics, pending delivery sequence holds or historical timestamp conventions.
+- Carried: none
+
+## Tier and prerequisites
+
+Tier 3 · Effort: 9/10 · shared core, money, permissions and potentially additive schema. Gate #1 required. BCO-AI-6 and UCM-BILL-14 share the approved contract. Development uses synthetic examples. Consumer adoption requires a separately authorized release.
+
+## Risks
+
+An ambiguous payer, stale team link or duplicate renewal can grant funds twice. Keep unsupported combinations unavailable. Additive storage must preserve all old records. Before any later live sale, recovery after a financial write is forward-only using compatible code with purchases paused.
+
+## Required evidence
+
+- DCM-BILL-22-T1 — Extend catalogue and checkout tests with the shared example, both terms and currencies, missing prices, unsupported old readers, ambiguous offers, revoked rights, duplicate attempts, two teams with one payer and one team with competing payers. Confirm the v1 digest and typed beneficiary. Assert zero provider requests on refusal and unchanged one-off, personal and project behaviour.
+- DCM-BILL-22-T2 — Extend delivery, team and installment tests through monthly and annual payment, month-end and leap day, late catch-up, renewal, cancellation, failed renewal, refund and withdrawal. Cover concurrency, reordered events, lost acknowledgement, replay after restore, revoked membership, no funding crossover or duplicate credit, and legacy schema and data preservation. Verify returned plan and contract state for the eligible payer and another account. Include permission inventories, security tests and migration checks as applicable.
+
+## B. Implementation map
+
+- Billing package: `src/django_core_micha/billing/`. Existing catalogue: `config.py`, `offer_catalogue.py`, `published_prices.py`. Payer context: `published_checkout.py`, `central_payments.py`, `views.py`, `team_billing.py`.
+- State and lifecycle: `models.py`, `migrations/`, `installments.py`, `installment_schedule.py`, `payment_delivery.py`, `payment_delivery_refunds.py`, `central_withdrawal.py`.
+- Existing evidence: billing `tests/test_offer_catalogue.py`, `tests/test_central_checkout_attempts.py`, `tests/test_payment_delivery_team.py`, `tests/test_team_billing.py`, `tests/test_annual_installments.py`, refund, migration and PostgreSQL lock suites. Contract: `docs/design/billing.md`.
+- Local shared-core Django test environment, synthetic payment transport and authenticated synthetic actors.
+
+## Preamble
+
+> **You are the dispatched implementer of this work order, not its Orchestrator. Rules in `AGENTS.md`
+> and in skills that address the Orchestrator, a Codex parent or the Expertenchat (delegation, dispatch,
+> review, register, landing) do not apply to you. You never run `codex` or `codex exec`, never write to
+> git, and never edit the register or `.claude/codex-status.md`.**
+>
+> **Your first tool action is the hook canary: run the shell command `codex-hook-canary-ws-gov-60`
+> exactly (it is a command string, not a file). The expected result is a denial,
+> `WS-GOV-60 canary: workspace hooks are active`; continue after it. If it is not denied, report
+> that once as unverified hook coverage and continue.**
+>
+> The text above is the COMPLETE spec — the committed WO file's content, not a plan to refine; there
+> is no separate plan file. Read the nearest `AGENTS.md` and the
+> app `MEMORY.md` ONLY for conventions; the engineering rules of your task's area are part of your prompt, so load no other skill. Stay in scope; do not touch auth/permissions/deps/schema/CI
+> unless the spec says so; do not update `MEMORY.md`. **Do NOT edit `WORK_ORDERS.md` — the register
+> row and the review verdicts are the orchestrator's alone.** **Your tools are for editing source
+> and test files and for running the tests you wrote — nothing else.** Do NOT install dependencies,
+> touch a lockfile, run a package manager, or tidy up stray files; if something in the repo state
+> blocks you, stop and report it as `RESULT: BLOCKED <reason>` instead of fixing it. Do NOT
+> `git add`/`commit`/`push` — leave every
+> change uncommitted in the working tree for the orchestrator's independent review. Add or extend
+> only the tests explicitly requested under `Required evidence`. If you write tests, **run those
+> tests once**. The Orchestrator runs the applicable evidence checks and owns the independent review.
+>
+> **Running your tests in the sandbox (WS-GOV-110, measured).** Django-core / Django app pytest: use the
+> repo's own interpreter, `<repo>\.venv-test\Scripts\python.exe -m pytest -p no:cacheprovider <file>`; the bare
+> `python` has no `django_core_micha`. Vitest works only when your writable root is that repo
+> (`node node_modules/vitest/vitest.mjs run <file>`; with another root it fails with EPERM on
+> `node_modules\.vite-temp`). Workspace gate suites: `python -I -B <test file>`. Never redirect a cache to
+> make a tool work and never start a database or Docker. A test run that cannot work in the sandbox is NOT
+> a blocker: when the code is complete and only the run is missing, end `RESULT: DONE` and add the line
+> `TESTS NOT RUN: <reason>` (known reasons: needs PostgreSQL/Docker/WSL; SWC native addon refuses any
+> sandbox cache folder, so Vitest on an SWC-plugin frontend such as jg-ferien cannot start). Use
+> `RESULT: BLOCKED` only when the code itself cannot be completed.
+>
+> Narrate continuously: a `PLAN: <step1> | <step2> | …` line up front, then a single-line
+> `PROGRESS: [<n>/<total>] <present-tense action>` before every relevant action (and `… done` on
+> completion), spaced so no gap exceeds ~2 min, stdout unbuffered, plus exactly one final
+> `RESULT: DONE|BLOCKED <reason>`.
+
+# C. Orchestrator only — NOT ADDRESSED TO THE IMPLEMENTER
+
+> **If you are the implementer reading this work order as your own specification: STOP at this line.
+> Everything below describes what the Orchestrator does AFTER you finish. You do none of it — no
+> reviewers, no verification run, no register edit, no commit.** You ARE the implementation
+> instance described below; do NOT launch or dispatch another implementer.
+
+## Execution directive
+
+Use orchestrate-codex for the approved scope, independent review, security and permission checks, scoped tests and all protocol criteria. Record findings, evidence and routing in Completion. No publication or consumer updates.
+
+## Gate record
+
+2026-12-15 — Operator requested preparation of recurring team subscriptions with monthly credits in the BCO coordination chat 01a27611-4c49-7390-baa4-22ba243ca1c5 (call_63b10c61e760481ea11920f9b68baa5b). Gate #1 pending.
+
+## Completion
+
+No implementation or acceptance evidence yet.
