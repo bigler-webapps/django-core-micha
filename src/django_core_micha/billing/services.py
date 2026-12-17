@@ -7,7 +7,7 @@ from django.db import transaction, IntegrityError
 from django.db.models import Sum
 from django.utils import timezone
 from .config import load_billing_config
-from .models import TokenAccount, TokenEntry, Subscription, TeamSeat, FreeAccess, TeamPackage, AICostRecord
+from .models import TokenAccount, TokenEntry, TokenDebitSource, Subscription, TeamSeat, FreeAccess, TeamPackage, AICostRecord
 
 log=logging.getLogger(__name__)
 class InsufficientTokens(Exception): pass
@@ -107,11 +107,14 @@ def debit_tokens(owner,amount,*,purpose,reference,precedence="expiration_first",
             holds=AIReservation.objects.filter(account=account,status__in=("reserved","uncertain"),internal_usage=False).aggregate(v=Sum(F("reserved_pico")-F("allowance_pico")))["v"] or 0
             if amount*10**10 > available*10**10-account.fractional_carry_pico-holds: raise InsufficientTokens("insufficient_tokens")
         if available<amount: raise InsufficientTokens("insufficient_tokens")
-        left=amount
+        left=amount; taken=[]
         for grant in credits:
             take=min(left,grant.remaining); grant.remaining-=take; grant.save(update_fields=("remaining",)); left-=take
+            taken.append((grant,take))
             if not left: break
-        return TokenEntry.objects.create(account=account,kind="debit",amount=-amount,purpose=purpose,reference=reference,app=getattr(settings,"DCM_BILLING_APP",""))
+        debit=TokenEntry.objects.create(account=account,kind="debit",amount=-amount,purpose=purpose,reference=reference,app=getattr(settings,"DCM_BILLING_APP",""))
+        TokenDebitSource.objects.bulk_create([TokenDebitSource(debit=debit,source=grant,amount=take) for grant,take in taken])
+        return debit
 
 def reverse_debit(owner, *, reference, reason):
     if not reason: raise ValueError("reason_required")
@@ -123,8 +126,20 @@ def reverse_debit(owner, *, reference, reason):
     reversal_ref=f"reversal:{reference}"
     with transaction.atomic():
         account=TokenAccount.objects.select_for_update().get(pk=account.pk)
-        row,created=TokenEntry.objects.get_or_create(account=account,kind="adjustment",reference=reversal_ref,defaults={"amount":abs(int(debit.amount)),"remaining":abs(int(debit.amount)),"purpose":str(reason)[:120],"app":getattr(settings,"DCM_BILLING_APP","")})
-        return row
+        app=getattr(settings,"DCM_BILLING_APP",""); purpose=str(reason)[:120]
+        sources=list(TokenDebitSource.objects.filter(debit=debit).select_related("source").order_by("source_id"))
+        if not sources:  # a debit from before sources were recorded
+            row,created=TokenEntry.objects.get_or_create(account=account,kind="adjustment",reference=reversal_ref,defaults={"amount":abs(int(debit.amount)),"remaining":abs(int(debit.amount)),"purpose":purpose,"app":app})
+            return row
+        now=timezone.now(); rows=[]
+        for part in sources:
+            expires_at=part.source.expires_at
+            spendable=expires_at is None or expires_at>now  # a portion whose source already expired is recorded, never spendable
+            # One source keeps the plain reference; several get one row per source, `reversal-part:<reference>:<source pk>`.
+            ref=reversal_ref if len(sources)==1 else f"reversal-part:{reference}:{part.source_id}"
+            row,created=TokenEntry.objects.get_or_create(account=account,kind="adjustment",reference=ref,defaults={"amount":part.amount,"remaining":part.amount if spendable else 0,"expires_at":expires_at,"purpose":purpose,"app":app})
+            rows.append(row)
+        return rows[0]
 def expire_tokens(now=None):
     now=now or timezone.now(); count=0
     with transaction.atomic():

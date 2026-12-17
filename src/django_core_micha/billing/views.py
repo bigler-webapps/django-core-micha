@@ -340,11 +340,17 @@ def checkout_attempt(request,reference):
     attempt=CheckoutAttempt.objects.filter(reference=reference,user=request.user,app=getattr(settings,"DCM_BILLING_APP","")).first()
     if attempt is None: return JsonResponse({"detail":"attempt_not_found"},status=404,headers=response_headers)
     from .config import central_payments_enabled
-    if central_payments_enabled() or Contract.objects.filter(user=request.user,app=getattr(settings,"DCM_BILLING_APP",""),published_price__isnull=False).exists():
+    if attempt.status not in ("paid","failed","expired") and (central_payments_enabled() or Contract.objects.filter(user=request.user,app=getattr(settings,"DCM_BILLING_APP",""),published_price__isnull=False).exists()) and _attempt_pull_due(attempt):
         from .central_sync import pull_and_apply
         pull_and_apply(max_pages=1)
         attempt.refresh_from_db()
     return JsonResponse(_checkout_body(None,attempt),headers=response_headers)
+
+def _attempt_pull_due(attempt):
+    """At most one central pull per attempt in about 10 seconds. A cache failure means no pull (fail closed)."""
+    from django.core.cache import cache
+    try: return bool(cache.add(f"dcm-billing-attempt-pull:{attempt.app}:{attempt.reference}",1,timeout=10))
+    except Exception: return False
 
 @csrf_protect
 @require_http_methods(["POST"])

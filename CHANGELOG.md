@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.81.0
+
+- S497: the declaration acknowledgement mail no longer repeats submitted text. It carries only fixed text, the declaration kind (and the cancellation type) from the fixed mapping, the reference and the receipt time; name, e-mail, contract hint, reason, message and requested end date are gone from the body. Recipient, subject, status and attempt bookkeeping are unchanged.
+- S499: `debit_tokens` records which `TokenEntry` rows a debit took and how much from each (new model `TokenDebitSource`, additive migration `0024_token_debit_sources`). `reverse_debit` restores each portion with the expiry of its source; a portion whose source has already expired is recorded with `remaining=0` and never counts in `token_balance`. One source keeps the reference `reversal:{reference}`, several use `reversal-part:{reference}:{source pk}`. A debit without recorded sources still reverses as one permanent adjustment.
+- S500: `checkout_attempt` no longer pulls central payments for a `paid`, `failed` or `expired` attempt, and pulls at most once per attempt in 10 seconds for any other (Django cache `add`); when the cache fails it does not pull and answers from the stored state.
+
 ## 3.80.0
 
 - A central withdrawal now takes the purchase's remaining grant and purchase tokens out of use in the same transaction that fixes the refund amount, so tokens cannot be spent after the request. A refusal gives exactly those tokens back once on the same entries (original expiry); a confirmed withdrawal finds nothing left to zero and changes no balance twice. The ledger rows are `expiry` rows `whold:...` and `adjustment` rows `wrel:...`; no migration.
