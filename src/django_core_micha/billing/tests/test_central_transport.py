@@ -1,9 +1,12 @@
+import io
 import json
+import urllib.error
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
 
 import pytest
 
+from django_core_micha.ai_policy.transport import CostPolicyMissing, EnrollmentTransport
 from django_core_micha.billing.central_payments import CentralPaymentClient, CentralUnavailable, _http_transport
 
 
@@ -64,3 +67,106 @@ def test_loopback_and_redirect_never_leaks_token(settings, monkeypatch, server):
     settings.BCO_PAYMENTS_URL = target_url
     assert CentralPaymentClient("sample").create_checkout({}) == {}
     assert target.requests == [("/v1/checkouts", "Bearer synthetic")]
+
+
+CREDENTIAL = "synthetic-enrollment-credential"
+BASE_URL = "https://bco.example.com"
+
+
+class _ErrorOpener:
+    """Injected opener that answers every request with an HTTPError carrying a body."""
+
+    def __init__(self, status, body):
+        self.status, self.body, self.error = status, body, None
+
+    def open(self, request, timeout=None):
+        self.error = urllib.error.HTTPError(
+            request.full_url, self.status, "synthetic", {}, io.BytesIO(self.body))
+        raise self.error
+
+
+def _body(payload):
+    return json.dumps(payload).encode()
+
+
+def _policy_transport(settings, status, body):
+    settings.DCM_AI_POLICY_BASE_URL = BASE_URL
+    settings.DCM_AI_POLICY_ENROLLMENT_CREDENTIAL = CREDENTIAL
+    opener = _ErrorOpener(status, body)
+    return EnrollmentTransport(opener=opener), opener
+
+
+def test_cost_policy_missing_is_a_runtime_error():
+    assert issubclass(CostPolicyMissing, RuntimeError)
+
+
+def test_404_cost_policy_missing_raises_dedicated_exception(settings):
+    transport, opener = _policy_transport(settings, 404, _body({"code": "cost_policy_missing"}))
+    with pytest.raises(CostPolicyMissing) as exc:
+        transport.get()
+    assert str(exc.value) == "cost_policy_missing"
+    assert exc.value.__cause__ is None and exc.value.__suppress_context__
+    assert CREDENTIAL not in str(exc.value) and BASE_URL not in str(exc.value)
+    assert opener.error.fp.closed
+
+
+@pytest.mark.parametrize("status,body", [
+    (404, _body({"code": "something_else"})),
+    (404, _body({"detail": "not found"})),
+    (404, _body({"code": "cost_policy_missing_x"})),
+    (404, _body({"code": ["cost_policy_missing"]})),
+    (404, b"<html>not found</html>"),
+    (404, b""),
+    (404, _body(["cost_policy_missing"])),
+    (404, _body("cost_policy_missing")),
+    (404, _body({"code": "cost_policy_missing", "pad": "x" * 4100})),
+    (409, _body({"code": "cost_policy_missing"})),
+    (500, _body({"code": "cost_policy_missing"})),
+    (500, b"boom"),
+    (302, _body({"code": "cost_policy_missing"})),
+])
+def test_other_http_errors_stay_generic_transport_errors(settings, status, body):
+    transport, opener = _policy_transport(settings, status, body)
+    with pytest.raises(RuntimeError) as exc:
+        transport.get()
+    assert not isinstance(exc.value, CostPolicyMissing)
+    assert str(exc.value) == "policy_transport_error"
+    assert CREDENTIAL not in str(exc.value) and BASE_URL not in str(exc.value)
+    assert exc.value.__cause__ is opener.error
+    assert opener.error.fp.closed
+
+
+def _padded_body(size):
+    head = json.dumps({"code": "cost_policy_missing", "pad": ""}).encode()
+    body = json.dumps({"code": "cost_policy_missing", "pad": "x" * (size - len(head))}).encode()
+    assert len(body) == size
+    return body
+
+
+def test_error_body_cap_boundary_is_4096_bytes(settings):
+    transport, _ = _policy_transport(settings, 404, _padded_body(4096))
+    with pytest.raises(CostPolicyMissing):
+        transport.get()
+    transport, _ = _policy_transport(settings, 404, _padded_body(4097))
+    with pytest.raises(RuntimeError) as exc:
+        transport.get()
+    assert not isinstance(exc.value, CostPolicyMissing)
+    assert str(exc.value) == "policy_transport_error"
+
+
+def test_error_body_read_failure_is_a_generic_transport_error(settings):
+    class BrokenBody(io.BytesIO):
+        def read(self, *args):
+            raise OSError("private-read-detail")
+
+    settings.DCM_AI_POLICY_BASE_URL = BASE_URL
+    settings.DCM_AI_POLICY_ENROLLMENT_CREDENTIAL = CREDENTIAL
+
+    class Opener:
+        def open(self, request, timeout=None):
+            raise urllib.error.HTTPError(request.full_url, 404, "synthetic", {}, BrokenBody())
+
+    with pytest.raises(RuntimeError) as exc:
+        EnrollmentTransport(opener=Opener()).get()
+    assert not isinstance(exc.value, CostPolicyMissing)
+    assert str(exc.value) == "policy_transport_error"

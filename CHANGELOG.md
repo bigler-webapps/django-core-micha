@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.79.0
+
+- The enrollment transport raises `CostPolicyMissing` (a `RuntimeError`) when BCO answers 404 with the code `cost_policy_missing`, i.e. the Owner has not created a cost policy yet.
+- `sync_ai_prices` then exits 0 with an info line and keeps the last snapshot. Every other transport or validation failure is unchanged.
+
 ## 3.78.0
 
 - Import central BCO USD token tariffs with `sync_ai_prices`, retaining the last snapshot on invalid or regressed publications. Token pricing and metering prefer central model rates and preserve built-in fallback and application speech tariffs.

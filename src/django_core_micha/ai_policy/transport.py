@@ -15,6 +15,29 @@ from urllib.parse import urljoin
 from django.conf import settings
 
 
+class CostPolicyMissing(RuntimeError):
+    """BCO answered 404 ``cost_policy_missing``: the Owner has published no cost policy yet."""
+
+
+def _is_cost_policy_missing(error):
+    """True only for a 404 whose small JSON object body carries exactly that code."""
+    try:
+        if error.code != 404:
+            return False
+        raw = error.read(4097)
+        if len(raw) > 4096:
+            return False
+        payload = json.loads(raw)
+        return isinstance(payload, dict) and payload.get("code") == "cost_policy_missing"
+    except Exception:
+        return False
+    finally:
+        try:
+            error.close()
+        except Exception:
+            pass
+
+
 class EnrollmentTransport:
     def __init__(self, *, opener=None, timeout=None):
         self.opener = opener or urllib.request.build_opener(_NoRedirect())
@@ -44,6 +67,11 @@ class EnrollmentTransport:
                 if len(body) > 1_048_576:
                     raise RuntimeError("policy_response_too_large")
                 return json.loads(body)
+        except urllib.error.HTTPError as exc:
+            if _is_cost_policy_missing(exc):
+                # Fixed message: the original error carries the URL.
+                raise CostPolicyMissing("cost_policy_missing") from None
+            raise RuntimeError("policy_transport_error") from exc
         except (urllib.error.URLError, TimeoutError, ValueError, json.JSONDecodeError) as exc:
             raise RuntimeError("policy_transport_error") from exc
 
