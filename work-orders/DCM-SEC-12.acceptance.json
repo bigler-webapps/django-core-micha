@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "wo": "DCM-SEC-12",
+  "environment": {"mode": "local-stack", "base_url": "http://127.0.0.1:8000", "scope": "backend"}, "actors": {},
+  "criteria": [
+    {"id": "DCM-SEC-12-T1", "type": "T", "scope": "backend", "select": ["src/django_core_micha/billing/tests/test_sec12_hardening.py"]},
+    {"id": "DCM-SEC-12-T2", "type": "T", "scope": "backend", "select": ["src/django_core_micha/billing/tests/test_sec12_hardening.py"]},
+    {"id": "DCM-SEC-12-T3", "type": "T", "scope": "backend", "select": ["src/django_core_micha/billing/tests/test_sec12_hardening.py"]},
+    {"id": "DCM-SEC-12-T4", "type": "T", "scope": "backend", "select": ["src/django_core_micha/billing/tests/test_declarations_intake.py", "src/django_core_micha/billing/tests/test_checkout_attempts.py", "src/django_core_micha/billing/tests/test_central_checkout_attempts.py"]}
+  ]
+}
