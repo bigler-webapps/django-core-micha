@@ -71,4 +71,6 @@ Tier 2 with new logic: `reviewer` lenses (requirements, engineering, tests), ind
 
 2026-12-17 · Expertenchat local_155f2119 — split out of WS-GOV-229 (operator-approved collection, 2026-12-16) because the cause lies in this repository.
 
+Gate #1 approved by the operator 2026-12-17 (Expertenchat local_155f2119, "Ja, beide übergeben"). Tier 2.
+
 ## Completion
