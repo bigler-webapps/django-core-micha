@@ -73,7 +73,7 @@ Land with `land.py`; register row with landing SHA, review line and PyPI version
 
 ## Gate record
 
-Gate #1 pending (operator).
+Gate #1 approved by the operator 2026-12-17 (BCO Expertenchat on biglmi: "Ja, alle drei" for DCM-SEC-11, DCM-SEC-12 and MAANA-SEC-3, after BCO-SEC-4 was dropped).
 
 ## Completion
 
