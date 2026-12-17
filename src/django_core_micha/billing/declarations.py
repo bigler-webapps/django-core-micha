@@ -144,17 +144,16 @@ def send_acknowledgement(declaration_id):
     declaration=Declaration.objects.filter(pk=declaration_id).first()
     if not declaration or declaration.ack_email_status=="sent" or not declaration.email: return False
     utc,zurich=_receipt_times(declaration.received_at)
-    req=f"Requested end date: {declaration.requested_end_date.isoformat()}.\n" if declaration.requested_end_date else ""
-    kind_de={"cancellation":"Kündigung","withdrawal":"Widerruf"}.get(declaration.kind,declaration.kind)
+    # Only fixed text, the kind (fixed mapping), the reference and the receipt time: no submitted free text is repeated.
+    kind_de={"cancellation":"Kündigung","withdrawal":"Widerruf"}.get(declaration.kind,"Erklärung")
+    kind_en={"cancellation":"cancellation","withdrawal":"withdrawal"}.get(declaration.kind,"declaration")
     type_de={"ordinary":"ordentlich","extraordinary":"ausserordentlich"}.get(declaration.cancellation_type,"")
-    req_de=f"Gewünschtes Vertragsende: {declaration.requested_end_date.isoformat()}.\n" if declaration.requested_end_date else ""
+    type_en={"ordinary":"ordinary","extraordinary":"extraordinary"}.get(declaration.cancellation_type,"")
     text=(f"Ihre Erklärung ist eingegangen: {kind_de}{' (' + type_de + ')' if type_de else ''}.\nReferenz: {declaration.reference}\n"
-        f"Name: {declaration.name}\nE-Mail: {declaration.email}\nVertragsangabe: {declaration.contract_hint}\n{req_de}"
-        f"Begründung: {declaration.reason}\nNachricht: {declaration.message}\nEingegangen: {utc} / {zurich}.\n"
+        f"Eingegangen: {utc} / {zurich}.\n"
         "Das Datum, zu dem die Erklärung wirksam wird, bestätigen wir separat.\n\n---\n\n"
-        f"Your declaration has been received: {declaration.kind}{' (' + declaration.cancellation_type + ')' if declaration.cancellation_type else ''}.\n"
-        f"Reference: {declaration.reference}\nName: {declaration.name}\nEmail: {declaration.email}\nContract reference or hint: {declaration.contract_hint}\n"
-        f"{req}Reason: {declaration.reason}\nMessage: {declaration.message}\nReceived: {utc} / {zurich}.\nThe effective date will be confirmed separately.")
+        f"Your declaration has been received: {kind_en}{' (' + type_en + ')' if type_en else ''}.\n"
+        f"Reference: {declaration.reference}\nReceived: {utc} / {zurich}.\nThe effective date will be confirmed separately.")
     accepted=False
     try:
         accepted=send_mail("Eingangsbestätigung / Declaration receipt",text,getattr(settings,"DEFAULT_FROM_EMAIL",None),[declaration.email],fail_silently=False)>0
@@ -217,10 +216,11 @@ def create_owner_declaration(contract,kind,*,cancellation_type="",requested_end_
         if contract.purchase_id:
             contract.purchase=contract._meta.get_field("purchase").remote_field.model.objects.select_for_update().get(pk=contract.purchase_id)
         if kind=="withdrawal":
+            from .central_withdrawal import prior_withdrawal_request,refused_withdrawal_pks
             if contract.published_price_id:
-                prior=Declaration.objects.filter(contract=contract,kind=kind).exclude(central_withdrawal={}).order_by("pk").first()
+                prior=prior_withdrawal_request(contract)
                 if prior: return prior
-            prior=Declaration.objects.filter(contract=contract,kind=kind,channel="account",status__in=("received","accepted","scheduled","effective")).order_by("-received_at","-pk").first()
+            prior=Declaration.objects.filter(contract=contract,kind=kind,channel="account",status__in=("received","accepted","scheduled","effective")).exclude(pk__in=refused_withdrawal_pks(contract)).order_by("-received_at","-pk").first()
             if prior: return prior
         declaration=Declaration.objects.create(app=contract.app,kind=kind,channel="account",name=contract.user.get_full_name()[:200],
             email=contract.user.email[:254],contract_hint=contract.reference,cancellation_type=cancellation_type,

@@ -63,6 +63,15 @@ class TokenEntry(models.Model):
     class Meta:
         constraints=[models.UniqueConstraint(fields=("account","kind","reference"),condition=~Q(reference=""),name="dcm_bill_ledger_ref_unique")]
 
+class TokenDebitSource(models.Model):
+    """Which credit entry a debit took tokens from and how many, so a reversal can restore each portion with its own expiry."""
+    debit=models.ForeignKey(TokenEntry,on_delete=models.CASCADE,related_name="debit_sources")
+    source=models.ForeignKey(TokenEntry,on_delete=models.CASCADE,related_name="debit_uses")
+    amount=models.PositiveBigIntegerField()
+    class Meta:
+        constraints=[models.UniqueConstraint(fields=("debit","source"),name="dcm_bill_debit_source_unique"),
+                     models.CheckConstraint(condition=Q(amount__gt=0),name="dcm_bill_debit_source_positive")]
+
 class ImmutableMeteringModel(models.Model):
     """Prevent instance-level edits or deletion of recorded financial facts."""
     class Meta:

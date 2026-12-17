@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "wo": "DCM-BILL-24",
+  "environment": {"mode": "local-stack", "base_url": "http://127.0.0.1:8000", "scope": "backend"},
+  "actors": {},
+  "criteria": [
+    {"id": "DCM-BILL-24-T1", "type": "T", "scope": "backend", "select": ["src/django_core_micha/billing/tests/test_team_billing.py", "src/django_core_micha/billing/tests/test_team_duration.py"]},
+    {"id": "DCM-BILL-24-T2", "type": "T", "scope": "backend", "select": ["src/django_core_micha/billing/tests/test_team_billing.py", "src/django_core_micha/billing/tests/test_ai_metering_duration.py", "src/django_core_micha/billing/tests/test_payment_delivery_team.py"]}
+  ]
+}

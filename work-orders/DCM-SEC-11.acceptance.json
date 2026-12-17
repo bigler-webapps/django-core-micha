@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "wo": "DCM-SEC-11",
+  "environment": {"mode": "local-stack", "base_url": "http://127.0.0.1:8000", "scope": "backend"}, "actors": {},
+  "criteria": [
+    {"id": "DCM-SEC-11-T1", "type": "T", "scope": "backend", "select": ["src/django_core_micha/billing/tests/test_withdrawal_token_hold.py"]},
+    {"id": "DCM-SEC-11-T2", "type": "T", "scope": "backend", "select": ["src/django_core_micha/billing/tests/test_withdrawal_token_hold.py", "src/django_core_micha/billing/tests/test_central_withdrawal_refusal.py"]},
+    {"id": "DCM-SEC-11-T3", "type": "T", "scope": "backend", "select": ["src/django_core_micha/billing/tests/test_central_withdrawal.py", "src/django_core_micha/billing/tests/test_central_withdrawal_refusal.py", "src/django_core_micha/billing/tests/test_central_withdrawal_resubmit.py", "src/django_core_micha/billing/tests/test_payment_delivery_refunds.py", "src/django_core_micha/billing/tests/test_withdrawal_execution.py"]}
+  ]
+}

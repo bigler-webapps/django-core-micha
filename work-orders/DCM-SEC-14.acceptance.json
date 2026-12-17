@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "wo": "DCM-SEC-14",
+  "criteria": [
+    {
+      "id": "DCM-SEC-14-T1",
+      "type": "T",
+      "scope": "backend"
+    }
+  ]
+}

@@ -17,6 +17,7 @@ from django.utils import timezone
 from django_core_micha.ai_prices import (
     get_price_table, price_audio_usage, price_usage, price_usage_with_basis,
 )
+from django_core_micha.ai_policy.transport import CostPolicyMissing
 from django_core_micha.billing.central_token_prices import PATH, snapshot_scope, sync
 from django_core_micha.billing.fx import accept_fx_snapshot
 from django_core_micha.billing.metering import reserve_ai_cost
@@ -129,6 +130,38 @@ def test_transport_refusal_is_sanitized_and_keeps_snapshot():
             call_command("sync_ai_prices")
     assert "private-transport-detail" not in str(exc.value)
     assert exc.value.__suppress_context__
+    assert stored() == before
+
+
+def test_missing_cost_policy_ends_successfully_and_keeps_snapshot():
+    sync(transport(envelope()))
+    before = stored()
+    client = Mock(_request=Mock(side_effect=CostPolicyMissing("cost_policy_missing")))
+    output = StringIO()
+    with patch("django_core_micha.billing.central_token_prices.EnrollmentTransport", return_value=client):
+        call_command("sync_ai_prices", stdout=output)
+    assert output.getvalue() == "No central AI cost policy is published for this app yet.\n"
+    assert client._request.call_args.args == ("GET", PATH + f"?revision=5&identity={before['identity']}")
+    assert stored() == before
+    assert price_usage(MODEL, input_tokens=10, output_tokens=0) == 30
+
+
+def test_missing_cost_policy_without_snapshot_creates_none():
+    client = Mock(_request=Mock(side_effect=CostPolicyMissing("cost_policy_missing")))
+    output = StringIO()
+    with patch("django_core_micha.billing.central_token_prices.EnrollmentTransport", return_value=client):
+        call_command("sync_ai_prices", stdout=output)
+    assert "No central AI cost policy is published" in output.getvalue()
+    assert not CentralTokenPricePolicy.objects.exists()
+
+
+def test_generic_transport_failure_still_fails_the_command():
+    sync(transport(envelope()))
+    before = stored()
+    client = Mock(_request=Mock(side_effect=RuntimeError("policy_transport_error")))
+    with patch("django_core_micha.billing.central_token_prices.EnrollmentTransport", return_value=client):
+        with pytest.raises(CommandError, match="^Central AI token prices could not be imported.$"):
+            call_command("sync_ai_prices")
     assert stored() == before
 
 
