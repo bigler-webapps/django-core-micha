@@ -46,7 +46,7 @@ WO-Format: 2
 - The schema change is additive with a default, so it is not a Schema surface.
 - Effort: 4/10.
 - No precondition.
-- Gate #1 pending (Gate record).
+- Gate #1 approved (Gate record).
 
 ## Risks
 - **An app relies on immediate seats:** maana is the only consumer with team seats. Its adoption is MAANA-SEC-4. Check bigler-consult and other consumers for `team_seats` before release.
@@ -96,6 +96,6 @@ Register through `wo.py` only. Commit on `main`. After the release, MAANA-SEC-4 
 - Operator decisions 2026-12-17 in the Security chat:
   - S487: "Einladung annehmen (Recommended)";
   - creating the WOs: "Ja, anlegen".
-- Gate #1 pending.
+- Gate #1 approved by the operator 2026-12-17 (Security chat: "Du kannst dann aber gerne auch Welle 2 starten", the operator's own handover request; covers the scope and the rules named above).
 
 ## Completion
