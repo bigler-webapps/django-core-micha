@@ -23,8 +23,9 @@ def test_resubmit_preserves_declaration_and_uses_new_key(sale, monkeypatch, djan
         withdraw(purchase, now)
     declaration = Declaration.objects.get()
     original = declaration.central_withdrawal
-    assert create_owner_declaration(Contract.objects.get(), "withdrawal").pk == declaration.pk
-    assert Declaration.objects.count() == 1
+    # A refused declaration is no longer the prior request (a new request is possible, see
+    # test_withdrawal_token_hold.py), so the operator resubmission is exercised before any new request.
+    assert declaration.status == "rejected" and Declaration.objects.count() == 1
     corrected = {**original["calculation"], "refund_cents": 1,
                  "used_cents": purchase.amount_paid_cents - 1}
     import json
@@ -37,7 +38,7 @@ def test_resubmit_preserves_declaration_and_uses_new_key(sale, monkeypatch, djan
     assert data["calculation"] == corrected
     assert data["refusal_history"] == original["refusal_history"]
     assert data["idempotency_key"] != original["idempotency_key"]
-    assert data["state"] == "pending"
+    assert data["state"] == "pending" and declaration.status == "accepted"
     assert transport.call_args_list[1].args[2]["calculation"] == corrected
     assert transport.call_args_list[1].args[2]["idempotency_key"] == data["idempotency_key"]
     flush_pending_withdrawals()

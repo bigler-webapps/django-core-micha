@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.80.0
+
+- A central withdrawal now takes the purchase's remaining grant and purchase tokens out of use in the same transaction that fixes the refund amount, so tokens cannot be spent after the request. A refusal gives exactly those tokens back once on the same entries (original expiry); a confirmed withdrawal finds nothing left to zero and changes no balance twice. The ledger rows are `expiry` rows `whold:...` and `adjustment` rows `wrel:...`; no migration.
+- A refused central withdrawal no longer leaves the declaration `accepted` (it becomes `rejected`) and no longer counts as the prior request, so a later withdrawal call makes a new request. `resubmit_refused` re-holds the tokens, returns the declaration to `accepted` and refuses with `withdrawal_already_requested` while another withdrawal request of the contract is open or confirmed. A confirmation prefers an open request over a refused one.
+
 ## 3.79.0
 
 - The enrollment transport raises `CostPolicyMissing` (a `RuntimeError`) when BCO answers 404 with the code `cost_policy_missing`, i.e. the Owner has not created a cost policy yet.

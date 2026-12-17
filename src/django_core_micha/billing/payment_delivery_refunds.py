@@ -1,5 +1,5 @@
 """Local effects of confirmed central refunds and withdrawals."""
-from django.db.models import Q
+from django.db.models import Case, IntegerField, Q, Value, When
 from django.utils.dateparse import parse_datetime
 
 from .contracts import _owner_accounts, _refund_row
@@ -8,7 +8,18 @@ from .models import AnnualInstallment, Contract, ContractPayment, Declaration, P
 from .withdrawal import complete_withdrawal
 
 
-def _reverse_payment_grants(payment):
+HOLD_PREFIX = "whold"
+RELEASE_PREFIX = "wrel"
+# A central withdrawal takes the purchase's remaining tokens out of use when its refund amount is fixed (hold)
+# and gives them back if it ends without a refund (release). Ledger rows, derived state only:
+#   hold:    kind "expiry",     reference "whold:<declaration pk>:<generation>:<entry pk>", amount -left
+#   release: kind "adjustment", reference "wrel:<declaration pk>:<generation>:<entry pk>", amount +left, remaining None
+# The entry keeps its `expires_at`, so a release restores the original expiry. A second hold of the same declaration
+# (after `resubmit_refused`) takes the next generation, so the (account, kind, reference) constraint never collides.
+
+
+def payment_grant_references(payment):
+    """TokenEntry references that belong to one confirmed payment."""
     contract = payment.contract
     purchase = contract.purchase
     refs = []
@@ -24,10 +35,98 @@ def _reverse_payment_grants(payment):
         refs.append(term_reference(contract.stripe_object_id, payment.term_start))
     elif purchase:
         refs.extend(purchase.grant_references or [])
+    return refs
+
+
+def withdrawal_grant_references(contract):
+    """References a confirmed withdrawal zeroes: the purchase's own (`complete_withdrawal`) plus those of its
+    paid term (`_reverse_payment_grants`)."""
+    purchase = contract.purchase
+    if not purchase:
+        return []
+    refs = list(purchase.grant_references or [])
+    payment = (contract.payments.filter(stripe_payment_intent_id=purchase.stripe_payment_intent_id).first()
+               if purchase.stripe_payment_intent_id else None)
+    if payment:
+        refs.extend(payment_grant_references(payment))
+    return list(dict.fromkeys(refs))
+
+
+def lock_withdrawal_owner(contract):
+    """Package before accounts, the order used by reservations."""
     if contract.kind == "team_package":
-        # Match the package-before-account order used by reservations.
         TeamPackage.objects.select_for_update().filter(stripe_ref=contract.stripe_object_id).first()
     list(_owner_accounts(contract).select_for_update().values_list("pk", flat=True))
+
+
+def _hold_generation(declaration_pk):
+    prefix = f"{HOLD_PREFIX}:{declaration_pk}:"
+    top = 0
+    for reference in TokenEntry.objects.filter(kind="expiry", reference__startswith=prefix).values_list("reference", flat=True):
+        top = max(top, int(reference[len(prefix):].split(":", 1)[0]))
+    return top
+
+
+def latest_hold_total(declaration_pk):
+    """Tokens held by the declaration's latest hold generation (0 when it never held any)."""
+    prefix = f"{HOLD_PREFIX}:{declaration_pk}:"
+    generation = _hold_generation(declaration_pk)
+    if not generation:
+        return 0
+    amounts = TokenEntry.objects.filter(kind="expiry", reference__startswith=f"{prefix}{generation}:").values_list("amount", flat=True)
+    return sum(-int(amount) for amount in amounts)
+
+
+def hold_withdrawal_tokens(declaration, contract):
+    """Zero the purchase's remaining grant and purchase tokens; call in the request transaction after the refund
+    amount was calculated (held tokens would otherwise count as consumed). Returns the number of held tokens."""
+    refs = withdrawal_grant_references(contract)
+    if not refs:
+        return 0
+    lock_withdrawal_owner(contract)
+    generation = _hold_generation(declaration.pk) + 1
+    held = 0
+    for entry in TokenEntry.objects.select_for_update().filter(
+            account__in=_owner_accounts(contract), kind__in=("grant", "purchase"),
+            reference__in=refs, remaining__gt=0).order_by("pk"):
+        left = int(entry.remaining)
+        entry.remaining = 0
+        entry.save(update_fields=("remaining",))
+        TokenEntry.objects.get_or_create(account=entry.account, kind="expiry",
+            reference=f"{HOLD_PREFIX}:{declaration.pk}:{generation}:{entry.pk}",
+            defaults={"amount": -left, "purpose": "withdrawal_hold", "app": contract.app})
+        held += left
+    return held
+
+
+def release_withdrawal_tokens(declaration, contract):
+    """Give back every hold of this declaration not released yet, on the same entries (original expiry). Safe to
+    repeat; call it on every path where a request ends without a confirmed refund."""
+    prefix = f"{HOLD_PREFIX}:{declaration.pk}:"
+    holds = list(TokenEntry.objects.filter(kind="expiry", reference__startswith=prefix).order_by("pk"))
+    if not holds:
+        return 0
+    lock_withdrawal_owner(contract)
+    released = 0
+    for hold in holds:
+        suffix = hold.reference[len(HOLD_PREFIX) + 1:]
+        release_reference = f"{RELEASE_PREFIX}:{suffix}"
+        if TokenEntry.objects.filter(account_id=hold.account_id, kind="adjustment", reference=release_reference).exists():
+            continue
+        entry = TokenEntry.objects.select_for_update().get(pk=int(suffix.rsplit(":", 1)[1]), account_id=hold.account_id)
+        left = -int(hold.amount)
+        entry.remaining = int(entry.remaining or 0) + left
+        entry.save(update_fields=("remaining",))
+        TokenEntry.objects.get_or_create(account_id=hold.account_id, kind="adjustment", reference=release_reference,
+            defaults={"amount": left, "remaining": None, "purpose": "withdrawal_release", "app": hold.app})
+        released += left
+    return released
+
+
+def _reverse_payment_grants(payment):
+    contract = payment.contract
+    refs = payment_grant_references(payment)
+    lock_withdrawal_owner(contract)
     for entry in TokenEntry.objects.select_for_update().filter(
             account__in=_owner_accounts(contract), kind__in=("grant", "purchase"),
             reference__in=refs, remaining__gt=0):
@@ -73,7 +172,11 @@ def apply_confirmed_refund(delivery):
     if pending and (pending.amount_cents != amount or pending.currency != payment.currency):
         return "refund_conflict"
     occurred = parse_datetime(payload["occurred_at"])
-    declaration = Declaration.objects.select_for_update().filter(contract=contract, kind="withdrawal", central_withdrawal__state__in=("pending", "requested", "refused")).first()
+    # An open request wins over an earlier refused one (a refusal allows a new request); newest first.
+    declaration = Declaration.objects.select_for_update().filter(contract=contract, kind="withdrawal",
+        central_withdrawal__state__in=("pending", "requested", "refused")).annotate(
+        refusal_rank=Case(When(central_withdrawal__state="refused", then=Value(1)), default=Value(0),
+                          output_field=IntegerField())).order_by("refusal_rank", "-pk").first()
     data = declaration.central_withdrawal if declaration else {}
     requests = [{"idempotency_key": data.get("idempotency_key"), "calculation": data.get("calculation", {})}] + data.get("refusal_history", [])
     withdrawal_ref = payload.get("withdrawal_ref")
