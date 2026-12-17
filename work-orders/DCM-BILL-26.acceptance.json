@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "wo": "DCM-BILL-26",
+  "environment": {
+    "mode": "local-stack",
+    "base_url": "http://127.0.0.1:8000",
+    "scope": "backend"
+  },
+  "actors": {},
+  "criteria": [
+    {"id": "DCM-BILL-26-T1", "type": "T", "scope": "backend", "select": ["src/django_core_micha/billing/tests/test_central_transport.py"]},
+    {"id": "DCM-BILL-26-T2", "type": "T", "scope": "backend", "select": ["src/django_core_micha/billing/tests/test_central_token_prices.py"]},
+    {"id": "DCM-BILL-26-T3", "type": "T", "scope": "backend", "select": ["src/django_core_micha/billing/tests/test_central_token_prices.py", "src/django_core_micha/billing/tests/test_central_transport.py"]}
+  ]
+}
