@@ -74,3 +74,4 @@ Tier 2 with new logic: `reviewer` lenses (requirements, engineering, tests), ind
 Gate #1 approved by the operator 2026-12-17 (Expertenchat local_155f2119, "Ja, beide übergeben"). Tier 2.
 
 ## Completion
+2026-12-18 · Dropped as not reproducible, decided by the operator ("Ja, schliessen", Expertenchat local_155f2119). The Orchestrator (local_ed12b2b6) checked on run-dev 3.77.0: Cinevia (822 kB bundle, start page renders) and cockpit (1.9 MB bundle, parallel fetches) are complete in isolated instances; proxy and relay pass byte for byte up to 2 MB, stub and real `docker exec` pipe. The relay code has not changed since 3.48.1 and no size cut was found. The 2026-12-08 failures predate the 2026-12-15 reinstall; the likely cause is host state. No code change, no release. If it recurs, reopen this ID with the new evidence. Side finding moved to DCM-DX-31 (HEAD reports Content-Length 0).
