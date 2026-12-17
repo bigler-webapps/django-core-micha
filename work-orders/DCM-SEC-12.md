@@ -90,6 +90,8 @@ Self-check of the post-review edit: only `test_sec12_hardening.py` changed after
 Known limit: debits created before 0024 have no recorded sources and still reverse as one permanent adjustment (cannot be reconstructed). `record_ai_call` and AI settlement debits are separate paths and out of scope (carried c70daae5, 38b7e750, 43ff4085 stay open).
 pre-existing red: none. Part B: accurate.
 
+Landed: code c0eb24be3ff21415445f833dadf58b7eb0a02a62 (3.81.0), register 19f3349. Release: PyPI django-core-micha 3.81.0 published by the Publish workflow run 50146437504 (job log: wheel and sdist uploaded, run green). maana production receives S497 with its next DCM pin to 3.81.0; apps need the additive migration `0024_token_debit_sources`. Foreign and left open: `.tmp_codex_logs/` (untracked, not from this WO; likely DCM-AUTH-2/3 review scratch, propose ignore or delete by the operator).
+
 <!-- acceptance:begin -->
 Acceptance (local-stack, ; derived cause: none)
 
