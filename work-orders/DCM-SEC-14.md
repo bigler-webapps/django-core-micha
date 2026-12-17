@@ -48,7 +48,7 @@ WO-Format: 2
 - Tier 3: authentication and authorization decisions.
 - Effort: 5/10.
 - Before release, check which consumer apps call the activity ping and which scopes they use. A consumer without registration loses presence data until it registers.
-- Gate #1 pending (Gate record).
+- Gate #1 approved (Gate record).
 
 ## Risks
 - **Presence silently stops in an app:** the changelog lists the consumers, and each pin bump registers its scopes.
@@ -96,10 +96,11 @@ Register through `wo.py` only. Commit on `main`. After the release, the Security
 
 ## Gate record
 
+
+Gate #1 approved by the operator 2026-12-17 (BCO Expertenchat on biglmi, release of security wave 2: "Ich gebe sie frei, du koordinierst DCM"). DCM slot coordinated by the BCO Expertenchat after DCM-BILL-24.
 - Operator decision 2026-12-17 in the Security chat: creating the WOs, "Ja, anlegen".
 - Rules set by the Security chat without a further operator decision, named for Gate #1:
   - the activity ping fails closed for unregistered scopes;
   - S252 stays out until the operator decides it.
-- Gate #1 pending.
 
 ## Completion

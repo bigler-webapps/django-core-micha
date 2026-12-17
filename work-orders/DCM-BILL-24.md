@@ -74,7 +74,7 @@ Land with `land.py`; register row with landing SHA, review line and PyPI version
 
 ## Gate record
 
-Gate #1 pending (operator).
+Gate #1 approved by the operator 2026-12-17 (BCO Expertenchat on biglmi, answer to the gate question: "DCM-BILL-24,BCO-BILL-4,BCO-CI-13").
 
 ## Completion
 

@@ -34,7 +34,7 @@ WO-Format: 2
 - Tier 3: data exposure (files, deleted messages, secrets on disk).
 - Effort: 3/10.
 - No precondition.
-- Gate #1 pending (Gate record).
+- Gate #1 approved (Gate record).
 
 ## Risks
 - **A consumer depends on the original extension:** for example a download name shown to the user. The stored name changes only its extension. The display name stays if the model keeps one; check the consumers' upload fields.
@@ -85,10 +85,11 @@ Register through `wo.py` only. Commit on `main`. After the release, the Security
 
 ## Gate record
 
+
+Gate #1 approved by the operator 2026-12-17 (BCO Expertenchat on biglmi, release of security wave 2: "Ich gebe sie frei, du koordinierst DCM"). DCM slot coordinated by the BCO Expertenchat after DCM-BILL-24.
 - Operator decision 2026-12-17 in the Security chat: creating the WOs, "Ja, anlegen".
 - Rules set by the Security chat without a further operator decision, named for Gate #1:
   - forward only for stored files;
   - soft delete removes blobs.
-- Gate #1 pending.
 
 ## Completion
