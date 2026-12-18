@@ -19,6 +19,8 @@ def test_billing_route_and_object_action_inventory():
     # Any new endpoint or object portal argument requires a review of plan-change behavior.
     assert {(str(p.pattern), p.callback.__name__) for p in urlpatterns} == {
         ("me/", "me"), ("team/seats/", "team_seats"), ("cost-report/", "cost_report"),
+        ("team/invitations/", "invitations"), ("team/invitations/<int:invitation_id>/accept/", "accept"),
+        ("team/invitations/<int:invitation_id>/decline/", "decline"),
         ("checkout/", "checkout"), ("checkout/attempts/<str:reference>/", "checkout_attempt"),
         ("portal/", "portal"), ("withdrawal/", "withdrawal_list"),
         ("withdrawal/<int:purchase_id>/preview/", "withdrawal_preview"),

@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.82.0
+
+- S487: team seats become invitations the holder accepts. `POST team/seats/` no longer attaches an account: it creates a pending `TeamSeat` (new field `state`: `pending` or `active`, default `active`; additive migration `0025_team_seat_invitations` that keeps every existing seat active; a pending row always has `active=False`, one pending row per package and user). The owner gets the same `202 {"status":"invited"}` for a registered, an unknown and an unrelated address; an unknown address creates no row and sends no mail, and a malformed address is still `400`. `DELETE team/seats/` answers `200 {"status":"removed"}` in every case (it cancels a pending invitation or deactivates an active seat; the `removed` flag is gone), and `GET team/seats/` lists active seats only. A fixed bilingual notification mail goes to registered holders only, after commit; a delivery failure is logged and never changes the answer.
+- New holder endpoints under the billing prefix: `GET team/invitations/` (own pending invitations: `id`, plan, `ends_at`, `payer_name`), `POST team/invitations/<id>/accept/` and `POST team/invitations/<id>/decline/`. Only the invited account can use its invitation (another account gets `404`). Pending invitations do not count against the seat limit; accept checks the running package and the seat limit under a lock (`409 team_ended` / `409 seat_limit`). A declined or cancelled invitation is deleted, so a later invite is not blocked.
+- BREAKING for callers of `POST team/seats/` (now `202 {"status":"invited"}` instead of `201 {"user_id"}`) and `DELETE team/seats/` (now `{"status":"removed"}` instead of `{"removed": bool}`); the maana consumer shadows the dcm route with its own endpoint and adopts the invitation flow in MAANA-SEC-4.
+- The seat invitation mail is sent detached from the request with a 24 h cooldown per package and address.
+- Access state and the operator account list ignore pending invitations (neither an active nor an ended seat); billing and charge paths keep reading active seats only. Consumers that create `TeamSeat(active=True)` rows directly keep working: the new field defaults to `active`.
+
 ## 3.81.0
 
 - S497: the declaration acknowledgement mail no longer repeats submitted text. It carries only fixed text, the declaration kind (and the cancellation type) from the fixed mapping, the reference and the receipt time; name, e-mail, contract hint, reason, message and requested end date are gone from the body. Recipient, subject, status and attempt bookkeeping are unchanged.

@@ -26,9 +26,16 @@ class TeamPackage(models.Model):
     seats=models.PositiveIntegerField(); starts_at=models.DateTimeField(); ends_at=models.DateTimeField(); stripe_ref=models.CharField(max_length=255,unique=True)
 class TeamSeat(models.Model):
     package=models.ForeignKey(TeamPackage,on_delete=models.CASCADE,related_name="team_seats"); user=models.ForeignKey(User,on_delete=models.CASCADE,related_name="billing_team_seats")
+    PENDING="pending"; ACTIVE="active"
+    STATES=((PENDING,"pending"),(ACTIVE,"active"))
     active=models.BooleanField(default=True); created_at=models.DateTimeField(default=timezone.now); removed_at=models.DateTimeField(null=True,blank=True)
+    # An invitation is state=pending with active=False, so no `active=True` reader ever sees it as a seat. Rows created
+    # without the field (consumer endpoints, data from before the field existed) are seats the holder already holds.
+    state=models.CharField(max_length=8,choices=STATES,default=ACTIVE)
     class Meta:
-        constraints=[models.UniqueConstraint(fields=("package","user"),condition=Q(active=True),name="dcm_bill_active_seat_unique")]
+        constraints=[models.UniqueConstraint(fields=("package","user"),condition=Q(active=True),name="dcm_bill_active_seat_unique"),
+            models.UniqueConstraint(fields=("package","user"),condition=Q(state="pending"),name="dcm_bill_pending_seat_unique"),
+            models.CheckConstraint(condition=~Q(state="pending")|Q(active=False),name="dcm_bill_pending_seat_inactive")]
 
 class TeamBinding(models.Model):
     app = models.CharField(max_length=80)

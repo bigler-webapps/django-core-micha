@@ -147,7 +147,7 @@ def accounts(request):
     now=timezone.now(); subs=defaultdict(list)
     for x in Subscription.objects.filter(user_id__in=ids): subs[x.user_id].append(x)
     seats=defaultdict(list)
-    for x in TeamSeat.objects.filter(user_id__in=ids).select_related("package"): seats[x.user_id].append(x)
+    for x in TeamSeat.objects.filter(user_id__in=ids,state=TeamSeat.ACTIVE).select_related("package"): seats[x.user_id].append(x)
     free=defaultdict(list)
     for x in FreeAccess.objects.filter(user_id__in=ids).order_by("-granted_at","-pk"): free[x.user_id].append(x)
     balances=defaultdict(int)

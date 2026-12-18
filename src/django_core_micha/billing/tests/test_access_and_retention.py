@@ -38,7 +38,7 @@ def test_team_removal_and_non_owner_cannot_manage():
     assert team_seats(req).status_code==404
     req=RequestFactory().delete("/team/seats/",data=json.dumps({"email":member.email}),content_type="application/json"); req.user=owner
     import json as jsonlib
-    assert jsonlib.loads(team_seats(req).content)["removed"] is True
+    assert jsonlib.loads(team_seats(req).content)=={"status":"removed"}
     assert not TeamSeat.objects.filter(package=pkg,active=True).exists()
 
 def test_debit_interleaving_never_spends_past_balance():

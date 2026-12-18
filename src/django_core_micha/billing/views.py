@@ -10,6 +10,7 @@ from django.http import JsonResponse
 from django.utils import timezone
 from django.views.decorators.http import require_GET, require_http_methods
 from django.views.decorators.csrf import csrf_exempt, csrf_protect, ensure_csrf_cookie
+from . import seat_invitations
 from .config import load_billing_config
 from .models import TeamPackage, TeamSeat, AICostRecord, TokenEntry, Purchase, CheckoutAttempt, Contract, ContractPayment, Declaration, Refund
 from .services import access_state, token_balance, models_q_expiry
@@ -133,16 +134,9 @@ def me(request):
                 "reason": effective.reason}
     if _contract_config_enabled(): result["contract"]=contract_summary(chosen_contract,now) if chosen_contract else None
     if held:
-        owner=held.package.owner
-        payer_name=owner.get_full_name().strip() or owner.email or owner.username  # never the database id
-        result["seat"]={"plan_key":held.package.plan_key,"plan_name":plans.get(held.package.plan_key,""),"ends_at":held.package.ends_at.isoformat(),"payer_name":payer_name}
+        result["seat"]={"plan_key":held.package.plan_key,"plan_name":plans.get(held.package.plan_key,""),"ends_at":held.package.ends_at.isoformat(),"payer_name":seat_invitations.payer_name(held.package.owner)}
     response=JsonResponse(result); response["Cache-Control"]="no-store"  # it now carries the seat holders' names and emails
     return response
-def _target(data):
-    value=data.get("user_id") or data.get("email")
-    if not value: raise ValueError
-    lookup={"pk":value} if data.get("user_id") else {"email__iexact":value}
-    return get_user_model().objects.get(**lookup)
 @csrf_protect  # explicit: a session-authenticated mutation must not depend on the host app's middleware stack
 @require_http_methods(["GET","POST","DELETE"])
 @transaction.atomic
@@ -160,16 +154,14 @@ def team_seats(request):
     if not pkg: return JsonResponse({"detail":"no_active_team"},status=404)
     if request.method=="GET": return JsonResponse({"seats":[{"user_id":s.user_id} for s in pkg.team_seats.filter(active=True)]})
     import json
-    try: target=_target(json.loads(request.body or b"{}"))
+    # S487: one answer for a registered, an unknown and an unrelated address; only the holder's own accept activates a seat
+    try: target=seat_invitations.find_target(json.loads(request.body or b"{}"))
     except Exception: return JsonResponse({"detail":"invalid_user"},status=400)
     if request.method=="POST":
-        with transaction.atomic():
-            pkg=TeamPackage.objects.select_for_update().get(pk=pkg.pk)
-            if pkg.team_seats.filter(active=True).count()>=pkg.seats and not pkg.team_seats.filter(user=target,active=True).exists(): return JsonResponse({"detail":"seat_limit"},status=409)
-            TeamSeat.objects.get_or_create(package=pkg,user=target,active=True)
-        return JsonResponse({"user_id":target.pk},status=201)
-    updated=pkg.team_seats.filter(user=target,active=True).update(active=False,removed_at=timezone.now())
-    return JsonResponse({"removed":bool(updated)})
+        seat_invitations.invite(pkg,target)
+        return JsonResponse(seat_invitations.INVITED,status=202)
+    seat_invitations.withdraw(pkg,target)
+    return JsonResponse({"status":"removed"})
 @require_GET
 def cost_report(request):
     tokens=request.headers.get("Authorization","")

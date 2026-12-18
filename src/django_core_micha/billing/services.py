@@ -30,7 +30,7 @@ def access_state(user):
         if end and s.status in ("active","trialing","past_due") and end>now: candidates.append((end,"subscription"))
         elif s.ended_at: ends.append(s.ended_at)
         elif end and end<=now and s.status in ("active","trialing","past_due","canceled","unpaid","incomplete_expired"): ends.append(end)
-    for seat in TeamSeat.objects.filter(user=user).select_related("package"):
+    for seat in TeamSeat.objects.filter(user=user,state=TeamSeat.ACTIVE).select_related("package"):  # a pending invitation is neither a seat nor an ended one
         p=seat.package
         if seat.active and p.starts_at<=now<p.ends_at: candidates.append((p.ends_at,"team"))
         elif not seat.active and seat.removed_at: ends.append(seat.removed_at)

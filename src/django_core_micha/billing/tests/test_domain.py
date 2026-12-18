@@ -33,9 +33,11 @@ def test_access_subscription_team_free_and_seat_limit():
     from django.test import RequestFactory
     import json
     rf=RequestFactory(); req=rf.post("/team/seats/",data=json.dumps({"user_id":member.pk}),content_type="application/json"); req.user=owner
-    assert response(req).status_code==201
+    assert response(req).status_code==202
+    assert access_state(member).status=="read_only"  # an invitation grants nothing until the holder accepts
+    seat=TeamSeat.objects.get(package=pkg,user=member); seat.state=TeamSeat.ACTIVE; seat.active=True; seat.save()
     req=rf.post("/team/seats/",data=json.dumps({"user_id":other.pk}),content_type="application/json"); req.user=owner
-    assert response(req).status_code==409
+    assert response(req).status_code==202  # invitations do not count against the limit; accept does
     assert access_state(member).source=="team"
     TeamSeat.objects.filter(package=pkg,user=member).update(active=False,removed_at=timezone.now())
     assert access_state(member).status=="read_only" and access_state(member).ends_at is not None
