@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "wo": "DCM-CHAT-45",
+  "criteria": [
+    {"id": "DCM-CHAT-45-T1", "type": "T", "scope": "backend"}
+  ]
+}
