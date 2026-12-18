@@ -58,6 +58,7 @@ class EnrollmentTransport:
             headers={"Authorization": f"Bearer {credential}", "Accept": "application/json",
                      "User-Agent": "django-core-micha/ai-policy",
                      "X-DCM-Operator-Route-Versions": "1,2",
+                     "X-DCM-Access-Contract-Versions": "1,2",
                      **({"Content-Type": "application/json"} if data is not None else {})})
         try:
             with self.opener.open(request, timeout=self.timeout) as response:

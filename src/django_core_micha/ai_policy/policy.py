@@ -7,6 +7,7 @@ from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
+from .access_upgrade import is_contract_upgrade_pair, upgrade_allowed
 from .transport import EnrollmentTransport
 
 PROVIDER_FAMILIES = {
@@ -286,15 +287,22 @@ def apply_policy(value):
                 return False
             if current.access is not None and checked.access is None:
                 raise PolicyError("invalid_access_contract")
-            if current.operator_route is not None and current.operator_route["route"] is not None and checked.operator_route is None:
-                raise PolicyError("invalid_operator_contract")
-            if checked.revision == current.revision:
+            contract_upgrade = is_contract_upgrade_pair(current.access, checked.access)
+            equal_revision = checked.revision == current.revision
+            old = None
+            if equal_revision:
                 old = {"app_id": current.app_id, "environment": current.environment, "revision": current.revision,
                        "allowed": current.allowed, "standard": {"source_id": current.standard_source_id,
                        "model_id": current.standard_model_id}, "families": current.families, "verified_execution": current.verified_execution,
                        "default_family": ({"provider": current.default_provider, "family": current.default_family}
                                           if current.default_provider else None), "operator_route": current.operator_route,
                        "access": current.access}
+            if equal_revision and contract_upgrade and not upgrade_allowed(old, checked):
+                raise PolicyError("conflicting_revision")
+            if (not contract_upgrade and current.operator_route is not None and current.operator_route["route"] is not None
+                    and checked.operator_route is None):
+                raise PolicyError("invalid_operator_contract")
+            if equal_revision and not contract_upgrade:
                 if old != checked.as_dict():
                     raise PolicyError("conflicting_revision")
                 return False

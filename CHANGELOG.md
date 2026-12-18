@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.85.0
+
+- DCM-CHAT-45: `EnrollmentTransport` now requests Access contract v2 (`X-DCM-Access-Contract-Versions: 1,2` on the policy GET, next to `X-DCM-Operator-Route-Versions: 1,2`), so a BCO that serves Claude-Abo operator grants delivers them to the consumer.
+- A stored BCO-UI-26 policy (Access v1, possibly with an `operator_route`) is upgraded in place when the same revision arrives as Access v2: once, only when every other policy field is identical and the stored route matches the v2 operator chat grant (same source and model). The upgrade stores the v2 access, clears `operator_route` and the acknowledgement binding and acknowledges the revision again. There is no downgrade: a v1 state at the same revision after v2 is refused with `conflicting_revision`; any other equal-revision difference still is. A consumer that stored a route no longer stops with `invalid_operator_contract` or `conflicting_revision` on its first v2 refresh.
+- No migration, no new dependency.
+
 ## 3.84.0
 
 - BREAKING for apps that record activity (S285): `POST activity/ping/` is refused (`404`, nothing written) unless the app registered an `ActivityPolicy` for its `app_key` and that policy implements the new `can_record_activity(*, actor, app_key, content_type, object_id) -> bool` and returns `True` for the user. An unregistered scope, a denying policy and a policy that only has `can_read_activity` all fail closed, and a denial does not confirm whether the scope exists. An app that does not register keeps working but loses presence data until it does. Known consumer: jg-ferien (`app_key` `jg-ferien`, `JgActivityPolicy` has only `can_read_activity`); it must add `can_record_activity` in the same pin bump. No other app in the estate calls the ping.

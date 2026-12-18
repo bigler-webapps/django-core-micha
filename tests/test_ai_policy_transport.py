@@ -34,6 +34,20 @@ def test_enrollment_requests_include_expected_headers():
     assert post_request.get_header("Content-type") == "application/json"
 
 
+def test_policy_get_advertises_access_and_operator_route_versions():
+    class Opener:
+        def __init__(self):
+            self.requests = []
+        def open(self, request, timeout):
+            self.requests.append(request)
+            return BytesIO(b"{}")
+    opener = Opener()
+    with override_settings(DCM_AI_POLICY_BASE_URL="https://example.test", DCM_AI_POLICY_ENROLLMENT_CREDENTIAL="secret"):
+        EnrollmentTransport(opener=opener).get()
+    assert opener.requests[0].get_header("X-dcm-access-contract-versions") == "1,2"
+    assert opener.requests[0].get_header("X-dcm-operator-route-versions") == "1,2"
+
+
 def test_versioned_wire_fields_and_legacy_ack():
     import json
     class Opener:

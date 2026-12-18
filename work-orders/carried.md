@@ -58,6 +58,10 @@ Accepted findings of a closing review pass that were deliberately not fixed. One
 | 2026-12-18 | DCM-SEC-14 | `tests/test_security_notifications.py` (`test_passkey_removal_requires_recent_reauthentication`) | The test pins the status code and the `reauthenticate` flow but not the top-level `"status": 401` key of the headless-shaped body that the ucm `apiClient` relies on. | nit |
 | 2026-12-18 | DCM-SEC-14 | `tests/test_ws_permissions.py` (`_connect_bypasses_base_check`) | Only delegation through `super().connect()` is tested; the explicit `BaseSecureConsumer.connect(self)` branch and the `inspect.unwrap` path for a decorated `connect` are not pinned. | nit |
 | 2026-12-18 | DCM-SEC-14 | `src/django_core_micha/activity/tests/test_services.py` | The ping gate test does not cover a non-callable `can_record_activity` attribute (the code refuses it fail-closed, but no test pins it). | nit |
+| 2026-12-18 | DCM-CHAT-45 | `src/django_core_micha/ai_policy/access_upgrade.py` (`_lists_pair`, `_without_pair`) | `_lists_pair` checks only `allowed` and family rows, while `_without_pair` also strips the pair from `verified_execution` and `legacy` lists on both sides, so a v2 that still lists the pair there is not refused at an equal revision; an old family `legacy` list against a v2 row without the `legacy` key refuses with `conflicting_revision`. | nit |
+| 2026-12-18 | DCM-CHAT-45 | `tests/test_ai_policy_access_upgrade.py` (`test_stored_route_carrying_model_id_resolves_by_that_pair`) | The stored-route test has a single matching Claude family row, so it would still pass if `_route_pair` ignored `route["model_id"]`; the `model_id` branch is not pinned. | defect |
+| 2026-12-18 | DCM-CHAT-45 | `tests/test_ai_policy_access_upgrade.py` | No test fails when the `_comparable_top_level` comparison is removed: the top-level `verified_execution` test also changes the groups, and the pair-listing test is refused earlier by `_pair_stripped_one_sidedly`. | defect |
+| 2026-12-18 | DCM-CHAT-45 | `tests/test_ai_policy_access_upgrade.py` | Two tests clear `AIModelPolicy` mid-test to pack two scenarios into one function. | nit |
 
 ## Resolved
 
