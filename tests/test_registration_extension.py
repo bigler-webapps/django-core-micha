@@ -388,6 +388,80 @@ def test_failed_extension_rolls_back_qr_quota_update(monkeypatch):
 
 
 @pytest.mark.django_db
+def test_confirmation_after_signup_mode_switch_is_refused():
+    token = create_pending_registration_token(
+        email="switched@example.com", mode=SIGNUP_MODE_OPEN
+    )
+    ExtensionViewSet.policy = _policy(access_code=True)
+    response = _dispatch(
+        ExtensionViewSet,
+        "register_confirm",
+        {"token": token, "password": "Valid-Confirm-Password-927!"},
+    )
+    assert response.status_code == 400
+    assert response.data == {"code": "Auth.SELF_SIGNUP_DISABLED"}
+    assert not get_user_model().objects.filter(email__iexact="switched@example.com").exists()
+
+
+@pytest.mark.django_db
+def test_confirmation_with_invalidated_access_code_is_refused_without_single_use():
+    code = AccessCode.objects.create(code="revoked-before-confirm")
+    token = create_pending_registration_token(
+        email="revoked@example.com",
+        mode=SIGNUP_MODE_ACCESS_CODE,
+        access_code=code.code,
+    )
+    AccessCode.objects.filter(pk=code.pk).update(is_active=False)
+    ExtensionViewSet.policy = _policy(access_code=True, single_use=False)
+    response = _dispatch(
+        ExtensionViewSet,
+        "register_confirm",
+        {"token": token, "password": "Valid-Confirm-Password-927!"},
+    )
+    assert response.status_code == 400
+    assert response.data == {"code": "Auth.ACCESS_CODE_INVALID_OR_INACTIVE"}
+    assert not get_user_model().objects.filter(email__iexact="revoked@example.com").exists()
+
+
+@pytest.mark.django_db
+def test_confirmation_of_access_code_token_without_code_is_refused():
+    token = create_pending_registration_token(
+        email="no-code@example.com",
+        mode=SIGNUP_MODE_ACCESS_CODE,
+        access_code=None,
+    )
+    ExtensionViewSet.policy = _policy(access_code=True, single_use=False)
+    response = _dispatch(
+        ExtensionViewSet,
+        "register_confirm",
+        {"token": token, "password": "Valid-Confirm-Password-927!"},
+    )
+    assert response.status_code == 400
+    assert response.data == {"code": "Auth.ACCESS_CODE_REQUIRED"}
+    assert not get_user_model().objects.filter(email__iexact="no-code@example.com").exists()
+
+
+@pytest.mark.django_db
+def test_confirmation_in_open_mode_does_not_consume_a_carried_access_code():
+    code = AccessCode.objects.create(code="carried-in-open-mode")
+    token = create_pending_registration_token(
+        email="open-with-code@example.com",
+        mode=SIGNUP_MODE_OPEN,
+        access_code=code.code,
+    )
+    ExtensionViewSet.policy = _policy(access_code=False, single_use=True)
+    response = _dispatch(
+        ExtensionViewSet,
+        "register_confirm",
+        {"token": token, "password": "Valid-Confirm-Password-927!"},
+    )
+    assert response.status_code == 201
+    assert get_user_model().objects.filter(email__iexact="open-with-code@example.com").exists()
+    code.refresh_from_db()
+    assert code.is_active
+
+
+@pytest.mark.django_db
 def test_expired_pending_token_is_rejected_before_binding_application():
     payload = signing.loads(
         create_pending_registration_token(

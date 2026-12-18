@@ -21,7 +21,6 @@ from rest_framework.exceptions import AuthenticationFailed, PermissionDenied, Va
 
 from allauth.mfa.models import Authenticator
 from allauth.account.models import EmailAddress
-from allauth.account.adapter import get_adapter
 
 from django_core_micha.invitations.mixins import InviteActionsMixin
 from django_core_micha.invitations.access_codes import validate_access_code_or_error
@@ -706,12 +705,25 @@ class BaseUserViewSet(InviteActionsMixin, viewsets.ModelViewSet):
 
         policy_state = get_policy_state(self.get_auth_policy())
 
+        # S300: the pending token may be up to 24h old. Re-check the signup
+        # mode against the current policy, exactly as register_request does.
+        if mode not in policy_state.signup_modes:
+            return Response(
+                {"code": "Auth.SELF_SIGNUP_DISABLED"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
         user_creation_conflict = False
         try:
             with transaction.atomic():
-                # Atomically consume the access-code if single-use is enabled.
-                if access_code and policy_state.access_code_single_use:
-                    validate_access_code_or_error(access_code, consume=True)
+                # S300: the access code must still be valid at confirm time,
+                # whether or not it is single-use. Single-use codes are
+                # consumed atomically (R1).
+                if mode_requires_access_code(mode):
+                    validate_access_code_or_error(
+                        access_code,
+                        consume=bool(policy_state.access_code_single_use),
+                    )
 
                 # S30: atomically consume the QR token (no-op when
                 # SIGNUP_QR_TOKEN_MODEL not configured).
@@ -873,9 +885,25 @@ class PasskeyViewSet(viewsets.ViewSet):
         return Response(data)
 
     def destroy(self, request, pk=None):
+        from allauth.core.exceptions import ReauthenticationRequired
+        from allauth.mfa.webauthn.internal.flows import remove_authenticator
+
         obj = get_object_or_404(Authenticator, pk=pk, user=request.user, type=Authenticator.Type.WEBAUTHN)
-        obj.delete()
-        get_adapter(request).send_notification_mail("mfa/email/webauthn_removed", request.user)
+        # S278: allauth's flow enforces recent re-authentication (it raises
+        # ReauthenticationRequired, which allauth's AccountMiddleware answers),
+        # deletes the authenticator, cleans up dangling recovery codes, sends
+        # `authenticator_removed` and the `mfa/email/webauthn_removed` mail.
+        try:
+            remove_authenticator(request, obj)
+        except ReauthenticationRequired:
+            # Outside allauth's headless views the exception would become an HTML
+            # redirect to the login page. Answer in the headless shape the SPA
+            # client reacts to (401 + `reauthenticate` flow); nothing was removed.
+            # allauth's ReauthenticationResponse is not used: it needs `request.allauth.headless`, set only by headless views.
+            return Response(
+                {"status": 401, "data": {"flows": [{"id": "reauthenticate"}]}},
+                status=status.HTTP_401_UNAUTHORIZED,
+            )
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 

@@ -23,10 +23,23 @@ class AllowPolicy:
     def can_read_activity(self, **kwargs):
         return True
 
+    def can_record_activity(self, **kwargs):
+        return True
+
 
 class DenyPolicy:
     def can_read_activity(self, **kwargs):
         return False
+
+    def can_record_activity(self, **kwargs):
+        return False
+
+
+class ReadOnlyPolicy:
+    """Registered policy that predates can_record_activity."""
+
+    def can_read_activity(self, **kwargs):
+        return True
 
 
 @pytest.fixture
@@ -77,7 +90,7 @@ def _make_bucket(*, content_type, object_id, user, bucket_start, active_seconds,
 
 
 @pytest.mark.django_db
-def test_two_pings_in_same_bucket_accumulate_into_one_row(user, widget):
+def test_two_pings_in_same_bucket_accumulate_into_one_row(user, widget, allow_policy):
     record_ping(actor=user, app_key=APP_KEY, content_type_label=CONTENT_TYPE_LABEL, object_id=widget.pk)
     record_ping(actor=user, app_key=APP_KEY, content_type_label=CONTENT_TYPE_LABEL, object_id=widget.pk)
 
@@ -90,7 +103,7 @@ def test_two_pings_in_same_bucket_accumulate_into_one_row(user, widget):
 
 
 @pytest.mark.django_db
-def test_pings_against_different_scope_objects_stay_separate(user, widget, other_widget):
+def test_pings_against_different_scope_objects_stay_separate(user, widget, other_widget, allow_policy):
     record_ping(actor=user, app_key=APP_KEY, content_type_label=CONTENT_TYPE_LABEL, object_id=widget.pk)
     record_ping(actor=user, app_key=APP_KEY, content_type_label=CONTENT_TYPE_LABEL, object_id=other_widget.pk)
 
@@ -99,6 +112,55 @@ def test_pings_against_different_scope_objects_stay_separate(user, widget, other
         str(widget.pk),
         str(other_widget.pk),
     }
+
+
+@pytest.mark.django_db
+def test_record_ping_passes_resolved_scope_to_policy(user, widget, content_type):
+    calls = []
+
+    class RecordingPolicy:
+        def can_record_activity(self, **kwargs):
+            calls.append(kwargs)
+            return True
+
+    register_activity_policy("ping-args-app", RecordingPolicy())
+    try:
+        record_ping(
+            actor=user, app_key="ping-args-app",
+            content_type_label=CONTENT_TYPE_LABEL, object_id=widget.pk,
+        )
+    finally:
+        unregister_activity_policy("ping-args-app")
+
+    assert calls == [
+        {
+            "actor": user,
+            "app_key": "ping-args-app",
+            "content_type": content_type,
+            "object_id": str(widget.pk),
+        }
+    ]
+    assert isinstance(calls[0]["content_type"], ContentType)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "policy",
+    [None, DenyPolicy(), ReadOnlyPolicy()],
+    ids=["unregistered", "denies", "lacks-can-record-activity"],
+)
+def test_ping_is_refused_and_writes_nothing_unless_policy_allows(user, widget, policy):
+    if policy is not None:
+        register_activity_policy("ping-gate-app", policy)
+    try:
+        with pytest.raises(ActivityPermissionDenied):
+            record_ping(
+                actor=user, app_key="ping-gate-app",
+                content_type_label=CONTENT_TYPE_LABEL, object_id=widget.pk,
+            )
+    finally:
+        unregister_activity_policy("ping-gate-app")
+    assert not ActivityBucket.objects.exists()
 
 
 # --- Required test 3: rollup to requested granularity, row count matches coarse not stored ---

@@ -55,6 +55,9 @@ Accepted findings of a closing review pass that were deliberately not fixed. One
 | 2026-12-17 | DCM-SEC-11 | `src/django_core_micha/billing/tests/test_withdrawal_token_hold.py` | `apply_confirmed_refund` ordering by `refusal_rank` is untested for a refused declaration with a higher pk than the open one; no test calls `request_declaration_withdrawal` directly on an already refused declaration. | defect |
 | 2026-12-17 | DCM-SEC-11 | `src/django_core_micha/billing/tests/test_central_withdrawal_refusal.py` | `test_raised_refusal_and_user_responses` asserts only status code below 400 and no reported withdrawal for the two views; it does not pin the response body of the new pending request. | nit |
 | 2026-12-17 | DCM-SEC-11 | `src/django_core_micha/billing/payment_delivery_refunds.py` (`_hold_generation`, `latest_hold_total`, `release_withdrawal_tokens`) | The expiry-row lookups by reference prefix are not scoped by owner accounts, and the release issues per-row queries; measure with `EXPLAIN ANALYZE` on a populated ledger before changing. | nit |
+| 2026-12-18 | DCM-SEC-14 | `tests/test_security_notifications.py` (`test_passkey_removal_requires_recent_reauthentication`) | The test pins the status code and the `reauthenticate` flow but not the top-level `"status": 401` key of the headless-shaped body that the ucm `apiClient` relies on. | nit |
+| 2026-12-18 | DCM-SEC-14 | `tests/test_ws_permissions.py` (`_connect_bypasses_base_check`) | Only delegation through `super().connect()` is tested; the explicit `BaseSecureConsumer.connect(self)` branch and the `inspect.unwrap` path for a decorated `connect` are not pinned. | nit |
+| 2026-12-18 | DCM-SEC-14 | `src/django_core_micha/activity/tests/test_services.py` | The ping gate test does not cover a non-callable `can_record_activity` attribute (the code refuses it fail-closed, but no test pins it). | nit |
 
 ## Resolved
 

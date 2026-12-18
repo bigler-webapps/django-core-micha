@@ -4,9 +4,11 @@ from unittest.mock import patch
 
 import pytest
 from allauth.account.internal.flows import manage_email, password_change
+from allauth.account.internal.flows.login import record_authentication
 from allauth.account.models import EmailAddress
 from allauth.core import context
 from allauth.mfa.models import Authenticator
+from allauth.mfa.signals import authenticator_removed
 from allauth.mfa.totp.internal import flows as totp_flows
 from django.contrib.auth import get_user_model
 from django.contrib.auth.tokens import default_token_generator
@@ -139,17 +141,55 @@ def test_changed_email_notifies_previous_address(user):
     assert mail.outbox[0].to == ["old@example.com"]
 
 
-def test_passkey_removal_sends_notification(user):
-    key = Authenticator.objects.create(user=user, type=Authenticator.Type.WEBAUTHN, data={})
+def delete_passkey(user, key, *, reauthenticated):
     request = APIRequestFactory().delete("/passkeys/1/", REMOTE_ADDR="198.51.100.7")
+    request.session = {}
     force_authenticate(request, user=user)
+    if reauthenticated:
+        record_authentication(request, user, method="password", reauthenticated=True)
     with context.request_context(request):
-        response = PasskeyViewSet.as_view({"delete": "destroy"})(request, pk=key.pk)
+        return PasskeyViewSet.as_view({"delete": "destroy"})(request, pk=key.pk)
+
+
+def test_passkey_removal_sends_notification_and_signal(user):
+    key = Authenticator.objects.create(user=user, type=Authenticator.Type.WEBAUTHN, data={})
+    removed = []
+
+    def receiver(sender, **kwargs):
+        removed.append(kwargs["authenticator"].type)
+
+    authenticator_removed.connect(receiver)
+    try:
+        response = delete_passkey(user, key, reauthenticated=True)
+    finally:
+        authenticator_removed.disconnect(receiver)
     assert response.status_code == 204
     assert not Authenticator.objects.filter(pk=key.pk).exists()
+    assert removed == [Authenticator.Type.WEBAUTHN]
     assert len(mail.outbox) == 1
     assert mail.outbox[0].to == [user.email]
     assert "Security Key Removed" in mail.outbox[0].subject
+
+
+def test_passkey_removal_requires_recent_reauthentication(user):
+    key = Authenticator.objects.create(user=user, type=Authenticator.Type.WEBAUTHN, data={})
+    response = delete_passkey(user, key, reauthenticated=False)
+    assert response.status_code == 401
+    assert "reauthenticate" in [flow["id"] for flow in response.data["data"]["flows"]]
+    assert Authenticator.objects.filter(pk=key.pk).exists()
+    assert not mail.outbox
+
+
+def test_passkey_removal_cleans_up_recovery_codes_with_last_factor(user):
+    key = Authenticator.objects.create(user=user, type=Authenticator.Type.WEBAUTHN, data={})
+    other = Authenticator.objects.create(user=user, type=Authenticator.Type.WEBAUTHN, data={})
+    codes = Authenticator.objects.create(user=user, type=Authenticator.Type.RECOVERY_CODES, data={})
+
+    assert delete_passkey(user, key, reauthenticated=True).status_code == 204
+    assert Authenticator.objects.filter(pk=codes.pk).exists()
+
+    assert delete_passkey(user, other, reauthenticated=True).status_code == 204
+    assert not Authenticator.objects.filter(user=user).exists()
 
 
 def test_delivery_failure_does_not_block_password_change(user, caplog):

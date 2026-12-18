@@ -1,15 +1,23 @@
-"""Consumer-supplied read-authorization hook for activity.
+"""Consumer-supplied authorization hook for activity (recording and reading).
 
 dcm must never learn what a scope object *is* or what "may manage this scope"
 means for a given consumer (that is exactly the domain knowledge this WO forbids
 dcm from acquiring) — so, mirroring messaging's `MessagingPolicy` pattern
-(django_core_micha.messaging.policy), the read-permission decision is delegated
-to a per-app-registered policy object. Recording (the ping endpoint) needs no
-policy: it is always the acting user's own presence.
+(django_core_micha.messaging.policy), both decisions are delegated to a
+per-app-registered policy object:
+
+- `can_read_activity` gates the query view (per-user presence is a privacy
+  surface).
+- `can_record_activity` gates the ping endpoint: presence is recorded only for
+  a scope the app registered a policy for, and only when the policy allows the
+  acting user to be present in that scope. Without this gate any authenticated
+  user could write presence rows for arbitrary (app_key, scope) pairs.
 
 Fails CLOSED: `get_activity_policy` raises `LookupError` for an unregistered
-app_key. The query view must treat that as a denial (403), never as an implicit
-"allow" — do not default this open.
+app_key. Both the query and the ping path treat that as a denial (surfaced as
+404 so a denial never confirms whether the scope exists), never as an implicit
+"allow" — do not default this open. A registered policy that does not implement
+`can_record_activity` also denies recording.
 """
 
 from __future__ import annotations
@@ -23,6 +31,8 @@ User: TypeAlias = type(get_user_model())
 
 class ActivityPolicy(Protocol):
     def can_read_activity(self, *, actor: User, app_key: str, content_type, object_id: str) -> bool: ...
+
+    def can_record_activity(self, *, actor: User, app_key: str, content_type, object_id: str) -> bool: ...
 
 
 _POLICIES: dict[str, ActivityPolicy] = {}

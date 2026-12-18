@@ -42,7 +42,11 @@ def _parse_anchor(raw):
 
 
 class ActivityPingView(APIView):
-    """Recording is always the actor's own presence — no policy check needed."""
+    """Records the actor's own presence, gated by the registered ActivityPolicy.
+
+    An unregistered scope or a denied ping maps to 404 through `_service`, the
+    same as the query view, so a denial never confirms whether the scope exists.
+    """
 
     permission_classes = [IsAuthenticated]
 

@@ -361,3 +361,65 @@ def test_inventory_base_secure_consumer_subclass_passes():
         assert not any("_SecureConsumer" in v for v in violations)
     finally:
         delattr(mod, "_SecureConsumer")
+
+
+def _inventory_violations_for(consumer_cls):
+    from django_core_micha.auth import ws_permissions as mod
+
+    consumer_cls.__module__ = mod.__name__
+    setattr(mod, consumer_cls.__name__, consumer_cls)
+    try:
+        return [v for v in assert_all_consumers_secure([mod.__name__]) if consumer_cls.__name__ in v]
+    finally:
+        delattr(mod, consumer_cls.__name__)
+
+
+def test_inventory_flags_connect_override_that_skips_base_check():
+    class _BypassingConsumer(BaseSecureConsumer):
+        async def connect(self):
+            await self.accept()
+
+    assert _inventory_violations_for(_BypassingConsumer)
+
+
+def test_inventory_flags_base_ahead_of_mixin_in_mro():
+    class _PlainBase:
+        async def connect(self):
+            await self.accept()
+
+    class _ReorderedConsumer(_PlainBase, BaseSecureConsumer):
+        pass
+
+    assert _inventory_violations_for(_ReorderedConsumer)
+
+
+def test_inventory_inherited_exemption_does_not_hide_connect_bypass():
+    class _ExemptBase:
+        _WS_AUDIT_EXEMPT = "S112: test base"
+
+    class _InheritingBypassConsumer(_ExemptBase, BaseSecureConsumer):
+        async def connect(self):
+            await self.accept()
+
+    assert _inventory_violations_for(_InheritingBypassConsumer)
+
+
+def test_inventory_own_exemption_on_secure_subclass_is_not_reported():
+    class _ExemptBase:
+        _WS_AUDIT_EXEMPT = "S112: test base"
+
+    class _OwnExemptBypassConsumer(_ExemptBase, BaseSecureConsumer):
+        _WS_AUDIT_EXEMPT = "S112: declared on the class itself"
+
+        async def connect(self):
+            await self.accept()
+
+    assert _inventory_violations_for(_OwnExemptBypassConsumer) == []
+
+
+def test_inventory_allows_connect_override_that_calls_super():
+    class _DelegatingConsumer(BaseSecureConsumer):
+        async def connect(self):
+            await super().connect()
+
+    assert _inventory_violations_for(_DelegatingConsumer) == []

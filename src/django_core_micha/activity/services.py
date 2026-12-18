@@ -14,7 +14,7 @@ from .policy import get_activity_policy
 
 
 class ActivityPermissionDenied(PermissionError):
-    """Raised when the registered ActivityPolicy denies a read."""
+    """Raised when the registered ActivityPolicy denies a read or a ping."""
 
 
 class ActivityValidationError(ValueError):
@@ -60,8 +60,27 @@ def record_ping(*, actor, app_key: str, content_type_label: str, object_id: str)
       background tab) inflate active_seconds far beyond real presence.
     - The final increment is a single .update() with an F() expression, not a
       read-modify-.save() race.
+
+    Recording is gated by the app's registered ActivityPolicy and fails closed:
+    an unregistered app_key, or a policy without `can_record_activity`, denies.
     """
+    try:
+        policy = get_activity_policy(app_key)
+    except LookupError as exc:
+        raise ActivityPermissionDenied(
+            f"No activity policy registered for {app_key!r} — denying by default."
+        ) from exc
+    can_record = getattr(policy, "can_record_activity", None)
+    if not callable(can_record):
+        raise ActivityPermissionDenied(
+            f"Activity policy for {app_key!r} does not implement can_record_activity — denying by default."
+        )
     content_type = _resolve_content_type(content_type_label=content_type_label)
+    if not can_record(
+        actor=actor, app_key=app_key, content_type=content_type, object_id=str(object_id)
+    ):
+        raise ActivityPermissionDenied("Not permitted to record activity for this scope.")
+
     now = timezone.now()
     bucket_start = floor_to_bucket_start(now)
     max_credit_seconds = max(
@@ -186,8 +205,7 @@ def query_activity(
     anchor=None,
 ):
     """Return rolled-up activity rows for a scope, gated by the registered
-    ActivityPolicy — reading is a privacy surface (per-user presence), unlike
-    recording, which is always the actor's own.
+    ActivityPolicy — reading is a privacy surface (per-user presence).
     """
     if range_key not in RANGE_CONFIG:
         raise ActivityValidationError(

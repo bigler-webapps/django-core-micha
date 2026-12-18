@@ -15,6 +15,19 @@ class AllowPolicy:
     def can_read_activity(self, **kwargs):
         return True
 
+    def can_record_activity(self, **kwargs):
+        return True
+
+
+class RecordDenyPolicy(AllowPolicy):
+    def can_record_activity(self, **kwargs):
+        return False
+
+
+class ReadOnlyPolicy:
+    def can_read_activity(self, **kwargs):
+        return True
+
 
 @pytest.fixture
 def user(db):
@@ -33,16 +46,48 @@ def client(user):
     return api_client
 
 
-@pytest.mark.django_db
-@override_settings(ROOT_URLCONF="django_core_micha.api_urls")
-def test_ping_endpoint_creates_a_bucket(client, user, widget):
-    response = client.post(
+@pytest.fixture
+def allow_policy():
+    register_activity_policy(APP_KEY, AllowPolicy())
+    yield
+    unregister_activity_policy(APP_KEY)
+
+
+def _ping(client, widget, app_key=APP_KEY):
+    return client.post(
         "/activity/ping/",
-        {"app_key": APP_KEY, "content_type": CONTENT_TYPE_LABEL, "object_id": str(widget.pk)},
+        {"app_key": app_key, "content_type": CONTENT_TYPE_LABEL, "object_id": str(widget.pk)},
         format="json",
     )
+
+
+@pytest.mark.django_db
+@override_settings(ROOT_URLCONF="django_core_micha.api_urls")
+def test_ping_endpoint_creates_a_bucket(client, user, widget, allow_policy):
+    response = _ping(client, widget)
     assert response.status_code == 204
     assert ActivityBucket.objects.filter(user=user).count() == 1
+
+
+@pytest.mark.django_db
+@override_settings(ROOT_URLCONF="django_core_micha.api_urls")
+def test_ping_endpoint_returns_404_and_writes_nothing_for_unregistered_scope(client, widget):
+    response = _ping(client, widget, app_key="never-registered-app")
+    assert response.status_code == 404
+    assert not ActivityBucket.objects.exists()
+
+
+@pytest.mark.django_db
+@override_settings(ROOT_URLCONF="django_core_micha.api_urls")
+@pytest.mark.parametrize("policy", [RecordDenyPolicy(), ReadOnlyPolicy()], ids=["denies", "lacks-method"])
+def test_ping_endpoint_returns_404_when_registered_policy_refuses(client, widget, policy):
+    register_activity_policy(APP_KEY, policy)
+    try:
+        response = _ping(client, widget)
+    finally:
+        unregister_activity_policy(APP_KEY)
+    assert response.status_code == 404
+    assert not ActivityBucket.objects.exists()
 
 
 @pytest.mark.django_db

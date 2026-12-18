@@ -142,11 +142,38 @@ class BaseSecureConsumer:
 # Inventory helper — exported here so app tests import cleanly
 # ---------------------------------------------------------------------------
 
+def _connect_bypasses_base_check(cls: type) -> bool:
+    """True when ``cls.connect`` can run without reaching ``BaseSecureConsumer.connect``.
+
+    Walks the MRO up to ``BaseSecureConsumer``. Every class before it that
+    defines ``connect`` (an override, or a base placed ahead of the mixin) must
+    delegate with ``super().connect()`` or ``BaseSecureConsumer.connect(self)``;
+    otherwise the security check is skipped. Detection is static (bytecode
+    names), so it cannot prove the delegation is unconditional; it flags every
+    override that never delegates at all.
+    """
+    for klass in cls.__mro__:
+        if klass is BaseSecureConsumer:
+            return False
+        if "connect" not in vars(klass):
+            continue
+        func = inspect.unwrap(vars(klass)["connect"])
+        names = getattr(getattr(func, "__code__", None), "co_names", ())
+        delegates = "connect" in names and (
+            "super" in names or "BaseSecureConsumer" in names
+        )
+        if not delegates:
+            return True
+    return False
+
+
 def assert_all_consumers_secure(module_paths: list[str]) -> list[str]:
     """Return a list of violation strings (empty = all secure).
 
     For each module, every class whose name ends in 'Consumer' must either:
-    1. Inherit from ``BaseSecureConsumer``, OR
+    1. Inherit from ``BaseSecureConsumer`` without bypassing its ``connect()``
+       (an override that never reaches the base check, or a base class ahead of
+       the mixin in the MRO that defines ``connect()``, is a violation), OR
     2. Declare a class-level ``_WS_AUDIT_EXEMPT = "<non-empty reason string>"``
        attribute.
 
@@ -160,10 +187,21 @@ def assert_all_consumers_secure(module_paths: list[str]) -> list[str]:
                 continue
             if cls.__module__ != module_path:
                 continue  # skip re-exports / imports from other modules
-            if issubclass(cls, BaseSecureConsumer):
-                continue
-            exempt_reason = getattr(cls, "_WS_AUDIT_EXEMPT", None)
+            is_secure_subclass = issubclass(cls, BaseSecureConsumer)
+            # A BaseSecureConsumer subclass must declare its exemption itself;
+            # an inherited one must not silence the connect-bypass check.
+            if is_secure_subclass:
+                exempt_reason = vars(cls).get("_WS_AUDIT_EXEMPT")
+            else:
+                exempt_reason = getattr(cls, "_WS_AUDIT_EXEMPT", None)
             if isinstance(exempt_reason, str) and exempt_reason.strip():
+                continue
+            if is_secure_subclass:
+                if _connect_bypasses_base_check(cls):
+                    violations.append(
+                        f"{module_path}.{name}: connect() bypasses BaseSecureConsumer.connect "
+                        "(override without super().connect() or MRO places another connect first)"
+                    )
                 continue
             violations.append(
                 f"{module_path}.{name}: missing BaseSecureConsumer and no _WS_AUDIT_EXEMPT"
