@@ -200,7 +200,23 @@ def team_preview(actor, context):
 
 @transaction.atomic
 def reserve_team_cost(actor, context, **request):
-    """The app supplies the authenticated project actor and a fresh local attestation."""
+    """Token-priced team hold. The app supplies the authenticated project actor and a fresh local attestation."""
+    if request.get("unit", "token") != "token" or "max_audio_seconds" in request:
+        raise MeteringError("team_duration_entry_required")
+    return _reserve_team(actor, context, request)
+
+
+@transaction.atomic
+def reserve_team_duration(actor, context, *, reference, purpose, model, max_audio_seconds,
+                          source_id="", precedence="expiration_first", now=None, feature=None, paid_plan=None):
+    """Duration-priced (audio second) team hold under the same rules as reserve_team_cost."""
+    return _reserve_team(actor, context, dict(reference=reference, purpose=purpose, model=model,
+        max_audio_seconds=max_audio_seconds, unit="audio_second", source_id=source_id,
+        precedence=precedence, now=now, feature=feature, paid_plan=paid_plan))
+
+
+def _reserve_team(actor, context, request):
+    """Shared authorisation, operation key, member ceiling and binding for both team entry points."""
     from .metering import _reserve_cost
     # A live retry must still be authorized. Trusted jobs use original_payer instead.
     package, binding, account, _ = _access(actor, context)

@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.83.0
+
+- DCM-BILL-24: a team project can bill a duration-priced workload (per audio second, DCM-BILL-23) to its team package. New `billing.team_billing.reserve_team_duration(actor, context, *, reference, purpose, model, max_audio_seconds, ...)` reserves through the same authorisation, team-operation key, `team_operation_conflict` check, member ceiling (`member_limit`) and package-then-account lock order as `reserve_team_cost`; both entry points now share one private body, so token results are unchanged.
+- `reserve_team_cost` keeps its token-only contract: a request that carries `max_audio_seconds` or a non-token `unit` is refused with `MeteringError("team_duration_entry_required")` before any access check or ledger effect. A token and a duration reservation cannot reuse one reference (`ai_reservation_reference_reused`, `team_operation_conflict` for another member). Member ceilings count duration and token spend together in CHF.
+- Settlement, release and reversal use the existing trusted path (`original_payer(row)` with `settle_ai_duration`, `release_ai_reservation`, `reverse_ai_settlement`) and keep the pinned tariff on retry. A direct `reserve_ai_duration` on a team package is still refused with `team_context_required`. No migration, no new dependency.
+
 ## 3.82.0
 
 - S487: team seats become invitations the holder accepts. `POST team/seats/` no longer attaches an account: it creates a pending `TeamSeat` (new field `state`: `pending` or `active`, default `active`; additive migration `0025_team_seat_invitations` that keeps every existing seat active; a pending row always has `active=False`, one pending row per package and user). The owner gets the same `202 {"status":"invited"}` for a registered, an unknown and an unrelated address; an unknown address creates no row and sends no mail, and a malformed address is still `400`. `DELETE team/seats/` answers `200 {"status":"removed"}` in every case (it cancels a pending invitation or deactivates an active seat; the `removed` flag is gone), and `GET team/seats/` lists active seats only. A fixed bilingual notification mail goes to registered holders only, after commit; a delivery failure is logged and never changes the answer.

@@ -78,3 +78,15 @@ Gate #1 approved by the operator 2026-12-17 (BCO Expertenchat on biglmi, answer 
 
 ## Completion
 
+Tier 3. Writer: claude_subscription/sonnet (Codex route disabled); the first dispatch was stopped before it wrote anything so that DCM-SEC-13's running acceptance was not invalidated, the second ended exit 7 with `BOUNDARY-VIOLATION: .git/FETCH_HEAD` (a git fetch by another session, not a worker write; all worker changes sit in the four assigned paths) and no `RESULT` line, so the writer tree was inspected in full and the native route was not started. Orchestrator added the version bump and the fixes below.
+
+Landing: new `reserve_team_duration` (shared private `_reserve_team` with `reserve_team_cost`), `reserve_team_cost` refuses `max_audio_seconds` or a non-token `unit` with `team_duration_entry_required` before any access check, `test_team_duration.py` (14 test cases), CHANGELOG, `docs/design/billing.md`, pyproject 3.83.0. No migration, no change to `metering.py`/`metering_settlement.py`/`_remaining`/`_access` (pending seats are `active=False`, so not counted).
+
+Tests: affected set via `tests.py` (venv-test first on PATH), 130 green, 0 red: `test_team_duration.py`, `test_team_billing.py`, `test_ai_metering_duration.py`, `test_payment_delivery_team.py`. A first affected-set run without the venv imported the installed package and listed four bogus units; that gate file was set aside (`backend.invalid-first-run.json.bak`) and the set re-run on the final tree. Acceptance DCM-BILL-24-T1/-T2: open, waiting for the host acceptance slot (one run at a time); status stays in-review until both pass.
+
+Review round 1 (agy gemini-4-hydrogen: requirements medium, engineering high, tests medium, sec_review high; author claude:sonnet): 6 raised, 3 accepted, worst accepted: nit. Accepted and fixed (small, inspected, covered by the re-run tests): an explicit `unit="token"` stays accepted by `reserve_team_cost` (refusal only for a non-token unit or `max_audio_seconds`; test added); optional arguments reach the reservation (test added); a pending seat is not a seat (test added). Rejected: requirements blocker "no test evidence" (reviewer had no run results; the gate above is the evidence); requirements defect "audio seconds in `team_preview`/reports" (personal `ai_balance`/preview carry CHF only, audio seconds appear in the app-recorded `AICostRecord` reports, which are team-agnostic and unchanged; the CHF preview reflects team duration holds and settlements, asserted in the tests); tests nit fixture import from sibling test modules (existing pattern in the repo). Engineering and sec_review: no findings.
+
+Self-check of the post-review edit: one-line condition in `reserve_team_cost`, three added tests, two wording changes in CHANGELOG and billing.md; no new behaviour beyond the reviewed finding's assumption (token-only contract); the 130 affected tests were re-run after it.
+
+Part B: accurate (line numbers drifted by a few lines, content correct).
+

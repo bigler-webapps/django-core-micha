@@ -404,6 +404,31 @@ Release, reversal, expiry reconciliation, account deletion, team context refusal
 and trial-first precedence retain the token rules. Apps own audio measurement
 and the provider adapter; these functions do not call a speech provider.
 
+### Duration workloads on a team package (DCM-BILL-24)
+
+A team project reserves a duration workload with
+`reserve_team_duration(actor, context, reference=..., purpose=..., model=..., max_audio_seconds=...)`
+from `billing.team_billing`. It applies the same app-attested access check,
+team-operation key (`team_operation_conflict` for another member or account),
+member ceiling and package-then-account lock order as `reserve_team_cost`; both
+share one private body. `reserve_team_cost` stays token-only: a request carrying
+`max_audio_seconds` or a non-token `unit` fails with `team_duration_entry_required`
+before any access check or ledger effect.
+
+The member ceiling counts reserved and charged CHF of token and duration rows
+together; a duration hold above the remaining allowance fails with `member_limit`,
+and `team_preview` shows the remaining CHF after duration holds and settlements.
+Pending seats are not seats and are not counted.
+
+Trusted jobs settle, release and reverse through `original_payer(row)`:
+`settle_ai_duration(original_payer(row), row.reference, audio_seconds=...)`,
+`release_ai_reservation` and `reverse_ai_settlement`. Charges match personal
+duration (the reserved bound caps the charge, sub-cent carry accumulates). A retry
+returns the existing reservation with its pinned tariff, so a changed price table
+does not affect it. A token and a duration reservation cannot share a reference
+(`ai_reservation_reference_reused`). A direct `reserve_ai_duration(package, ...)`
+on a team package is still refused with `team_context_required`.
+
 Additive migration `0022_ai_cost_duration` adds `AICostRecord.unit` (default
 `token`) and nullable `audio_seconds` (14 digits, three decimal places).
 `record_ai_call(..., audio_seconds="42.5", purpose="transcription")` records
