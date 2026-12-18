@@ -78,6 +78,15 @@ Gate #1 approved by the operator 2026-12-17 (BCO Expertenchat on biglmi, answer 
 
 ## Completion
 
+
+<!-- acceptance:begin -->
+Acceptance (local-stack, ; derived cause: none)
+
+| ID | Type | Status | Run time | Evidence | Reason |
+|---|---|---|---|---|---|
+| DCM-BILL-24-T1 | T | pass | 2026-12-18 03:18 | .claude/scratch/acceptance-DCM-BILL-24 @e08729a+a8a6df39; scope backend, 55 tests, batched x2; shared batch wall 133.44s; reported test time 119.40s; files/classes: src.django_core_micha.billing.tests.test_ai_metering_duration 8.36s, src.django_core_micha.billing.tests.test_payment_delivery_team 27.60s, src.django_core_micha.billing.tests.test_team_billing 71.67s, src.django_core_micha.billing.tests.test_team_duration 11.78s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup |  |
+| DCM-BILL-24-T2 | T | pass | 2026-12-18 03:18 | .claude/scratch/acceptance-DCM-BILL-24 @e08729a+a8a6df39; scope backend, 116 tests, batched x2; shared batch wall 133.44s; reported test time 119.40s; files/classes: src.django_core_micha.billing.tests.test_ai_metering_duration 8.36s, src.django_core_micha.billing.tests.test_payment_delivery_team 27.60s, src.django_core_micha.billing.tests.test_team_billing 71.67s, src.django_core_micha.billing.tests.test_team_duration 11.78s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup |  |
+<!-- acceptance:end -->
 Tier 3. Writer: claude_subscription/sonnet (Codex route disabled); the first dispatch was stopped before it wrote anything so that DCM-SEC-13's running acceptance was not invalidated, the second ended exit 7 with `BOUNDARY-VIOLATION: .git/FETCH_HEAD` (a git fetch by another session, not a worker write; all worker changes sit in the four assigned paths) and no `RESULT` line, so the writer tree was inspected in full and the native route was not started. Orchestrator added the version bump and the fixes below.
 
 Landing: new `reserve_team_duration` (shared private `_reserve_team` with `reserve_team_cost`), `reserve_team_cost` refuses `max_audio_seconds` or a non-token `unit` with `team_duration_entry_required` before any access check, `test_team_duration.py` (14 test cases), CHANGELOG, `docs/design/billing.md`, pyproject 3.83.0. No migration, no change to `metering.py`/`metering_settlement.py`/`_remaining`/`_access` (pending seats are `active=False`, so not counted).
@@ -87,6 +96,8 @@ Tests: affected set via `tests.py` (venv-test first on PATH), 130 green, 0 red: 
 Review round 1 (agy gemini-4-hydrogen: requirements medium, engineering high, tests medium, sec_review high; author claude:sonnet): 6 raised, 3 accepted, worst accepted: nit. Accepted and fixed (small, inspected, covered by the re-run tests): an explicit `unit="token"` stays accepted by `reserve_team_cost` (refusal only for a non-token unit or `max_audio_seconds`; test added); optional arguments reach the reservation (test added); a pending seat is not a seat (test added). Rejected: requirements blocker "no test evidence" (reviewer had no run results; the gate above is the evidence); requirements defect "audio seconds in `team_preview`/reports" (personal `ai_balance`/preview carry CHF only, audio seconds appear in the app-recorded `AICostRecord` reports, which are team-agnostic and unchanged; the CHF preview reflects team duration holds and settlements, asserted in the tests); tests nit fixture import from sibling test modules (existing pattern in the repo). Engineering and sec_review: no findings.
 
 Self-check of the post-review edit: one-line condition in `reserve_team_cost`, three added tests, two wording changes in CHANGELOG and billing.md; no new behaviour beyond the reviewed finding's assumption (token-only contract); the 130 affected tests were re-run after it.
+
+Acceptance (2026-12-18 03:18, tree e08729a plus a foreign uncommitted DCM-SEC-14 diff outside billing): DCM-BILL-24-T1 and -T2 pass (table above). Process deviation: the 3.83.0 release (publish run on the landing push, green) came BEFORE the acceptance, the WO's Verification section asks for acceptance first. Cause: the host runs one acceptance at a time and the slot was held by another WO's long run, so the landing and release went ahead on the passed affected-set gate (130 green; the publish job also ran the whole suite); acceptance then confirmed it. No defect found by the later acceptance.
 
 Part B: accurate (line numbers drifted by a few lines, content correct).
 
