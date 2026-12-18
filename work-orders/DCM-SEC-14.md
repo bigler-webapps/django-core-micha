@@ -102,6 +102,7 @@ Gate #1 approved by the operator 2026-12-17 (BCO Expertenchat on biglmi, release
 - Rules set by the Security chat without a further operator decision, named for Gate #1:
   - the activity ping fails closed for unregistered scopes;
   - S252 stays out until the operator decides it.
+- 2026-12-18 Operator: release as 3.84.0 minor, not 4.0.0 major, with the BREAKING notes in the CHANGELOG naming the three refusal-direction changes (activity ping, passkey delete, register_confirm); the jg-ferien pin bump is not started from this WO. Source: operator in the Security chat, relayed by the Security Expert.
 
 ## Completion
 
