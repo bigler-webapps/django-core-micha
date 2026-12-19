@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.87.0
+
+- DCM-DX-32: `run-dev --release` without a tag now resolves the real release tag scheme. With `release_contract: v1` the release build tags the backend image `release-<run id>-<attempt>-<full commit sha>`; bare-SHA tags and `:latest` do not exist, and develop release images are kept 7 days. 3.86.0 resolved bare-SHA tags that the release build does not publish; 3.87.0 corrects it.
+- Without a tag run-dev reads `owner/name` from `git remote get-url origin` (https or ssh form; failure: "could not read the origin repository") and makes one call `gh run list -R <owner/name> --workflow release-build.yml --branch develop --event push --limit 10 --json databaseId,attempt,headSha,conclusion` (failure or `gh` missing / not logged in: "could not list the develop release builds (is `gh` installed and logged in?)"). Only runs with conclusion `success` count, newest first. For each run it tries `docker pull` of `release-<run id>-<attempt>-<sha>` for the attempt from the reported value down to 1, prints which run and commit was used, and uses the first that pulls. An unknown tag moves on; any other failure (access, network) stops at once with its named reason. No pullable image fails with "no release image found for the newest develop release builds (develop release images are kept 7 days; the image may have expired, or this Docker login has no read access to the package)"; no successful run at all fails with "no successful develop release build found".
+- `--release <tag>` is unchanged: exactly that tag (any full tag such as `release-...`), no search, no `gh` call. The 3.86.0 walk over `git fetch` / `git rev-list` is removed.
+- `run-dev --release` publishes the backend on `WEB_PORT` (a generated ports-only compose override after the base file), so the stack is reachable and the readiness check finds the port.
+- No migration, no new dependency.
+
 ## 3.86.0
 
 - S302: `SafeFileField` / `SafeImageField` store a new upload with the canonical extension of its detected content type (`detect_mime`), never a disagreeing client extension (a PNG named `evil.html` is stored as `evil-<hash>.png`). A matching extension is kept; validation is unchanged and an undetectable type leaves the name as it was. The extension is set before the file is committed to storage. Forward only: existing stored files are not renamed.

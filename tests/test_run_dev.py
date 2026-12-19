@@ -1,6 +1,7 @@
 """Tests for run-dev's celery auto-detection, the --java opt-in flag, and DCM-DX-5's
 UV_FLAGS/pnpm-drift/readiness/traefik-ownership pure functions."""
 import io
+import json
 import subprocess
 
 import pytest
@@ -406,6 +407,8 @@ def _start(monkeypatch, tmp_path, flags, docker):
     (tmp_path / "docker-compose.local.yml").write_text("services: {}\n", encoding="utf-8")
     monkeypatch.setattr(run_dev.os, "environ", dict(run_dev.os.environ))
     monkeypatch.chdir(tmp_path)
+    (tmp_path / "systmp").mkdir(exist_ok=True)
+    monkeypatch.setattr(run_dev.tempfile, "gettempdir", lambda: str(tmp_path / "systmp"))
     monkeypatch.setattr(run_dev.sys, "argv", ["run-dev", *flags])
     monkeypatch.setattr(run_dev, "collect_drift_warnings", lambda *a: [])
     monkeypatch.setattr(run_dev, "get_traefik_container_project", lambda: None)
@@ -423,13 +426,35 @@ def _docker_ok(cmd):
     return _completed(stdout=f"ghcr.io/x@{_DIGEST}\n") if cmd[1] == "image" else _completed()
 
 
+def _ports_file(tmp_path):
+    app = run_dev.normalize_project_name(tmp_path.name)
+    return str(tmp_path / "systmp" / f"run-dev-{app}-release-ports.yml")
+
+
+def test_release_publishes_only_the_backend_port_through_a_generated_override(monkeypatch, tmp_path):
+    extra = tmp_path / "extra.yml"
+    extra.write_text("services: {}\n", encoding="utf-8")
+    _, commands = _start(
+        monkeypatch, tmp_path, ["--release", "v1", "--compose-file", "extra.yml", "--no-log-stream"], _docker_ok,
+    )
+    files = ["-f", "docker-compose.yml", "-f", _ports_file(tmp_path), "-f", "extra.yml"]
+    assert commands[0][:7] == ["docker-compose", *files]
+    assert all(cmd[:7] == ["docker-compose", *files] for cmd in commands)
+    content = (tmp_path / "systmp" / f"run-dev-{run_dev.normalize_project_name(tmp_path.name)}-release-ports.yml").read_text(
+        encoding="utf-8")
+    parsed = yaml.safe_load(content)
+    assert parsed == {"services": {"backend": {"ports": ["${WEB_PORT:-8000}:8000"]}}}
+    assert "volumes" not in content and "build" not in content
+
+
 def test_release_starts_the_pulled_image_without_build_or_source_mount(monkeypatch, tmp_path, capsys):
     docker_calls, commands = _start(monkeypatch, tmp_path, ["--release", "v1.2.3", "--no-log-stream"], _docker_ok)
 
     reference = f"ghcr.io/bigler-webapps/{run_dev.normalize_project_name(tmp_path.name)}-backend:v1.2.3"
     assert docker_calls[0] == ["docker", "pull", reference]
     up = commands[0]
-    assert up[:4] == ["docker-compose", "-f", "docker-compose.yml", "up"] and "--no-build" in up
+    assert up[:5] == ["docker-compose", "-f", "docker-compose.yml", "-f", _ports_file(tmp_path)]
+    assert up[5] == "up" and "--no-build" in up
     assert "docker-compose.local.yml" not in " ".join(up)
     assert not any("build" in cmd[1:] for cmd in commands)
     assert run_dev.os.environ["IMAGE_TAG"] == "v1.2.3"
@@ -438,16 +463,25 @@ def test_release_starts_the_pulled_image_without_build_or_source_mount(monkeypat
     assert reference in out and out.count(_DIGEST) == 1 and "release-image" in out
 
 
-_SHAS = [f"{i:040x}" for i in range(1, 11)]
+def _run(run_id, attempt=1, conclusion="success"):
+    return {"databaseId": run_id, "attempt": attempt, "headSha": f"{run_id:040x}", "conclusion": conclusion}
 
 
-def _git_docker(pull_failures, shas=_SHAS, fetch_ok=True):
-    """Docker/git fake: `pull_failures` maps a tag to the stderr its pull fails with."""
+def _tag(run, attempt=None):
+    return f"release-{run['databaseId']}-{attempt or run['attempt']}-{run['headSha']}"
+
+
+def _gh_docker(runs, pull_failures=None, remote="https://github.com/acme/shop.git\n", remote_ok=True, gh_ok=True):
+    """git/gh/docker fake: `pull_failures` maps a tag to the stderr its pull fails with."""
+    pull_failures = pull_failures or {}
+
     def docker(cmd):
-        if cmd[0] == "git" and cmd[1] == "fetch":
-            return _completed(0 if fetch_ok else 1)
         if cmd[0] == "git":
-            return _completed(stdout="\n".join(shas) + "\n")
+            return _completed(0 if remote_ok else 1, stdout=remote)
+        if cmd[0] == "gh":
+            if not gh_ok:
+                raise FileNotFoundError("gh")
+            return _completed(stdout=json.dumps(runs))
         if cmd[1] == "pull":
             stderr = pull_failures.get(cmd[2].rpartition(":")[2])
             return _completed(1, stderr=stderr) if stderr else _completed()
@@ -459,48 +493,115 @@ def _pulled_tags(docker_calls):
     return [cmd[2].rpartition(":")[2] for cmd in docker_calls if cmd[:2] == ["docker", "pull"]]
 
 
-def test_release_without_tag_skips_unknown_tag_shas_and_uses_the_first_that_pulls(monkeypatch, tmp_path, capsys):
-    unknown = {_SHAS[0]: "manifest unknown", _SHAS[1]: "manifest unknown"}
-    docker_calls, commands = _start(monkeypatch, tmp_path, ["--release", "--no-log-stream"], _git_docker(unknown))
-    assert ["git", "fetch", "origin", "+refs/heads/develop:refs/remotes/origin/develop"] in docker_calls
-    assert ["git", "rev-list", "-n", "10", "--first-parent", "origin/develop"] in docker_calls
-    assert _pulled_tags(docker_calls) == _SHAS[:3]
-    assert run_dev.os.environ["IMAGE_TAG"] == _SHAS[2]
-    assert _SHAS[2] in capsys.readouterr().out
-    assert commands[0][3] == "up"
+def _gh_calls(docker_calls):
+    return [cmd for cmd in docker_calls if cmd[0] == "gh"]
+
+
+def test_release_without_tag_uses_the_newest_successful_run(monkeypatch, tmp_path, capsys):
+    runs = [_run(30), _run(20)]
+    docker_calls, commands = _start(monkeypatch, tmp_path, ["--release", "--no-log-stream"], _gh_docker(runs))
+    assert ["git", "remote", "get-url", "origin"] in docker_calls
+    assert _gh_calls(docker_calls) == [[
+        "gh", "run", "list", "-R", "acme/shop", "--workflow", "release-build.yml", "--branch", "develop",
+        "--event", "push", "--limit", "10", "--json", "databaseId,attempt,headSha,conclusion",
+    ]]
+    assert _pulled_tags(docker_calls) == [_tag(runs[0])]
+    assert run_dev.os.environ["IMAGE_TAG"] == _tag(runs[0])
+    out = capsys.readouterr().out
+    assert "run 30" in out and runs[0]["headSha"] in out
+    assert "up" in commands[0] and "--no-build" in commands[0]
+
+
+def test_release_without_tag_skips_runs_that_did_not_succeed(monkeypatch, tmp_path):
+    runs = [_run(30, conclusion="failure"), _run(25, conclusion="cancelled"), _run(20)]
+    docker_calls, _ = _start(monkeypatch, tmp_path, ["--release", "--no-log-stream"], _gh_docker(runs))
+    assert _pulled_tags(docker_calls) == [_tag(runs[2])]
+
+
+def test_release_without_tag_moves_on_when_the_newest_image_expired(monkeypatch, tmp_path):
+    runs = [_run(30), _run(20)]
+    docker_calls, _ = _start(
+        monkeypatch, tmp_path, ["--release", "--no-log-stream"],
+        _gh_docker(runs, {_tag(runs[0]): "manifest unknown"}),
+    )
+    assert _pulled_tags(docker_calls) == [_tag(runs[0]), _tag(runs[1])]
+    assert run_dev.os.environ["IMAGE_TAG"] == _tag(runs[1])
+
+
+def test_release_without_tag_falls_back_to_a_lower_attempt(monkeypatch, tmp_path):
+    runs = [_run(30, attempt=2)]
+    docker_calls, _ = _start(
+        monkeypatch, tmp_path, ["--release", "--no-log-stream"],
+        _gh_docker(runs, {_tag(runs[0], 2): "Error: not found"}),
+    )
+    assert _pulled_tags(docker_calls) == [_tag(runs[0], 2), _tag(runs[0], 1)]
+    assert run_dev.os.environ["IMAGE_TAG"] == _tag(runs[0], 1)
 
 
 def test_release_without_tag_stops_at_once_on_an_access_error(monkeypatch, tmp_path, capsys):
-    failures = {_SHAS[0]: "manifest unknown", _SHAS[1]: "pull access denied, may require authorization"}
+    runs = [_run(30), _run(20)]
     docker_calls = []
+    failures = {_tag(runs[0]): "pull access denied, may require authorization"}
     with pytest.raises(SystemExit) as result:
-        _start(monkeypatch, tmp_path, ["--release", "--no-log-stream"], _record(docker_calls, _git_docker(failures)))
+        _start(monkeypatch, tmp_path, ["--release", "--no-log-stream"], _record(docker_calls, _gh_docker(runs, failures)))
     assert result.value.code == 1
-    assert _pulled_tags(docker_calls) == _SHAS[:2]
+    assert _pulled_tags(docker_calls) == [_tag(runs[0])]
     assert "no access" in capsys.readouterr().out
 
 
-def test_release_without_tag_fails_when_none_of_the_newest_ten_exists(monkeypatch, tmp_path, capsys):
-    failures = {sha: "manifest unknown" for sha in _SHAS}
+def test_release_without_tag_fails_when_nothing_is_pullable(monkeypatch, tmp_path, capsys):
+    runs = [_run(30), _run(20)]
+    failures = {_tag(run): "manifest unknown" for run in runs}
     with pytest.raises(SystemExit) as result:
-        _start(monkeypatch, tmp_path, ["--release"], _git_docker(failures))
+        _start(monkeypatch, tmp_path, ["--release"], _gh_docker(runs, failures))
     assert result.value.code == 1
-    assert "no release image found for the newest 10 develop commits" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "no release image found for the newest develop release builds" in out
+    assert "kept 7 days" in out and "read access" in out
 
 
-def test_release_without_tag_names_an_unreadable_origin_develop(monkeypatch, tmp_path, capsys):
+def test_release_without_tag_fails_without_a_successful_run(monkeypatch, tmp_path, capsys):
     with pytest.raises(SystemExit) as result:
-        _start(monkeypatch, tmp_path, ["--release"], _git_docker({}, fetch_ok=False))
+        _start(monkeypatch, tmp_path, ["--release"], _gh_docker([_run(30, conclusion="failure")]))
     assert result.value.code == 1
-    assert "could not read origin/develop" in capsys.readouterr().out
+    assert "no successful develop release build found" in capsys.readouterr().out
 
 
-def test_release_with_explicit_tag_does_not_walk(monkeypatch, tmp_path):
+def test_release_without_tag_names_a_gh_failure(monkeypatch, tmp_path, capsys):
+    missing = _gh_docker([], gh_ok=False)
+    inner = _gh_docker([])
+    not_logged_in = lambda cmd: _completed(1) if cmd[0] == "gh" else inner(cmd)
+    for docker in (missing, not_logged_in):
+        with pytest.raises(SystemExit) as result:
+            _start(monkeypatch, tmp_path, ["--release"], docker)
+        assert result.value.code == 1
+        assert "could not list the develop release builds (is `gh` installed and logged in?)" in capsys.readouterr().out
+
+
+def test_release_without_tag_names_an_unreadable_origin(monkeypatch, tmp_path, capsys):
+    with pytest.raises(SystemExit) as result:
+        _start(monkeypatch, tmp_path, ["--release"], _gh_docker([], remote_ok=False))
+    assert result.value.code == 1
+    assert "could not read the origin repository" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("remote", [
+    "https://github.com/acme/shop.git",
+    "https://github.com/acme/shop",
+    "git@github.com:acme/shop.git",
+    "ssh://git@github.com/acme/shop.git",
+])
+def test_origin_remote_forms_parse_to_owner_and_name(monkeypatch, remote):
+    monkeypatch.setattr(run_dev.subprocess, "run", lambda cmd, **kw: _completed(stdout=remote + "\n"))
+    assert run_dev.origin_repository_slug() == "acme/shop"
+
+
+def test_release_with_explicit_tag_makes_no_search(monkeypatch, tmp_path):
     docker_calls = []
-    with pytest.raises(SystemExit):
-        _start(monkeypatch, tmp_path, ["--release", "v9"], _record(docker_calls, _git_docker({"v9": "manifest unknown"})))
-    assert _pulled_tags(docker_calls) == ["v9"]
-    assert not any(cmd[0] == "git" for cmd in docker_calls)
+    tag = "release-7-1-" + "b" * 40
+    _start(monkeypatch, tmp_path, ["--release", tag, "--no-log-stream"], _record(docker_calls, _gh_docker([])))
+    assert _pulled_tags(docker_calls) == [tag]
+    assert not any(cmd[0] in ("git", "gh") for cmd in docker_calls)
 
 
 def _record(calls, docker):
@@ -513,9 +614,9 @@ def _record(calls, docker):
 
 def test_seed_runs_after_the_stack_is_up(monkeypatch, tmp_path, capsys):
     _, commands = _start(monkeypatch, tmp_path, ["--release", "v1", "--seed", "seed_e2e", "--no-log-stream"], _docker_ok)
-    assert commands[0][3] == "up"
+    assert commands[0][5] == "up"
     assert commands[-1] == [
-        "docker-compose", "-f", "docker-compose.yml", "exec", "-T", "backend", "python", "manage.py", "seed_e2e",
+        "docker-compose", "-f", "docker-compose.yml", "-f", _ports_file(tmp_path), "exec", "-T", "backend", "python", "manage.py", "seed_e2e",
     ]
     assert "No seed requested" not in capsys.readouterr().out
 

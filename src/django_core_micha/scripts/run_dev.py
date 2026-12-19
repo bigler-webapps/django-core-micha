@@ -3,11 +3,13 @@ import argparse
 import builtins
 import contextlib
 import functools
+import json
 import re
 import shlex
 import subprocess
 import sys
 import shutil
+import tempfile
 import os
 import threading
 import time
@@ -193,10 +195,12 @@ def run_env_generation():
 
 
 RELEASE_REGISTRY_NAMESPACE = "ghcr.io/bigler-webapps"
-# `--release` without a value: resolve the newest develop release from the app repo's git.
-# Release images are tagged with the full commit SHA; there is no moving `develop` tag.
+# `--release` without a value: resolve the newest develop release from the app's release-build runs.
+# With `release_contract: v1` images are tagged `release-<run id>-<attempt>-<full commit sha>`;
+# there is no bare-SHA tag and no moving `develop` or `latest` tag.
 NEWEST_DEVELOP_RELEASE = "<newest-develop>"
-DEVELOP_RELEASE_WALK_LIMIT = 10
+DEVELOP_RELEASE_RUN_LIMIT = 10
+_REMOTE_SLUG_RE = re.compile(r"[:/]([^/:\s]+)/([^/:\s]+?)(?:\.git)?/?$")
 UNKNOWN_TAG_REASON = "unknown tag"
 
 
@@ -213,46 +217,70 @@ def release_image_reference(app_name, tag):
     return f"{RELEASE_REGISTRY_NAMESPACE}/{app_name}-backend:{tag}"
 
 
-def newest_develop_commits(cwd=None):
-    """Full SHAs of the newest first-parent commits of origin/develop, newest first."""
-    unreadable = ReleaseImageError("could not read origin/develop")
+def origin_repository_slug(cwd=None):
+    """`owner/name` of the app directory's `origin` remote (https or ssh form)."""
+    unreadable = ReleaseImageError("could not read the origin repository")
     try:
-        fetched = subprocess.run(["git", "fetch", "origin", "+refs/heads/develop:refs/remotes/origin/develop"], capture_output=True, text=True, cwd=cwd)
-        if fetched.returncode != 0:
-            raise unreadable
-        listed = subprocess.run(
-            ["git", "rev-list", "-n", str(DEVELOP_RELEASE_WALK_LIMIT), "--first-parent", "origin/develop"],
-            capture_output=True, text=True, cwd=cwd,
-        )
+        result = subprocess.run(["git", "remote", "get-url", "origin"], capture_output=True, text=True, cwd=cwd)
     except OSError:
         raise unreadable from None
-    shas = listed.stdout.split() if listed.returncode == 0 else []
-    if not shas:
+    match = _REMOTE_SLUG_RE.search(result.stdout.strip()) if result.returncode == 0 else None
+    if not match:
         raise unreadable
-    return shas
+    return f"{match.group(1)}/{match.group(2)}"
+
+
+def successful_develop_release_runs(slug):
+    """Successful release-build runs on develop, newest first, as dicts with
+    databaseId, attempt and headSha."""
+    unlisted = ReleaseImageError("could not list the develop release builds (is `gh` installed and logged in?)")
+    try:
+        listed = subprocess.run(
+            ["gh", "run", "list", "-R", slug, "--workflow", "release-build.yml", "--branch", "develop",
+             "--event", "push", "--limit", str(DEVELOP_RELEASE_RUN_LIMIT),
+             "--json", "databaseId,attempt,headSha,conclusion"],
+            capture_output=True, text=True,
+        )
+        if listed.returncode != 0:
+            raise unlisted
+        runs = json.loads(listed.stdout)
+        return [run for run in runs if run["conclusion"] == "success" and run["databaseId"] and run["headSha"]]
+    except (OSError, ValueError, KeyError, TypeError):
+        raise unlisted from None
 
 
 def resolve_and_pull_release(app_name, tag, cwd=None):
     """Pull the release image; returns (reference, digest). An explicit tag is used as is.
 
-    Without a tag, walk the newest develop commits and use the first SHA whose image
-    exists. Only an unknown tag moves on to the next SHA; any other failure stops."""
+    Without a tag, take the newest successful develop release builds (via `gh`) and try
+    `release-<run id>-<attempt>-<sha>` per run, attempt downwards. Only an unknown tag moves
+    on; any other failure stops."""
     if tag != NEWEST_DEVELOP_RELEASE:
         reference = release_image_reference(app_name, tag)
         print(f"[INFO] Release-image mode: pulling {reference} ...")
         return reference, pull_release_image(reference)
-    for sha in newest_develop_commits(cwd):
-        reference = release_image_reference(app_name, sha)
-        print(f"[INFO] Release-image mode: pulling {reference} ...")
+    runs = successful_develop_release_runs(origin_repository_slug(cwd))
+    if not runs:
+        raise ReleaseImageError("no successful develop release build found")
+    for run in runs:
         try:
-            digest = pull_release_image(reference)
-        except UnknownReleaseTagError:
-            print(f"[INFO] No release image for {sha}; trying the next develop commit.")
-            continue
-        print(f"[INFO] Newest develop release image found for commit {sha}.")
-        return reference, digest
+            attempts = max(int(run.get("attempt") or 1), 1)
+        except (TypeError, ValueError):
+            attempts = 1
+        for attempt in range(attempts, 0, -1):
+            candidate = f"release-{run['databaseId']}-{attempt}-{run['headSha']}"
+            reference = release_image_reference(app_name, candidate)
+            print(f"[INFO] Release-image mode: pulling {reference} ...")
+            try:
+                digest = pull_release_image(reference)
+            except UnknownReleaseTagError:
+                continue
+            print(f"[INFO] Newest develop release image: run {run['databaseId']} (attempt {attempt}), commit {run['headSha']}.")
+            return reference, digest
+        print(f"[INFO] No release image for run {run['databaseId']}; trying the next develop release build.")
     raise ReleaseImageError(
-        f"no release image found for the newest {DEVELOP_RELEASE_WALK_LIMIT} develop commits"
+        "no release image found for the newest develop release builds (develop release images are kept "
+        "7 days; the image may have expired, or this Docker login has no read access to the package)"
     )
 
 
@@ -292,9 +320,26 @@ def pull_release_image(reference):
     return digest
 
 
-def release_compose_files_args(extra_compose_files):
-    """Release mode uses the base compose file only: no local file, hence no source mount."""
-    args = ["-f", "docker-compose.yml"]
+RELEASE_PORTS_OVERRIDE = (
+    "services:\n"
+    "  backend:\n"
+    "    ports:\n"
+    '      - "${WEB_PORT:-8000}:8000"\n'
+)
+
+
+def write_release_ports_override(app_name):
+    """The base compose file publishes no ports (the mapping lives in the source-mounting local
+    file), so release mode adds a ports-only override. Fixed name per app, rewritten every run."""
+    path = Path(tempfile.gettempdir()) / f"run-dev-{app_name}-release-ports.yml"
+    path.write_text(RELEASE_PORTS_OVERRIDE, encoding="utf-8")
+    return str(path)
+
+
+def release_compose_files_args(app_name, extra_compose_files):
+    """Release mode uses the base compose file plus the ports override: no local file, hence no
+    source mount. The user's extra files come last."""
+    args = ["-f", "docker-compose.yml", "-f", write_release_ports_override(app_name)]
     for compose_file in extra_compose_files:
         args.extend(["-f", compose_file])
     return args
@@ -848,7 +893,7 @@ def run_release_mode(args, base_dir, env_mode):
         if not Path(compose_file).exists():
             print(f"[ERROR] compose file not found: {compose_file}")
             sys.exit(1)
-    compose_files_args = release_compose_files_args(args.compose_files)
+    compose_files_args = release_compose_files_args(app_name, args.compose_files)
     print(f"[INFO] Compose files: {' '.join(compose_files_args)}")
 
     run_command(release_up_command(compose_files_args, ["-d", "--remove-orphans", "--renew-anon-volumes"]))
@@ -973,8 +1018,9 @@ def main():
             "Start the stack from the app's backend release image "
             f"({RELEASE_REGISTRY_NAMESPACE}/<app>-backend) instead of building from source. "
             "Without TAG: the newest develop release, i.e. the newest of the last "
-            f"{DEVELOP_RELEASE_WALK_LIMIT} origin/develop commits (full commit SHA tag) that has "
-            "an image; with TAG: exactly that tag, no search. No source "
+            f"{DEVELOP_RELEASE_RUN_LIMIT} successful develop release builds (listed with `gh`, tag "
+            "release-<run id>-<attempt>-<commit sha>) that still has an image; with TAG: exactly "
+            "that full tag (e.g. release-...), no search and no `gh` call. No source "
             "mount, no build. A failed pull stops with a named reason and never falls back to "
             "a source build. Needs an existing local Docker login to GHCR."
         ),
