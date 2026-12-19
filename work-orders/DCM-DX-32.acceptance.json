@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "wo": "DCM-DX-32",
+  "criteria": [
+    {
+      "id": "DCM-DX-32-T1",
+      "type": "T",
+      "scope": "backend",
+      "select": "tests/test_run_dev.py"
+    }
+  ]
+}
