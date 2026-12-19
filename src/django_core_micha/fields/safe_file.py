@@ -3,6 +3,8 @@ from django.db import models
 
 from django_core_micha.validators.upload import (
     IMAGE_DEFAULT_MIMES,
+    detect_mime,
+    extension_for_detected_type,
     sanitize_filename as _sanitize_filename_fn,
     validate_upload,
 )
@@ -83,6 +85,16 @@ class SafeFileField(models.FileField):
         return name, path, args, kwargs
 
     def pre_save(self, model_instance, add):
+        # S302: set the extension before FileField.pre_save commits the upload to
+        # storage (after that the name is final). It follows the detected content
+        # type, never a disagreeing client extension.
+        file = getattr(model_instance, self.attname)
+        if (
+            file
+            and getattr(file, "_committed", True) is False
+            and getattr(file, "name", None)
+        ):
+            file.name = extension_for_detected_type(file.name, detect_mime(file.file))
         file = super().pre_save(model_instance, add)
         if (
             file

@@ -49,6 +49,28 @@ def detect_mime(file_obj):
     return kind.mime if kind is not None else None
 
 
+def canonical_extension(mime):
+    """Return the canonical extension (without dot) for a detected MIME type, or None."""
+    kind = filetype.get_type(mime=mime) if mime else None
+    return kind.extension if kind is not None else None
+
+
+def extension_for_detected_type(name, detected):
+    """Return ``name`` with the extension of the detected MIME type.
+
+    The client's extension is kept only when it already matches the canonical
+    extension of the detected type; otherwise it is replaced. An undetectable
+    type leaves the name unchanged (validation is what refuses such files).
+    """
+    canonical = canonical_extension(detected)
+    if canonical is None:
+        return name
+    root, ext = os.path.splitext(str(name))
+    if ext.lstrip(".").lower() == canonical:
+        return name
+    return f"{root}.{canonical}"
+
+
 def sanitize_filename(original_name):
     base = os.path.basename(str(original_name or ""))
     base = base.lstrip(".")

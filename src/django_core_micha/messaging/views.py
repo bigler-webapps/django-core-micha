@@ -267,6 +267,8 @@ class AttachmentDownloadView(MessagingView):
         thumbnail = self.thumbnail
         attachment = get_object_or_404(MessageAttachment.objects.select_related("message__conversation__app"), pk=attachment_id)
         self._viewer_conversation(request, attachment.message.conversation_id)
+        if attachment.message.deleted_at is not None:
+            raise Http404
         from .attachments import attachment_bytes
         try: data = attachment_bytes(attachment, thumbnail=thumbnail)
         except FileNotFoundError: raise Http404

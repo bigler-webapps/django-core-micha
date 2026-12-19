@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- S302: `SafeFileField` / `SafeImageField` store a new upload with the canonical extension of its detected content type (`detect_mime`), never a disagreeing client extension (a PNG named `evil.html` is stored as `evil-<hash>.png`). A matching extension is kept; validation is unchanged and an undetectable type leaves the name as it was. The extension is set before the file is committed to storage. Forward only: existing stored files are not renamed.
+- S282: soft-deleting a message (`soft_delete_message`) deletes its attachment rows in the same transaction and its blobs, thumbnails included, on commit (the storage backend is not transactional, so a rollback keeps rows and blobs). The message serializer returns no attachments for a deleted message and the attachment/thumbnail download answers `404`.
+- S435 (dcm part): `generate_env.write_env_file` creates the env file with mode `0600` through a temp file in the same directory (`O_EXCL`, explicit mode) and swaps it in with `os.replace`, so the secrets file is never world-readable or half-written. Messages and the exit-on-error behaviour are unchanged.
+- No migration, no new dependency.
+
 ## 3.85.0
 
 - DCM-CHAT-45: `EnrollmentTransport` now requests Access contract v2 (`X-DCM-Access-Contract-Versions: 1,2` on the policy GET, next to `X-DCM-Operator-Route-Versions: 1,2`), so a BCO that serves Claude-Abo operator grants delivers them to the consumer.

@@ -261,6 +261,7 @@ class TestSafeFileFieldPreSave:
 
     def test_sanitizes_fresh_upload(self):
         f = SafeFileField(allowed_mimes={"image/png"}, max_size=10_000)
+        f.set_attributes_from_name("upload")
         mock_file = self._mock_field_file(
             name="../dangerous path/My File.png", committed=False
         )
@@ -277,6 +278,7 @@ class TestSafeFileFieldPreSave:
 
     def test_skips_committed_file(self):
         f = SafeFileField(allowed_mimes={"image/png"}, max_size=10_000)
+        f.set_attributes_from_name("upload")
         original = "legacy/already-stored.png"
         mock_file = self._mock_field_file(name=original, committed=True)
         with patch.object(
@@ -291,6 +293,7 @@ class TestSafeFileFieldPreSave:
             max_size=10_000,
             sanitize_filename=False,
         )
+        f.set_attributes_from_name("upload")
         original = "Original Name.png"
         mock_file = self._mock_field_file(name=original, committed=False)
         with patch.object(
@@ -301,6 +304,7 @@ class TestSafeFileFieldPreSave:
 
     def test_handles_none_file(self):
         f = SafeFileField(allowed_mimes={"image/png"}, max_size=10_000)
+        f.set_attributes_from_name("upload")
         with patch.object(models.FileField, "pre_save", return_value=None):
             result = f.pre_save(MagicMock(), add=True)
         assert result is None

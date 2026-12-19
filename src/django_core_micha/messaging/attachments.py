@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 import tempfile
 import uuid
@@ -13,12 +14,15 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
+from django.db import transaction
 from django.utils.translation import gettext_lazy as _
 
 from django_core_micha.validators.upload import detect_mime, sanitize_filename, validate_upload
 
 from .crypto import decrypt_bytes, decrypt_text, encrypt_bytes
 from .models import MessageAttachment
+
+logger = logging.getLogger(__name__)
 
 MAX_ATTACHMENT_SIZE = 25 * 1024 * 1024
 ALLOWED_MIMES = frozenset({
@@ -132,6 +136,42 @@ def create_attachment(*, message, upload, order):
         default_storage.delete(blob_name)
         if thumb_name: default_storage.delete(thumb_name)
         raise
+
+
+def delete_message_attachments(message):
+    """Delete a message's attachment rows now and their blobs (with thumbnails) on commit.
+
+    Call inside the caller's ``transaction.atomic()``: the rows go with that
+    transaction, while the storage backend is not transactional, so blob removal
+    waits for commit and a rollback keeps both rows and blobs.
+    """
+    rows = MessageAttachment.objects.filter(message=message)
+    stored_keys = list(rows.values_list("blob_key", "thumbnail_key"))
+    if not stored_keys:
+        return
+    app_key = message.conversation.app.app_key
+    blobs = [
+        (decrypt_text(app_key=app_key, value=key), kind)
+        for blob_key, thumbnail_key in stored_keys
+        for key, kind in ((blob_key, "blob"), (thumbnail_key, "thumbnail"))
+        if key
+    ]
+    rows.delete()
+    message_id = message.pk
+
+    def remove_blobs():
+        # Storage names are encrypted at rest, so they never reach the log.
+        for position, (name, kind) in enumerate(blobs):
+            try:
+                default_storage.delete(name)
+            except Exception as exc:
+                # Not logger.exception: the exception text or traceback may embed the name.
+                logger.error(
+                    "Could not delete messaging attachment %s (message %s, position %s): %s",
+                    kind, message_id, position, type(exc).__name__,
+                )
+
+    transaction.on_commit(remove_blobs)
 
 
 def attachment_bytes(attachment, *, thumbnail=False):

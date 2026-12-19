@@ -106,7 +106,7 @@ def serialize_message(message):
         "reply_to_id": str(message.reply_to_id) if message.reply_to_id else None,
         "client_request_id": str(message.client_request_id) if message.client_request_id else None,
         "edited_at": message.edited_at, "deleted_at": message.deleted_at,
-        "created_at": message.created_at, "attachments": [serialize_attachment(a) for a in message.attachments.all()],
+        "created_at": message.created_at, "attachments": [] if message.deleted_at else [serialize_attachment(a) for a in message.attachments.all()],
         "reactions": serialize_reactions(message),
         "reply_count": reply_count, "last_reply_at": last_reply_at,
     }

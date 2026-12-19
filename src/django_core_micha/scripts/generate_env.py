@@ -2,6 +2,7 @@ import argparse
 import json
 import os
 import re
+import secrets
 import sys
 
 import yaml
@@ -27,10 +28,23 @@ def parse_env_file(path):
 
 
 def write_env_file(path, lines):
+    # The file holds secrets: create it owner-only (0600) from the first byte and
+    # swap it in atomically, so a reader never sees a partial or world-readable file.
+    directory, base = os.path.split(os.path.abspath(path))
+    temp_path = os.path.join(directory, f".{base}.{secrets.token_hex(8)}.tmp")
     try:
-        with open(path, "w", encoding="utf-8") as handle:
-            handle.write("\n".join(lines))
-            handle.write("\n")
+        try:
+            fd = os.open(temp_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write("\n".join(lines))
+                handle.write("\n")
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(temp_path, path)
+        except BaseException:
+            if os.path.exists(temp_path):
+                os.unlink(temp_path)
+            raise
         print(f"Successfully wrote {path}")
     except Exception as exc:
         print(f"Error writing file: {exc}")

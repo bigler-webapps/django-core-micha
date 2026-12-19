@@ -62,6 +62,11 @@ Accepted findings of a closing review pass that were deliberately not fixed. One
 | 2026-12-18 | DCM-CHAT-45 | `tests/test_ai_policy_access_upgrade.py` (`test_stored_route_carrying_model_id_resolves_by_that_pair`) | The stored-route test has a single matching Claude family row, so it would still pass if `_route_pair` ignored `route["model_id"]`; the `model_id` branch is not pinned. | defect |
 | 2026-12-18 | DCM-CHAT-45 | `tests/test_ai_policy_access_upgrade.py` | No test fails when the `_comparable_top_level` comparison is removed: the top-level `verified_execution` test also changes the groups, and the pair-listing test is refused earlier by `_pair_stripped_one_sidedly`. | defect |
 | 2026-12-18 | DCM-CHAT-45 | `tests/test_ai_policy_access_upgrade.py` | Two tests clear `AIModelPolicy` mid-test to pack two scenarios into one function. | nit |
+| 2026-12-19 | DCM-SEC-15 | `src/django_core_micha/messaging/attachments.py` (`delete_message_attachments`) | Blob removal runs on commit and a storage failure is only logged, so no row remains to retry from: a blob can stay orphaned in storage (encrypted at rest). Needs a durable cleanup queue or sweep job; out of scope of the WO. | defect |
+| 2026-12-19 | DCM-SEC-15 | `src/django_core_micha/messaging/tests/test_message_deletion_attachments.py` | No test for a message with zero attachments (the early return) or with several attachments. | nit |
+| 2026-12-19 | DCM-SEC-15 | `tests/test_generate_env_file_write.py` | No test that a failure before `os.replace` leaves the pre-existing target file's content and mode intact. | nit |
+| 2026-12-19 | DCM-SEC-15 | `tests/test_safe_file_detected_extension.py` | `test_polyglot_extension_is_replaced_without_sanitizing` does not assert the bytes on disk or the absence of an `.html` file. | nit |
+| 2026-12-19 | DCM-SEC-15 | `src/django_core_micha/fields/safe_file.py` (`pre_save`) | The `sanitize_filename` step after `FileField.pre_save` is dead code (the file is already committed), so stored names carry no slug or hash; pre-existing, left as is because activating it would change every consumer's stored names. The existing mock-based tests pin the dead branch. | defect |
 
 ## Resolved
 

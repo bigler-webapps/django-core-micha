@@ -11,6 +11,7 @@ from django.db import IntegrityError, transaction
 from django.db.models import Count, F, Q
 from django.utils import timezone
 
+from .attachments import delete_message_attachments
 from .crypto import decrypt_text
 from .models import (Conversation, ConversationParticipant, Message, MessageReaction,
                      MessageThreadReceipt, MessagingAuditEvent, MessagingScope, Poll, PollOption, PollVote)
@@ -209,6 +210,7 @@ def soft_delete_message(*, actor, message):
             message.deleted_at, message.deleted_by = timezone.now(), actor
             message.body = message.title = message.link_target = None
             message.save(update_fields=["body", "title", "link_target", "deleted_at", "deleted_by", "updated_at"])
+            delete_message_attachments(message)
             transaction.on_commit(lambda: _publish(message.conversation, resolve_live_recipients(conversation=message.conversation), "message_deleted", {"message_id": str(message.id), "deleted_at": message.deleted_at.isoformat(), "deleted_by": str(actor.pk)}))
     return message
 
