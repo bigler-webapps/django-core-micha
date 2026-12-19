@@ -119,3 +119,6 @@ Consumer check (before release): `team_seats`/`TeamSeat` references found only i
 Tests: whole backend scope `--full schema` 3999 green, 0 red (2 skipped), run in the repo `.venv-test` with the test Postgres container up. The gate file was reset once: an earlier affected-set run without the venv first in PATH imported the installed package and listed four bogus units (kept aside as `backend.invalid-first-run.json.bak` in the scratch gate folder); the final whole-scope run is the evidence. Acceptance: DCM-SEC-13-T1 (T, backend) passed after the landing (table above, tree 51388a5, 3999 tests); status stays in-review per the handover. Pre-existing red: none. Foreign paths left open: `.tmp_codex_logs/` (untracked, DCM-AUTH-2/3 review scratch, not from this WO; propose ignore or delete by the operator).
 
 Part B: accurate (line numbers drifted; the mail helper search hint pointed at the generic mail helpers, a plain `send_mail` is used).
+
+
+2026-12-19 — Closed by the BCO Expertenchat: released in 3.82.0, acceptance T1 pass; the maana consumer part MAANA-SEC-4 passed acceptance (T1 2205, T2 1870 tests, maana 3fa01ee) per the Security chat; S487 [p]. Nothing open.
