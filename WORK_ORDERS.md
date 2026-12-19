@@ -19,7 +19,7 @@ older work is in `git log`.
 | `DCM-AI-*` (legacy `AI-*`) | Shared LLM document-extraction capability (spend cap, input preparation, payload salvage, schema contract, provider drivers). `reimbursements` is the first consumer and `jg-ferien` the second; `survey_app`'s CLI assistant is deliberately **not** a consumer. |
 | `RCPT-*` | Shared receipt recognition on top of `extraction` (schema, normalisers, consent, accounts hook, REST reading). Consumers: reimbursements, spesix, bigler-consult. |
 | `CHAT-*` | Shared AI chat core: persistent chats with a language model, model drivers, read-only tools, transport contract. maana is the template, `cockpit` the first consumer. Distinct from `AI-*` (one-shot document extraction) and `MSG-*` (human-to-human messaging). |
-| `DEPS-*` | Third-party dependency compatibility (Django/runtime version pins and the settings-level fallout of moving them). |
+| `DEPS-*` | Third-party dependency compatibility (Django/runtime version pins and the settings-level fallout of moving them), and since WM-RT-88 the weekly dependency updates from `/weekly-dependencies` (WS-GOV-262): one WO per ISO week on `main`, each ending with a version raise that publishes. |
 | `CI-*` | The repo's own CI/publish workflow (`.github/workflows/publish.yml`): what it installs and runs before publishing. |
 | `PERF-*` | Shared-core query/latency fixes surfaced by a consuming app's slow endpoint (mirrors each consumer's own `PERF-*` series; the repo token disambiguates). |
 | `REG-*` | Shared signup/registration-context contract (`RegistrationContextSerializer`, the signup-QR token pipeline, and the fields consuming apps embed in it). |
