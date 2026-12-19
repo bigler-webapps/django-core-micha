@@ -72,4 +72,6 @@ Register through `wo.py` only. Commit on `main`, minor release. Report back to t
 
 ## Gate record
 
+Gate #1 approved by the operator 2026-12-19 (webapps Expertenchat local_155f2119: "Ja, beide übergeben", together with webapps WS-GOV-319)
+
 ## Completion
