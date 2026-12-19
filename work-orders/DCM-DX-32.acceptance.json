@@ -5,7 +5,7 @@
     {
       "id": "DCM-DX-32-T1",
       "type": "T",
-      "scope": "backend",
+      "scope": "test-management-launcher",
       "select": "tests/test_run_dev.py"
     }
   ]

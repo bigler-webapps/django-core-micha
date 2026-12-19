@@ -4,6 +4,7 @@ import builtins
 import contextlib
 import functools
 import re
+import shlex
 import subprocess
 import sys
 import shutil
@@ -189,6 +190,118 @@ def run_env_generation():
     finally:
         stdout.finish()
         stderr.finish()
+
+
+RELEASE_REGISTRY_NAMESPACE = "ghcr.io/bigler-webapps"
+# `--release` without a value: resolve the newest develop release from the app repo's git.
+# Release images are tagged with the full commit SHA; there is no moving `develop` tag.
+NEWEST_DEVELOP_RELEASE = "<newest-develop>"
+DEVELOP_RELEASE_WALK_LIMIT = 10
+UNKNOWN_TAG_REASON = "unknown tag"
+
+
+class ReleaseImageError(Exception):
+    """Release-image pull or digest resolution failed; nothing is started."""
+
+
+class UnknownReleaseTagError(ReleaseImageError):
+    """The registry has no image under the requested tag."""
+
+
+def release_image_reference(app_name, tag):
+    """GHCR reference of the app's backend image for one explicit tag."""
+    return f"{RELEASE_REGISTRY_NAMESPACE}/{app_name}-backend:{tag}"
+
+
+def newest_develop_commits(cwd=None):
+    """Full SHAs of the newest first-parent commits of origin/develop, newest first."""
+    unreadable = ReleaseImageError("could not read origin/develop")
+    try:
+        fetched = subprocess.run(["git", "fetch", "origin", "+refs/heads/develop:refs/remotes/origin/develop"], capture_output=True, text=True, cwd=cwd)
+        if fetched.returncode != 0:
+            raise unreadable
+        listed = subprocess.run(
+            ["git", "rev-list", "-n", str(DEVELOP_RELEASE_WALK_LIMIT), "--first-parent", "origin/develop"],
+            capture_output=True, text=True, cwd=cwd,
+        )
+    except OSError:
+        raise unreadable from None
+    shas = listed.stdout.split() if listed.returncode == 0 else []
+    if not shas:
+        raise unreadable
+    return shas
+
+
+def resolve_and_pull_release(app_name, tag, cwd=None):
+    """Pull the release image; returns (reference, digest). An explicit tag is used as is.
+
+    Without a tag, walk the newest develop commits and use the first SHA whose image
+    exists. Only an unknown tag moves on to the next SHA; any other failure stops."""
+    if tag != NEWEST_DEVELOP_RELEASE:
+        reference = release_image_reference(app_name, tag)
+        print(f"[INFO] Release-image mode: pulling {reference} ...")
+        return reference, pull_release_image(reference)
+    for sha in newest_develop_commits(cwd):
+        reference = release_image_reference(app_name, sha)
+        print(f"[INFO] Release-image mode: pulling {reference} ...")
+        try:
+            digest = pull_release_image(reference)
+        except UnknownReleaseTagError:
+            print(f"[INFO] No release image for {sha}; trying the next develop commit.")
+            continue
+        print(f"[INFO] Newest develop release image found for commit {sha}.")
+        return reference, digest
+    raise ReleaseImageError(
+        f"no release image found for the newest {DEVELOP_RELEASE_WALK_LIMIT} develop commits"
+    )
+
+
+def _pull_failure_reason(output):
+    text = (output or "").lower()
+    if any(m in text for m in ("denied", "unauthorized", "authentication required", "forbidden")):
+        return "no access to the registry (check the local Docker login)"
+    if any(m in text for m in ("manifest unknown", "not found", "no such manifest")):
+        return UNKNOWN_TAG_REASON
+    if any(m in text for m in ("no such host", "timeout", "timed out", "connection refused",
+                               "network is unreachable", "dial tcp", "temporary failure")):
+        return "no network connection to the registry"
+    return "the registry pull failed"
+
+
+def pull_release_image(reference):
+    """Pull first, then read the digest actually present locally. Raises ReleaseImageError."""
+    try:
+        pulled = subprocess.run(["docker", "pull", reference], capture_output=True, text=True)
+    except OSError as exc:
+        raise ReleaseImageError(f"docker could not be run: {exc.__class__.__name__}") from None
+    if pulled.returncode != 0:
+        reason = _pull_failure_reason(f"{pulled.stdout}\n{pulled.stderr}")
+        if reason == UNKNOWN_TAG_REASON:
+            raise UnknownReleaseTagError(reason)
+        raise ReleaseImageError(reason)
+    try:
+        inspected = subprocess.run(
+            ["docker", "image", "inspect", "--format", "{{index .RepoDigests 0}}", reference],
+            capture_output=True, text=True,
+        )
+    except OSError as exc:
+        raise ReleaseImageError(f"docker could not be run: {exc.__class__.__name__}") from None
+    digest = inspected.stdout.strip().rpartition("@")[2]
+    if inspected.returncode != 0 or not digest.startswith("sha256:"):
+        raise ReleaseImageError("the digest of the pulled image could not be resolved")
+    return digest
+
+
+def release_compose_files_args(extra_compose_files):
+    """Release mode uses the base compose file only: no local file, hence no source mount."""
+    args = ["-f", "docker-compose.yml"]
+    for compose_file in extra_compose_files:
+        args.extend(["-f", compose_file])
+    return args
+
+
+def release_up_command(compose_files_args, up_flags):
+    return ["docker-compose"] + compose_files_args + ["up", "--no-build"] + up_flags
 
 
 def normalize_project_name(name: str) -> str:
@@ -687,6 +800,72 @@ def cleanup_optional_local_services(compose_files_args, args, active_profiles):
         else:
             os.environ["COMPOSE_PROFILES"] = previous_profiles
 
+
+def run_release_seed(compose_files_args, seed_command):
+    """Run the app's own seed command in the backend; a failure stops, nothing replaces it."""
+    if not seed_command:
+        print("[INFO] No seed requested (--seed COMMAND); data is whatever the image/database holds.")
+        return
+    try:
+        seed_args = shlex.split(seed_command)
+    except ValueError:
+        seed_args = []
+    if not seed_args:
+        print("[ERROR] Seed failed: the --seed command could not be read. No other data was substituted.")
+        sys.exit(1)
+    print(f"[INFO] Running seed command: manage.py {seed_command}")
+    command = ["docker-compose"] + compose_files_args + ["exec", "-T", "backend", "python", "manage.py"] + seed_args
+    if _run_compose_command(command, check=False):
+        print(f"[ERROR] Seed failed: 'manage.py {seed_command}' exited with an error. "
+              "No other data was substituted.")
+        sys.exit(1)
+
+
+def run_release_mode(args, base_dir, env_mode):
+    """Start the stack from the pulled release image: no source mount, no build."""
+    app_name = normalize_project_name(load_project_yaml_name(base_dir) or base_dir.name)
+    try:
+        reference, digest = resolve_and_pull_release(app_name, args.release, cwd=str(base_dir))
+    except ReleaseImageError as exc:
+        print(f"[ERROR] Release image pull failed: {exc}. Nothing was started; "
+              "there is no fallback to a source build.")
+        sys.exit(1)
+    print(f"[INFO] Started mode: release-image | image: {reference} | digest: {digest}")
+
+    image_name, _, image_tag = reference.rpartition(":")
+    os.environ["IMAGE_NAME"] = image_name
+    os.environ["IMAGE_TAG"] = image_tag
+    os.environ["UV_FLAGS"] = ""
+    os.environ.pop("COMPOSE_PROFILES", None)
+
+    emit_drift_warnings(collect_drift_warnings(base_dir, env_mode))
+    if args.env:
+        print(f"[INFO] Generating .env for {env_mode}...")
+        sys.argv = ["generate-env", "--env", env_mode]
+        run_env_generation()
+
+    for compose_file in args.compose_files:
+        if not Path(compose_file).exists():
+            print(f"[ERROR] compose file not found: {compose_file}")
+            sys.exit(1)
+    compose_files_args = release_compose_files_args(args.compose_files)
+    print(f"[INFO] Compose files: {' '.join(compose_files_args)}")
+
+    run_command(release_up_command(compose_files_args, ["-d", "--remove-orphans", "--renew-anon-volumes"]))
+    run_backend_maintenance(compose_files_args, args)
+    run_release_seed(compose_files_args, args.seed)
+    if args.no_log_stream:
+        print("[INFO] --no-log-stream active, leaving containers running in detached mode.")
+        announce_backend_readiness(compose_files_args)
+        return
+    print("[INFO] Streaming logs for backend (Ctrl+C to stop)...")
+    try:
+        _run_compose_command(["docker-compose"] + compose_files_args + ["logs", "-f", "backend"], check=True)
+    except KeyboardInterrupt:
+        print("\n[INFO] Stopping containers...")
+        run_command(["docker-compose"] + compose_files_args + ["stop"])
+
+
 def main():
     parser = argparse.ArgumentParser(description="Developer Runner for Docker setup")
     parser.add_argument("--edge", action="store_true", help="Set environment to edge")
@@ -785,6 +964,32 @@ def main():
         help="Run in isolated spool mode with its own compose project name and docker-compose.spool.yml.",
     )
     parser.add_argument(
+        "--release",
+        nargs="?",
+        const=NEWEST_DEVELOP_RELEASE,
+        default=None,
+        metavar="TAG",
+        help=(
+            "Start the stack from the app's backend release image "
+            f"({RELEASE_REGISTRY_NAMESPACE}/<app>-backend) instead of building from source. "
+            "Without TAG: the newest develop release, i.e. the newest of the last "
+            f"{DEVELOP_RELEASE_WALK_LIMIT} origin/develop commits (full commit SHA tag) that has "
+            "an image; with TAG: exactly that tag, no search. No source "
+            "mount, no build. A failed pull stops with a named reason and never falls back to "
+            "a source build. Needs an existing local Docker login to GHCR."
+        ),
+    )
+    parser.add_argument(
+        "--seed",
+        metavar="COMMAND",
+        help=(
+            "Only with --release: after the stack is up, run 'manage.py COMMAND' in the backend "
+            "container (e.g. the app's own seed command). A failing seed stops with an error; "
+            "no other data is substituted. Without --seed the data is whatever the "
+            "image/database holds."
+        ),
+    )
+    parser.add_argument(
         "--test-management",
         action="store_true",
         help="Bootstrap the opt-in disposable local test-management environment.",
@@ -855,7 +1060,7 @@ def main():
     if args.test_management:
         if (args.edge or args.env or args.vite or args.watch or args.spool or args.compose_files or
                 args.compose_project_name or args.celery or args.java or args.migrate or args.makemigrations or args.translate or
-                args.refresh or args.refresh_deps):
+                args.refresh or args.refresh_deps or args.release is not None or args.seed):
             parser.error("Test-management startup cannot be combined with other modes or maintenance options.")
         from django_core_micha.scripts.isolated_test_start import IsolationError, dispose_isolated_instance, resume_isolated_instance, start_isolated_instance, stop_isolated_instance
         try:
@@ -870,6 +1075,17 @@ def main():
         except IsolationError as exc:
             print(f"[ERROR] {exc}")
             raise SystemExit(1) from None
+        return
+
+    if args.seed and args.release is None:
+        parser.error("--seed is only valid together with --release.")
+    if args.release is not None and (args.edge or args.vite or args.watch or args.spool or args.build or
+                                     args.refresh_deps or args.refresh or args.translate or args.makemigrations or
+                                     args.celery or args.java):
+        parser.error("--release cannot be combined with --edge, --vite, --watch, --spool, --build, "
+                     "--refresh, --refresh-deps, --translate, --makemigrations, --celery or --java.")
+    if args.release is not None:
+        run_release_mode(args, BASE_DIR, env_mode)
         return
 
     os.environ["UV_FLAGS"] = uv_flags_value

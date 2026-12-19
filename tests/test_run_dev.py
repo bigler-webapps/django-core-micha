@@ -380,6 +380,8 @@ def test_test_management_dispose_uses_isolated_launcher(monkeypatch, tmp_path):
     ["--test-management", "--test-management-resume", "innoservice-tm-" + "a" * 32,
      "--test-management-stop", "innoservice-tm-" + "a" * 32],
     ["--test-management", "--migrate"],
+    ["--test-management", "--release"],
+    ["--test-management", "--seed", "seed_e2e"],
 ])
 def test_test_management_rejects_incompatible_cli_modes(monkeypatch, tmp_path, flags):
     monkeypatch.chdir(tmp_path)
@@ -387,3 +389,244 @@ def test_test_management_rejects_incompatible_cli_modes(monkeypatch, tmp_path, f
     with pytest.raises(SystemExit) as result:
         run_dev.main()
     assert result.value.code == 2
+
+
+# --- --release: local stack from the backend release image (DCM-DX-32-T1) ---
+
+_DIGEST = "sha256:" + "a" * 64
+
+
+def _completed(returncode=0, stdout="", stderr=""):
+    return subprocess.CompletedProcess([], returncode, stdout=stdout, stderr=stderr)
+
+
+def _start(monkeypatch, tmp_path, flags, docker):
+    """Run main() in a temp app dir; record docker calls and compose commands."""
+    (tmp_path / "docker-compose.yml").write_text("services: {}\n", encoding="utf-8")
+    (tmp_path / "docker-compose.local.yml").write_text("services: {}\n", encoding="utf-8")
+    monkeypatch.setattr(run_dev.os, "environ", dict(run_dev.os.environ))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(run_dev.sys, "argv", ["run-dev", *flags])
+    monkeypatch.setattr(run_dev, "collect_drift_warnings", lambda *a: [])
+    monkeypatch.setattr(run_dev, "get_traefik_container_project", lambda: None)
+    monkeypatch.setattr(run_dev, "cleanup_optional_local_services", lambda *a: None)
+    monkeypatch.setattr(run_dev, "announce_backend_readiness", lambda *a: None)
+    docker_calls, commands = [], []
+    monkeypatch.setattr(run_dev.subprocess, "run", lambda cmd, **kw: (docker_calls.append(cmd), docker(cmd))[1])
+    monkeypatch.setattr(run_dev, "run_command", lambda cmd, **kw: commands.append(cmd))
+    monkeypatch.setattr(run_dev, "_run_compose_command", lambda cmd, **kw: commands.append(cmd))
+    run_dev.main()
+    return docker_calls, commands
+
+
+def _docker_ok(cmd):
+    return _completed(stdout=f"ghcr.io/x@{_DIGEST}\n") if cmd[1] == "image" else _completed()
+
+
+def test_release_starts_the_pulled_image_without_build_or_source_mount(monkeypatch, tmp_path, capsys):
+    docker_calls, commands = _start(monkeypatch, tmp_path, ["--release", "v1.2.3", "--no-log-stream"], _docker_ok)
+
+    reference = f"ghcr.io/bigler-webapps/{run_dev.normalize_project_name(tmp_path.name)}-backend:v1.2.3"
+    assert docker_calls[0] == ["docker", "pull", reference]
+    up = commands[0]
+    assert up[:4] == ["docker-compose", "-f", "docker-compose.yml", "up"] and "--no-build" in up
+    assert "docker-compose.local.yml" not in " ".join(up)
+    assert not any("build" in cmd[1:] for cmd in commands)
+    assert run_dev.os.environ["IMAGE_TAG"] == "v1.2.3"
+    assert reference.startswith(run_dev.os.environ["IMAGE_NAME"] + ":")
+    out = capsys.readouterr().out
+    assert reference in out and out.count(_DIGEST) == 1 and "release-image" in out
+
+
+_SHAS = [f"{i:040x}" for i in range(1, 11)]
+
+
+def _git_docker(pull_failures, shas=_SHAS, fetch_ok=True):
+    """Docker/git fake: `pull_failures` maps a tag to the stderr its pull fails with."""
+    def docker(cmd):
+        if cmd[0] == "git" and cmd[1] == "fetch":
+            return _completed(0 if fetch_ok else 1)
+        if cmd[0] == "git":
+            return _completed(stdout="\n".join(shas) + "\n")
+        if cmd[1] == "pull":
+            stderr = pull_failures.get(cmd[2].rpartition(":")[2])
+            return _completed(1, stderr=stderr) if stderr else _completed()
+        return _completed(stdout=f"ghcr.io/x@{_DIGEST}\n")
+    return docker
+
+
+def _pulled_tags(docker_calls):
+    return [cmd[2].rpartition(":")[2] for cmd in docker_calls if cmd[:2] == ["docker", "pull"]]
+
+
+def test_release_without_tag_skips_unknown_tag_shas_and_uses_the_first_that_pulls(monkeypatch, tmp_path, capsys):
+    unknown = {_SHAS[0]: "manifest unknown", _SHAS[1]: "manifest unknown"}
+    docker_calls, commands = _start(monkeypatch, tmp_path, ["--release", "--no-log-stream"], _git_docker(unknown))
+    assert ["git", "fetch", "origin", "+refs/heads/develop:refs/remotes/origin/develop"] in docker_calls
+    assert ["git", "rev-list", "-n", "10", "--first-parent", "origin/develop"] in docker_calls
+    assert _pulled_tags(docker_calls) == _SHAS[:3]
+    assert run_dev.os.environ["IMAGE_TAG"] == _SHAS[2]
+    assert _SHAS[2] in capsys.readouterr().out
+    assert commands[0][3] == "up"
+
+
+def test_release_without_tag_stops_at_once_on_an_access_error(monkeypatch, tmp_path, capsys):
+    failures = {_SHAS[0]: "manifest unknown", _SHAS[1]: "pull access denied, may require authorization"}
+    docker_calls = []
+    with pytest.raises(SystemExit) as result:
+        _start(monkeypatch, tmp_path, ["--release", "--no-log-stream"], _record(docker_calls, _git_docker(failures)))
+    assert result.value.code == 1
+    assert _pulled_tags(docker_calls) == _SHAS[:2]
+    assert "no access" in capsys.readouterr().out
+
+
+def test_release_without_tag_fails_when_none_of_the_newest_ten_exists(monkeypatch, tmp_path, capsys):
+    failures = {sha: "manifest unknown" for sha in _SHAS}
+    with pytest.raises(SystemExit) as result:
+        _start(monkeypatch, tmp_path, ["--release"], _git_docker(failures))
+    assert result.value.code == 1
+    assert "no release image found for the newest 10 develop commits" in capsys.readouterr().out
+
+
+def test_release_without_tag_names_an_unreadable_origin_develop(monkeypatch, tmp_path, capsys):
+    with pytest.raises(SystemExit) as result:
+        _start(monkeypatch, tmp_path, ["--release"], _git_docker({}, fetch_ok=False))
+    assert result.value.code == 1
+    assert "could not read origin/develop" in capsys.readouterr().out
+
+
+def test_release_with_explicit_tag_does_not_walk(monkeypatch, tmp_path):
+    docker_calls = []
+    with pytest.raises(SystemExit):
+        _start(monkeypatch, tmp_path, ["--release", "v9"], _record(docker_calls, _git_docker({"v9": "manifest unknown"})))
+    assert _pulled_tags(docker_calls) == ["v9"]
+    assert not any(cmd[0] == "git" for cmd in docker_calls)
+
+
+def _record(calls, docker):
+    """Keep the calls visible to the test even when main() exits before _start returns."""
+    def wrapped(cmd):
+        calls.append(cmd)
+        return docker(cmd)
+    return wrapped
+
+
+def test_seed_runs_after_the_stack_is_up(monkeypatch, tmp_path, capsys):
+    _, commands = _start(monkeypatch, tmp_path, ["--release", "v1", "--seed", "seed_e2e", "--no-log-stream"], _docker_ok)
+    assert commands[0][3] == "up"
+    assert commands[-1] == [
+        "docker-compose", "-f", "docker-compose.yml", "exec", "-T", "backend", "python", "manage.py", "seed_e2e",
+    ]
+    assert "No seed requested" not in capsys.readouterr().out
+
+
+def test_release_without_seed_says_no_seed_was_requested(monkeypatch, tmp_path, capsys):
+    _, commands = _start(monkeypatch, tmp_path, ["--release", "v1", "--no-log-stream"], _docker_ok)
+    assert not any("manage.py" in cmd for cmd in commands)
+    assert capsys.readouterr().out.count("No seed requested") == 1
+
+
+def test_failed_seed_names_the_error_and_exits_1(monkeypatch, tmp_path, capsys):
+    def compose(cmd, **kw):
+        return 3 if "manage.py" in cmd else None
+
+    (tmp_path / "docker-compose.yml").write_text("services: {}\n", encoding="utf-8")
+    monkeypatch.setattr(run_dev.os, "environ", dict(run_dev.os.environ))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(run_dev.sys, "argv", ["run-dev", "--release", "v1", "--seed", "seed_e2e", "--no-log-stream"])
+    monkeypatch.setattr(run_dev, "collect_drift_warnings", lambda *a: [])
+    monkeypatch.setattr(run_dev.subprocess, "run", lambda cmd, **kw: _docker_ok(cmd))
+    monkeypatch.setattr(run_dev, "run_command", lambda cmd, **kw: None)
+    monkeypatch.setattr(run_dev, "_run_compose_command", compose)
+    monkeypatch.setattr(run_dev, "announce_backend_readiness", lambda *a: pytest.fail("ran after a failed seed"))
+    with pytest.raises(SystemExit) as result:
+        run_dev.main()
+    assert result.value.code == 1
+    assert "Seed failed" in capsys.readouterr().out
+
+
+def test_seed_without_release_is_a_usage_error(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(run_dev.sys, "argv", ["run-dev", "--seed", "seed_e2e"])
+    with pytest.raises(SystemExit) as result:
+        run_dev.main()
+    assert result.value.code == 2
+
+
+@pytest.mark.parametrize("stderr, reason", [
+    ("pull access denied, repository does not exist or may require authorization", "no access"),
+    ("manifest unknown", "unknown tag"),
+    ("dial tcp: lookup ghcr.io: no such host", "no network"),
+])
+def test_failed_pull_starts_nothing_and_names_the_reason(monkeypatch, tmp_path, capsys, stderr, reason):
+    commands = []
+    (tmp_path / "docker-compose.yml").write_text("services: {}\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(run_dev.sys, "argv", ["run-dev", "--release", "v1"])
+    monkeypatch.setattr(run_dev.subprocess, "run", lambda cmd, **kw: _completed(1, stderr=stderr))
+    monkeypatch.setattr(run_dev, "run_command", lambda cmd, **kw: commands.append(cmd))
+    monkeypatch.setattr(run_dev, "_run_compose_command", lambda cmd, **kw: commands.append(cmd))
+    with pytest.raises(SystemExit) as result:
+        run_dev.main()
+    assert result.value.code == 1
+    assert commands == []
+    out = capsys.readouterr().out
+    assert reason in out and "no fallback to a source build" in out
+
+
+@pytest.mark.parametrize("flag", [
+    "--edge", "--vite", "--watch", "--spool", "--build", "--refresh", "--refresh-deps",
+    "--translate", "--makemigrations", "--celery", "--java",
+])
+def test_release_rejects_incompatible_flags_and_starts_nothing(monkeypatch, tmp_path, flag):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(run_dev.sys, "argv", ["run-dev", "--release", "v1", flag])
+    monkeypatch.setattr(run_dev.subprocess, "run", lambda cmd, **kw: pytest.fail("nothing may run"))
+    monkeypatch.setattr(run_dev, "run_command", lambda cmd, **kw: pytest.fail("nothing may start"))
+    monkeypatch.setattr(run_dev, "_run_compose_command", lambda cmd, **kw: pytest.fail("nothing may start"))
+    with pytest.raises(SystemExit) as result:
+        run_dev.main()
+    assert result.value.code == 2
+
+
+def test_multi_argument_seed_is_split_into_tokens(monkeypatch, tmp_path):
+    _, commands = _start(monkeypatch, tmp_path,
+                         ["--release", "v1", "--seed", "seed_e2e --flag x", "--no-log-stream"], _docker_ok)
+    assert commands[-1][-4:] == ["manage.py", "seed_e2e", "--flag", "x"]
+
+
+def test_seed_with_unbalanced_quote_names_the_error_and_exits_1(monkeypatch, tmp_path, capsys):
+    with pytest.raises(SystemExit) as result:
+        _start(monkeypatch, tmp_path, ["--release", "v1", "--seed", "seed_e2e 'unbalanced", "--no-log-stream"],
+               _docker_ok)
+    assert result.value.code == 1
+    assert "Seed failed: the --seed command could not be read" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("inspect_result", [_completed(1, stderr="boom"), _completed(stdout="not-a-digest\n")])
+def test_unresolvable_digest_starts_nothing(monkeypatch, tmp_path, capsys, inspect_result):
+    def docker(cmd):
+        return inspect_result if cmd[1] == "image" else _completed()
+
+    with pytest.raises(SystemExit) as result:
+        _start(monkeypatch, tmp_path, ["--release", "v1", "--no-log-stream"], docker)
+    assert result.value.code == 1
+    assert "the digest of the pulled image could not be resolved" in capsys.readouterr().out
+
+
+def test_unrecognized_pull_error_reports_a_generic_registry_failure(monkeypatch, tmp_path, capsys):
+    with pytest.raises(SystemExit) as result:
+        _start(monkeypatch, tmp_path, ["--release", "v1"], lambda cmd: _completed(1, stderr="something odd"))
+    assert result.value.code == 1
+    assert "the registry pull failed" in capsys.readouterr().out
+
+
+def test_source_mode_invocation_is_unchanged(monkeypatch, tmp_path):
+    def no_docker(cmd):
+        pytest.fail("source mode must not pull")
+
+    _, commands = _start(monkeypatch, tmp_path, ["--no-log-stream"], no_docker)
+    assert commands[0] == [
+        "docker-compose", "-f", "docker-compose.yml", "-f", "docker-compose.local.yml",
+        "up", "-d", "--remove-orphans", "--renew-anon-volumes",
+    ]
