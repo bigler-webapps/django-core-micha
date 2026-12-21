@@ -21,7 +21,7 @@ WO-Format: 2
   - **Cap ledger.** A per user, app and calendar month ledger in USD micros. It uses the same month definition as today's `assistant/limit.py`.
   - **`billing.ai_guard` with the agreed interface:**
     - `reserve(user, *, reference, purpose, model, max_input_tokens=None, max_output_tokens=None, max_audio_seconds=None, team=None)` returns a reservation or raises `AIUsageDenied(code)`. The codes are `not_served`, `model_not_released`, `monthly_cap_reached`, `insufficient_tokens` and `unpriced_route`.
-    - `settle(reference, *, input_tokens=0, output_tokens=0, cache_read_tokens=0, cache_write_tokens=0, audio_seconds=None, extra_usd_micros=0, usage_estimated=False)` is idempotent per reference.
+    - `settle(reference, *, input_tokens=0, output_tokens=0, cache_read_tokens=0, cache_write_tokens=0, audio_seconds=None, usage_estimated=False)` is idempotent per reference.
     - `release(reference, *, reason)`.
     - `usage_state(user)` returns `{group, cap_usd, used_usd, remaining_usd, pays_with_tokens}`.
     - `price_card(model)` returns `{usd_per_million_input, usd_per_million_output, tokens_per_million_input, tokens_per_million_output}`.
@@ -32,7 +32,7 @@ WO-Format: 2
     - `team=` routes the token payment to the existing `reserve_team_cost`.
     - `record_ai_call` stays.
   - **Assistant call sites.** They switch to `ai_guard`. This is the one exception to the agreed file boundary: billing works in `billing/` and `ai_policy/`, the assistant chat works in `assistant/` and `mcp/`, and this WO touches only the billing call sites in `assistant/`.
-  - **Deprecations.** These still load but are ignored, with one system-check warning each: `DCM_ASSISTANT_USAGE_HOOK`, `DCM_AI_USAGE_SETTLEMENT_HOOK`, `DCM_ASSISTANT_COST_LIMIT`, `DCM_ASSISTANT_EXECUTION_PRICING` and `DCM_BILLING_OPERATOR_ATTESTATION`. These are marked deprecated: `group_authority`, `group_selection`, `central_token_prices.sync` / `sync_ai_prices`, `fx.accept_fx_snapshot`, `store_billing_snapshot` / `BillingRuleSnapshot` and `accept_validated_catalogue_snapshot`.
+  - **Deprecations.** These still load but are ignored, with one system-check warning each: `DCM_ASSISTANT_USAGE_HOOK`, `DCM_AI_USAGE_SETTLEMENT_HOOK`, `DCM_ASSISTANT_COST_LIMIT` and `DCM_BILLING_OPERATOR_ATTESTATION`. `DCM_ASSISTANT_EXECUTION_PRICING` is not touched here: in-app code execution is gone (operator decision 2026-12-21), the assistant minor deprecates that setting and the joint major removes it, so `ai_guard` has no execution cost path. These are marked deprecated: `group_authority`, `group_selection`, `central_token_prices.sync` / `sync_ai_prices`, `fx.accept_fx_snapshot`, `store_billing_snapshot` / `BillingRuleSnapshot` and `accept_validated_catalogue_snapshot`.
 - Endpoint contract (identical in BCO-AI-20):
   - **Request.** `GET /api/app-config/` with the app's existing enrollment bearer credential. It is per app and environment, and returns JSON with an `ETag`. `If-None-Match` gives `304`.
   - **Body fields:**
@@ -102,7 +102,7 @@ WO-Format: 2
 - Group keys and old resolution: `src/django_core_micha/ai_policy/access.py:17`, `src/django_core_micha/ai_policy/group_authority.py:11`, `src/django_core_micha/ai_policy/group_selection.py:76`, `src/django_core_micha/ai_policy/group_selection.py:199`
 - Old price, FX and snapshot consumers to deprecate: `src/django_core_micha/billing/central_token_prices.py:76`, `src/django_core_micha/billing/management/commands/sync_ai_prices.py:8`, `src/django_core_micha/billing/fx.py:61`, `src/django_core_micha/billing/effective.py:62`, `src/django_core_micha/billing/models.py:492`, `src/django_core_micha/billing/offer_catalogue.py:79`
 - Metering and settlement: `src/django_core_micha/billing/services.py:166`, `src/django_core_micha/billing/services.py:176`, `src/django_core_micha/billing/services.py:229`, `src/django_core_micha/billing/team_billing.py:202`
-- Assistant billing call sites: `src/django_core_micha/assistant/limit.py:38`, `src/django_core_micha/assistant/execution.py:173`, `src/django_core_micha/assistant/execution.py:319`, `src/django_core_micha/assistant/catalogue.py:200`
+- Assistant billing call sites: `src/django_core_micha/assistant/limit.py:38`, `src/django_core_micha/assistant/catalogue.py:200`
 - System checks: `src/django_core_micha/billing/apps.py`
 - New tables are additive (new tables only). The group and cap tables live with `ai_policy`, so apps without the billing app also get them.
 - Environment: PostgreSQL in CI, Django test settings of the core; the BCO endpoint is reached only through the transport (fake in tests).
