@@ -19,6 +19,7 @@ WO-Format: 2
     - In any other project the member pays with their own tokens.
     - A non-member in a bound project pays with their own tokens.
   - **Limits.** The only per-person limit is the member's group cap from DCM-BILL-27. Per-member ceilings are gone.
+  - **Features.** While the purchase is active, the payer and every accepted member hold the features of the `team_monthly` catalogue entry (DCM-BILL-28). A member who leaves or is removed loses them.
   - **Free groups.** `privileged` and `operator` members never draw from the pool (they pay no tokens anywhere).
 - Existing capabilities: `billing/models.py` (`TeamSeat`, `TeamBinding`), `billing/seat_invitations.py` (invite, withdraw, accept, decline), `billing/team_billing.py` (`reserve_team_cost`, `original_payer`), `billing/team_contracts.py` (`may_manage`).
 
