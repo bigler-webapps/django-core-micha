@@ -30,14 +30,15 @@ WO-Format: 2
   - Catalogue entry fields: `{id, kind, name, price_chf, tokens, duration_days (trial), max_members (team_monthly)}`.
 - Explicit non-goals / do-not-touch:
   - `team_monthly` handling, team pool and invitations (DCM-BILL-29); here `team_monthly` purchases are stored but grant nothing;
-  - the legacy direct-Stripe path (`stripe_service.py`, webhook, reconcile, schedules, `billing.yaml`), annual plans, installments, team packages, object subscriptions, operator free access, legacy declarations and withdrawal. These stay untouched until the joint major removes them;
+  - the legacy direct-Stripe path (`stripe_service.py`, webhook, reconcile, schedules, `billing.yaml`), annual plans, installments, team packages, object subscriptions, operator free access, legacy declarations and withdrawal. These stay untouched here; DCM-BILL-30 removes them before the joint major is released;
   - every UI (UCM WO with prototype);
   - refunds themselves, which Stripe/Link decides; the app only reacts to `refunded`;
   - carried rows e944534b and 43ff4085 (legacy path, major).
 - Carried: 8eacee8b (DCM-BILL-19), 69aac76b (DCM-BILL-19), 20209a3c (DCM-BILL-19), a74d5f8a (DCM-BILL-19), ed5af3f1 (DCM-BILL-19), 3ad6494f (DCM-BILL-19), b649ba0e (DCM-BILL-19), 766b588f (DCM-BILL-19), 80d9b45f (DCM-SEC-11), 14426464 (DCM-SEC-11), 43238470 (DCM-SEC-11), 88f1ca28 (DCM-SEC-11), b689fc63 (DCM-SEC-11)
 
 ## Tier · precondition / gate
-- Tier: 3 (money/billing, public core behaviour).
+- Tier: 3 (money/billing, public core behaviour, released in the joint major).
+- Rollback stance: forward-only (recover with compatible code); decided by the operator 2026-12-21.
 - Effort: 7/10.
 - Precondition: DCM-BILL-27 has landed on `main` (the configuration state carries the catalogue). BCO-BILL-6 is needed on staging only for the staging check.
 
@@ -93,7 +94,7 @@ Tier 3: general lenses and `sec_review`, concurrently. No frontend.
 
 ## Register + commit
 
-Register through `wo.py`; minor version bump.
+Register through `wo.py`; no version bump: the joint major is released once at the end (operator approves the version).
 
 ## Gate record
 

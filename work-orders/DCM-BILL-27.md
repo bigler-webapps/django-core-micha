@@ -6,9 +6,8 @@ WO-Format: 2
 
 ## Goal & expected outcome
 - Ziel: every app receives its AI configuration from BCO as one current state, without revisions or acknowledgements, and every model call goes through one guard that checks release, monthly USD cap and token payment.
-- Expected outcome: a DCM minor release in which
-  - `sync_app_config` (with `--watch`) fetches the app's whole configuration from the BCO endpoint `GET /api/app-config/` (contract below), keeps the last good copy, and answers an unchanged state (ETag, `304`) without writing;
-  - the existing command name `sync_ai_policy` runs the same sync, so the sidecars of the nine apps need no change;
+- Expected outcome: on dcm `main`, part of the joint major release (no version bump of its own; the operator approves the major's version at the end), in which
+  - the existing command `sync_ai_policy` (with `--watch`, so the sidecars of the apps need no change) fetches the app's whole configuration from the BCO endpoint `GET /api/app-config/` (contract below), keeps the last good copy, and answers an unchanged state (ETag, `304`) without writing;
   - every user has one billing group: `user`, `privileged` or `operator`. Every superuser is `operator`. Anyone else without an assignment is `user`. Superusers set `user` or `privileged` per user;
   - `billing.ai_guard` reserves, settles and releases every model call. It enforces the central model release, the per-app served flag and the monthly USD cap of the user's group. A `user` pays with tokens only in an app that sells; `privileged` and `operator` never pay tokens;
   - the assistant uses `ai_guard` instead of its billing settings hooks.
@@ -16,7 +15,8 @@ WO-Format: 2
 
 ## Scope + non-goals
 - In scope:
-  - **Config sync.** `sync_app_config`, with `sync_ai_policy` as an alias. It stores the state and serves it to the AI policy, catalogue and price consumers in the core.
+  - **Config sync.** `sync_ai_policy` reads the new state instead of the revisioned policy. It stores the state and serves it to the AI policy, catalogue and price consumers in the core.
+  - **Local state.** Without BCO (local stacks, tests, CI) the same state is read from a local JSON file named by one setting, in the endpoint's shape. With neither a received state nor a local file, every call is denied `not_served`.
   - **Group assignment.** The assignment table, and a superuser-only read and write API for one user's group.
   - **Cap ledger.** A per user, app and calendar month ledger in USD micros. It uses the same month definition as today's `assistant/limit.py`.
   - **`billing.ai_guard` with the agreed interface:**
@@ -32,7 +32,11 @@ WO-Format: 2
     - `team=` routes the token payment to the existing `reserve_team_cost`.
     - `record_ai_call` stays.
   - **Assistant call sites.** They switch to `ai_guard`. This is the one exception to the agreed file boundary: billing works in `billing/` and `ai_policy/`, the assistant chat works in `assistant/` and `mcp/`, and this WO touches only the billing call sites in `assistant/`.
-  - **Deprecations.** These still load but are ignored, with one system-check warning each: `DCM_ASSISTANT_USAGE_HOOK`, `DCM_AI_USAGE_SETTLEMENT_HOOK`, `DCM_ASSISTANT_COST_LIMIT` and `DCM_BILLING_OPERATOR_ATTESTATION`. `DCM_ASSISTANT_EXECUTION_PRICING` is not touched here: in-app code execution is gone (operator decision 2026-12-21), the assistant minor deprecates that setting and the joint major removes it, so `ai_guard` has no execution cost path. These are marked deprecated: `group_authority`, `group_selection`, `central_token_prices.sync` / `sync_ai_prices`, `fx.accept_fx_snapshot`, `store_billing_snapshot` / `BillingRuleSnapshot` and `accept_validated_catalogue_snapshot`.
+  - **Removals, no deprecation phase** (operator decision 2026-12-21: everything moves to the joint major, intermediate states on `main` need not work for apps, which stay pinned):
+    - settings `DCM_ASSISTANT_USAGE_HOOK`, `DCM_AI_USAGE_SETTLEMENT_HOOK`, `DCM_ASSISTANT_COST_LIMIT` and `DCM_BILLING_OPERATOR_ATTESTATION`, with a system-check error naming each one still set;
+    - the revisioned policy path: `group_authority`, `group_selection`, `access_upgrade`, applied/acknowledgement calls of the transport;
+    - `central_token_prices` / `sync_ai_prices`, `fx.accept_fx_snapshot`, `store_billing_snapshot` / `BillingRuleSnapshot` and `accept_validated_catalogue_snapshot`, with their tables (forward-only migration).
+  - `DCM_ASSISTANT_EXECUTION_PRICING`, `DCM_ASSISTANT_MODEL_LEVELS`, the `COST_TO_TOKENS` hook and the app-owned model catalogue settings belong to the assistant expert chat's WO. In-app code execution is gone (operator decision 2026-12-21), so `ai_guard` has no execution cost path.
 - Endpoint contract (identical in BCO-AI-20):
   - **Request.** `GET /api/app-config/` with the app's existing enrollment bearer credential. It is per app and environment, and returns JSON with an `ETag`. `If-None-Match` gives `304`.
   - **Body fields:**
@@ -46,38 +50,36 @@ WO-Format: 2
     - `catalogue`: a list, empty here (filled by BCO-BILL-6, consumed by DCM-BILL-28)
   - **Unknown fields** are ignored.
 - Decided rules:
-  - With the feature disabled (local stacks, tests without BCO) the app's own settings catalogue applies as today. With it enabled and no state received yet, every call is denied `not_served`.
+  - Every app with AI is served through this state: model release, tiers, thinking and default model come only from it. The state carries no provider credentials.
   - An app "sells" when its received `catalogue` is non-empty. In an app that does not sell, `user` is free up to the cap like the other groups.
   - The cap counts settled plus open reservations. A reservation is admitted when the cap still covers its maximum cost.
   - BCO keeps no personal accounts: the group lives only in the app.
 - Explicit non-goals / do-not-touch:
-  - removal of any deprecated item (joint major, later WO);
+  - the legacy payment path and removed product kinds (DCM-BILL-30);
+  - the version bump: the joint major is released once at the end, after all WOs of both chats landed;
   - payments, purchases, products and trial (DCM-BILL-28);
   - team payer and pool (DCM-BILL-29);
   - every UI, including the group selector (UCM WO with prototype);
   - masking (assistant expert chat);
   - `assistant/` and `mcp/` beyond the billing call sites;
   - bring-your-own-key (DCM-BILL-2);
-  - the legacy direct-Stripe path;
-  - carried row b39b4a36 (DCM-CHAT-45, `access_upgrade.py`), which goes with the major.
-- Carried: c70daae5 (DCM-BILL-25), 38b7e750 (DCM-BILL-25)
+- Carried: c70daae5 (DCM-BILL-25), 38b7e750 (DCM-BILL-25), b39b4a36 (DCM-CHAT-45)
 
 ## Tier · precondition / gate
-- Tier: 3. It changes billing, an authorization decision (superuser-only group write) and public core behaviour behind a minor release.
+- Tier: 3. It changes billing, an authorization decision (superuser-only group write) and public core behaviour, released in the joint major.
 - Effort: 8/10.
-- Precondition:
-  - The assistant expert chat's additive assistant minor (deprecations for `DCM_ASSISTANT_MODEL_LEVELS` and the `COST_TO_TOKENS` hook) has landed on `main` before this WO starts.
-  - BCO-AI-20 is needed on staging only for the staging check, not for implementation.
+- Rollback stance: forward-only (recover with compatible code); decided by the operator 2026-12-21.
+- Precondition: none. Landing order on dcm `main`: this WO first, then the assistant expert chat's WO (it builds the operator route on `operator_subscription` and `ai_guard`), then DCM-BILL-28, -29, -30. No version bump in between. BCO-AI-20 is needed on staging only for the joint check after the major.
 - Sensitive surface approved with Gate #1: the superuser-only write of a user's billing group.
 
 ## Risks
-- **All AI calls are blocked.** A wrong guard or sync state blocks every AI call in all nine apps. That is why the last good copy is kept, and a missing state only denies when the feature is enabled.
-- **Behaviour change through the deprecated settings.** hram's `DCM_ASSISTANT_COST_LIMIT` (USD 10 per month) and jg-ferien's no-charge hook are replaced by the central `user` cap. The initial BCO value of USD 10 keeps hram's limit, and jg-ferien does not sell, so its users stay free.
+- **All AI calls are blocked.** A wrong guard or sync state blocks every AI call in all apps after the major. That is why the last good copy is kept and the local state file serves stacks without BCO.
+- **Behaviour change of removed settings.** hram's `DCM_ASSISTANT_COST_LIMIT` (USD 10 per month) and jg-ferien's no-charge hook are replaced by the central `user` cap. The initial BCO value of USD 10 keeps hram's limit, and jg-ferien does not sell, so its users stay free. The system-check error makes each app remove the settings when it moves to the major.
 - **Double charge or lost charge on retries.** The guard prevents both through idempotent references.
 
 ## Required evidence
 - Sync: stores the state, `304` leaves it unchanged, a transport failure keeps the last good copy, and the first sync failing denies `not_served`. Tested with the existing fake transport.
-- `sync_ai_policy` runs the new sync. One command test.
+- `sync_ai_policy` runs the new sync; the local state file is read when no BCO is configured. One test each.
 - Groups:
   - a superuser resolves to `operator`, someone without an assignment to `user`, an assigned user to `privileged`;
   - the write API refuses a non-superuser (403) and refuses the value `operator`.
@@ -90,7 +92,7 @@ WO-Format: 2
   - `release` frees the reservation;
   - `team=` reaches `reserve_team_cost`.
 - Assistant: a chat turn reserves and settles through `ai_guard`. The existing assistant suite stays green.
-- Each deprecated setting yields its system-check warning.
+- Each removed setting still set yields its system-check error; no import of the removed modules remains.
 - Carried rows c70daae5 and 38b7e750: a replay after a tariff refresh is covered by a test.
 
 ---
@@ -101,7 +103,7 @@ WO-Format: 2
 
 - Sync and transport: `src/django_core_micha/ai_policy/transport.py:41`, `src/django_core_micha/ai_policy/policy.py:266`, `src/django_core_micha/ai_policy/policy.py:324`, `src/django_core_micha/ai_policy/management/commands/sync_ai_policy.py:9`
 - Group keys and old resolution: `src/django_core_micha/ai_policy/access.py:17`, `src/django_core_micha/ai_policy/group_authority.py:11`, `src/django_core_micha/ai_policy/group_selection.py:76`, `src/django_core_micha/ai_policy/group_selection.py:199`
-- Old price, FX and snapshot consumers to deprecate: `src/django_core_micha/billing/central_token_prices.py:76`, `src/django_core_micha/billing/management/commands/sync_ai_prices.py:8`, `src/django_core_micha/billing/fx.py:61`, `src/django_core_micha/billing/effective.py:62`, `src/django_core_micha/billing/models.py:492`, `src/django_core_micha/billing/offer_catalogue.py:79`
+- Old policy path, price, FX and snapshot consumers to remove: `src/django_core_micha/ai_policy/access_upgrade.py`, `src/django_core_micha/billing/central_token_prices.py:76`, `src/django_core_micha/billing/management/commands/sync_ai_prices.py:8`, `src/django_core_micha/billing/fx.py:61`, `src/django_core_micha/billing/effective.py:62`, `src/django_core_micha/billing/models.py:492`, `src/django_core_micha/billing/offer_catalogue.py:79`
 - Metering and settlement: `src/django_core_micha/billing/services.py:166`, `src/django_core_micha/billing/services.py:176`, `src/django_core_micha/billing/services.py:229`, `src/django_core_micha/billing/team_billing.py:202`
 - Assistant billing call sites: `src/django_core_micha/assistant/limit.py:38`, `src/django_core_micha/assistant/catalogue.py:200`
 - System checks: `src/django_core_micha/billing/apps.py`
@@ -119,7 +121,7 @@ WO-Format: 2
 
 ## Execution directive
 
-Use the configured `implementation` entry and the dispatch procedure in `orchestrate-codex/references/phase-dispatch.md`; fallback follows its "Implementation fallback" section. Dispatch only through `run-worker.py --wo DCM-BILL-27 --repo django-core-micha`. Check the precondition (assistant additive minor on `main`) before the dispatch; if it has not landed, report blocked.
+Use the configured `implementation` entry and the dispatch procedure in `orchestrate-codex/references/phase-dispatch.md`; fallback follows its "Implementation fallback" section. Dispatch only through `run-worker.py --wo DCM-BILL-27 --repo django-core-micha`. No precondition; this is the first of the package to land on dcm `main`.
 
 Launch evidence: <fill per the shared adapter>.
 
@@ -133,7 +135,7 @@ Tier 3: general lenses (requirements, engineering, tests) and `sec_review`, conc
 
 ## Register + commit
 
-Register through `wo.py`; minor version bump per the core's release flow (no major).
+Register through `wo.py`; no version bump: the joint major is released once at the end (operator approves the version).
 
 ## Gate record
 

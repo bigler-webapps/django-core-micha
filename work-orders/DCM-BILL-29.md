@@ -29,7 +29,7 @@ WO-Format: 2
   - the app decides what a project is;
   - the core stores only which project references are bound to which team.
 - Explicit non-goals / do-not-touch:
-  - team packages and the old binding request/confirm and revision flow, which stay until the joint major removes them;
+  - team packages and the old binding request/confirm and revision flow, which stay here; DCM-BILL-30 removes them;
   - the app's own project UI and maana's candidate lookup endpoint (maana adoption WO);
   - every UI (UCM WO with prototype);
   - new mail infrastructure (an existing invitation notification is kept as it is).
@@ -37,6 +37,7 @@ WO-Format: 2
 
 ## Tier · precondition / gate
 - Tier: 3 (money/billing; who may spend a team's pool is an authorization decision).
+- Rollback stance: forward-only (recover with compatible code); decided by the operator 2026-12-21.
 - Effort: 6/10.
 - Precondition: DCM-BILL-28 has landed on `main`.
 - Sensitive surface approved with Gate #1: only the payer manages invitations, members and bindings; only accepted members draw from the pool.
@@ -98,7 +99,7 @@ Tier 3: general lenses and `sec_review`, concurrently. No frontend.
 
 ## Register + commit
 
-Register through `wo.py`; minor version bump.
+Register through `wo.py`; no version bump: the joint major is released once at the end (operator approves the version).
 
 ## Gate record
 
