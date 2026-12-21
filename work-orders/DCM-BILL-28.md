@@ -14,6 +14,7 @@ WO-Format: 2
   - **Cancellation.** It is a button in the app. The app calls `POST /v1/purchases/<id>/cancel`, which cancels at the end of the period, and `POST /v1/purchases/<id>/resume` while the period runs. The user never leaves the app.
   - **Trial.** It is free, needs no payment details and makes no BCO call. It is a catalogue entry of kind `trial` with `duration_days` and `tokens`. It can be activated at most once per account and app; that record survives the trial's end. While active, it gives the features listed in its catalogue entry.
   - **Features** (operator decisions 2026-12-21). The app declares its features as a list of `{key, label}` in one setting. Every sync run sends that list with `PUT /api/app-config/features/`, without revision or acknowledgement, so a BCO state restored from another environment is corrected on the next run. A feature key in a catalogue entry that the app no longer declares is ignored. The plan-to-feature mapping `DCM_BILLING_PLAN_FEATURES` is replaced by the entry's `features` and added to the central removed-settings check of DCM-BILL-27.
+  - **One app credential** (operator decision 2026-12-21). The central payment client authenticates with `DCM_AI_POLICY_ENROLLMENT_CREDENTIAL`, the credential the configuration sync already uses; `BCO_PAYMENTS_TOKEN` goes and is added to the central removed-settings check.
   - **Catalogue source.** The catalogue comes from the `catalogue` field of the app configuration state (DCM-BILL-27). Entries of other kinds are ignored.
   - **App API** under the core's billing URLs, the contract the ucm subscription page (UCM-BILL-15) consumes; each acts for the signed-in user:
     - `GET me/` returns the `usage_state`, the token balance, the user's purchases (`id`, `kind`, `status`, `period_end`, `product_id`), the trial state (`available` | `active` with its end and remaining tokens | `used`), the catalogue entries with their prices and the price card;
@@ -31,7 +32,7 @@ WO-Format: 2
     - central withdrawal and resubmission, central declaration withdrawal;
     - central object checkout.
 - Purchase contract (identical in BCO-BILL-6):
-  - **List.** `GET /v1/purchases/` returns `{purchases: [...]}`, every purchase of the authenticated billing identity's app.
+  - **List.** `GET /v1/purchases/` returns `{purchases: [...]}`, every purchase of the authenticated app and environment.
   - **Purchase fields:** `id`, `account_ref`, `product_id`, `kind` (`personal_monthly` | `team_monthly` | `token_package`), `status` (`pending` | `active` | `cancel_scheduled` | `ended` | `refunded`), `period_start`, `period_end`, `tokens_per_period` and `updated_at`.
   - **Polling.** Each sync run fetches the whole list. Re-applying a state changes nothing.
   - **Cancel and resume.** `POST /v1/purchases/<id>/cancel` and `/resume` return the new purchase state. A refused request returns `409` with a code.
@@ -59,6 +60,7 @@ WO-Format: 2
 ## Required evidence
 - Purchase sync: the whole list is fetched each run; `active` grants once per period; a re-poll does not grant again; the next `period_start` grants again; `token_package` grants once; `refunded` removes the remaining tokens of that purchase and ends access; `cancel_scheduled` keeps access until `period_end`; `ended` ends access. Tested with a fake transport.
 - Cancel and resume reach the transport, store the returned state, and pass a `409` code through.
+- Credential: the payment client sends the enrollment credential on checkout, purchase list, cancel and resume; a set `BCO_PAYMENTS_TOKEN` is named by the removed-settings check.
 - A second `personal_monthly` checkout answers `409 already_subscribed` and makes no BCO call; a token package checkout beside an active subscription is accepted.
 - Expiry: subscription tokens of a period and trial tokens are gone after their end, package tokens stay, and a debit takes the earliest-expiring tokens first.
 - App API: `me/` returns the fields above for a user with a purchase, a trial and none; cancel and resume on another user's purchase answer 404; `checkout/` without a valid `currency` answers 400; the removed routes answer 404.
@@ -73,7 +75,7 @@ WO-Format: 2
 
 ## B. Implementation map
 
-- Central client: `src/django_core_micha/billing/central_payments.py:98` (checkout), `:110` (cancel), `:113` (withdraw), `:116` (pull), `:119` (acknowledge), refusal codes `:17`, `:79`
+- Central client: `src/django_core_micha/billing/config.py:137` (`central_payment_settings`), `src/django_core_micha/ai_policy/transport.py:53` (enrollment credential), `src/django_core_micha/billing/central_payments.py:98` (checkout), `:110` (cancel), `:113` (withdraw), `:116` (pull), `:119` (acknowledge), refusal codes `:17`, `:79`
 - Delivery machinery replaced: `src/django_core_micha/billing/central_sync.py:12`, `:39`, `src/django_core_micha/billing/payment_delivery.py:281`, `:287`, `:340`, `:376`, `src/django_core_micha/billing/payment_delivery_refunds.py`
 - Central withdrawal and object checkout replaced: `src/django_core_micha/billing/central_withdrawal.py:29`, `:40`, `:72`, `:87`, `:115`, `src/django_core_micha/billing/central_object_checkout.py:17`, `src/django_core_micha/billing/central_object_delivery.py`
 - Views: `src/django_core_micha/billing/views.py:76` (trial grant), `:564` (contract_cancel), `:603` (contract_withdraw); routes `src/django_core_micha/billing/urls.py:5`-`:7`
