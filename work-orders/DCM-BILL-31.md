@@ -5,7 +5,7 @@ WO-Format: 2
 # A. Envelope — authored by the Expertenchat
 
 ## Goal & expected outcome
-- Ziel: the assistant chooses models only from the central release of the configuration state, pays every model call through `billing.ai_guard`, and decides the Claude subscription route from superuser status and the global `operator_subscription` switch. No app-owned model catalogue or billing hook remains.
+- Ziel: the assistant chooses models only from the central release of the configuration state, pays every model call through `ai_policy.ai_guard`, and decides the Claude subscription route from superuser status and the global `operator_subscription` switch. No app-owned model catalogue or billing hook remains.
 - Expected outcome:
   - This is on dcm `main` as part of the joint major (no version bump of its own).
   - **Models the user can choose:** the released models of the stored configuration state (DCM-BILL-27), with its default model, the same for every group. The user also chooses the effort among the model's released `efforts`, preselected with its `default_effort`. An unreleased model or effort is refused before any provider call.
@@ -19,15 +19,15 @@ WO-Format: 2
     - `DCM_ASSISTANT_CATALOGUE`, `DCM_ASSISTANT_ENTRY_ALLOWED`, `DCM_ASSISTANT_AVAILABILITY` and `DCM_ASSISTANT_DEFAULT_LEVEL`;
     - the model levels (`MODEL_LEVELS`) and `DCM_ASSISTANT_COST_TO_TOKENS` (the catalogue cost hook read in `views.py`);
     - `DCM_ASSISTANT_COST_LIMIT` and `DCM_ASSISTANT_SUBSCRIPTION_EVIDENCE`.
-- Existing capabilities: `billing.ai_guard`, `billing.groups.group_for` and the stored configuration state from DCM-BILL-27; the local state file for stacks without BCO (DCM-BILL-27).
+- Existing capabilities: `ai_policy.ai_guard`, `ai_policy.groups.group_for` and the stored configuration state from DCM-BILL-27; the local state file for stacks without BCO (DCM-BILL-27).
 
 ## Scope + non-goals
 - In scope, the assistant's model choice and billing (file boundary agreed with the assistant expert chat on 2026-12-21):
   - files owned here: `limit.py`, `catalogue.py`, `group_chat_selection.py`, `credentials.py`, `completion.py`, and the catalogue cost path in `views.py`;
   - files shared with DCM-CHAT-47, billing parts only: `turns.py`, `drivers/base.py`, `views.py`, `subscription_route.py`, `group_chat_completion.py`.
     - DCM-CHAT-47 removes code execution in those files, and in the last two only the branches for shared chats, masking context and the reading of `PROTECTED_DERIVED_TEXT`. Both files stay owned here.
-    - Whichever lands second adapts to the first.
-  - the system check for removed settings lives outside `catalogue.py`, which this WO deletes; whichever of DCM-BILL-31 and DCM-CHAT-47 lands first creates it, and the other extends it.
+    - DCM-CHAT-47 lands after this WO and adapts to it.
+  - the removed settings are added to the central removed-settings check that DCM-BILL-27 creates in `ai_policy`; nothing of it lives in `catalogue.py`, which this WO deletes.
 - Decided: `DCM_ASSISTANT_UNKNOWN_TURN_COST_USD_MICROS` stays as the estimate for a call whose usage is unknown.
 - Explicit non-goals / do-not-touch:
   - `execution.py`, `operator_route.py` and `DCM_ASSISTANT_OPERATOR_ROUTE`, masking (`masking_contract.py`, `masking_modes.py`), `disclosure.py`, `mcp_service.py`, `rotation_confirmation.py`, `group_grants.py`, `hooks.py`, `mcp_*.py`, `access.py`, `consumers.py`: all belong to DCM-CHAT-46 and DCM-CHAT-47;
@@ -79,7 +79,7 @@ WO-Format: 2
 - Subscription route: `src/django_core_micha/assistant/subscription_route.py`
 - Provider credentials: `src/django_core_micha/assistant/credentials.py:2`, `src/django_core_micha/assistant/completion.py:25`, lookup `src/django_core_micha/ai_policy/resolver.py:46`, `:53` (used, not changed)
 - Turn billing (shared files, billing parts only): `src/django_core_micha/assistant/turns.py`, `src/django_core_micha/assistant/drivers/base.py`
-- Guard, groups and state: `src/django_core_micha/billing/ai_guard` and `billing.groups` and the stored configuration state, all from DCM-BILL-27 (used, not changed)
+- Guard, groups and state: `src/django_core_micha/ai_policy/ai_guard` and `billing.groups` and the stored configuration state, all from DCM-BILL-27 (used, not changed)
 - Environment: PostgreSQL in CI; provider calls only through the existing driver fakes in tests.
 
 ---

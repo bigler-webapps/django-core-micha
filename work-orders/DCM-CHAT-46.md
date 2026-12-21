@@ -34,7 +34,7 @@ WO-Format: 2
 ## Tier · precondition / gate
 
 - Tier 3: changes the authorization decision for MCP and in-app tool calls and a public contract (`ToolSpec`, group catalogue format). Effort: 7/10.
-- Precondition: none. Lands on dcm `main` before DCM-CHAT-47, which touches the same assistant modules. Billing shares `turns.py`, `drivers/base.py` and `views.py`: whichever WO lands later merges the other's changes. No version bump.
+- Precondition: none. Lands first on dcm `main`, before DCM-BILL-27 and the rest of the joint major (UCM-CHAT-36 depends on it). DCM-BILL-31 and DCM-CHAT-47, which share `turns.py`, `drivers/base.py` and `views.py`, land after it and merge its changes. No version bump.
 
 ## Risks
 

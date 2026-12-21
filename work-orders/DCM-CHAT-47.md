@@ -33,7 +33,7 @@ WO-Format: 2
 ## Tier · precondition / gate
 
 - Tier 3: removes an authorization path (shared chats), drops columns with data, and removes public settings and behaviour. Effort: 7/10.
-- Precondition: DCM-CHAT-46 landed on dcm `main` (same assistant modules). Independent of the Billing WOs; shared files with DCM-BILL-31 (`turns.py`, `drivers/base.py`, `views.py`, `subscription_route.py`, `group_chat_completion.py`): whichever WO lands later merges the other's changes. No version bump.
+- Precondition: DCM-CHAT-46, DCM-BILL-27, DCM-BILL-32 and DCM-BILL-31 have landed on dcm `main`. Shared files with DCM-BILL-31 (`turns.py`, `drivers/base.py`, `views.py`, `subscription_route.py`, `group_chat_completion.py`): this WO merges DCM-BILL-31's changes. No version bump.
 
 ## Risks
 
@@ -64,7 +64,7 @@ WO-Format: 2
 - Knobs and dead setting: `assistant/masking.py:216-217`, `group_chat_completion.py:60`; `PROTECTED_TOOL_POLICY` appears only in tests.
 - Rotation check: `assistant/rotation_confirmation.py`, `apps.py:11`.
 - Models and migration: `assistant/models.py:35` (`sender`), `:51` (`operator_route_required`), `:56` (`execution_results`); next migration after DCM-CHAT-46's migration.
-- System checks today: `assistant/catalogue.py:193-207`, which DCM-BILL-31 removes; the new check must not live there. If DCM-BILL-31 has landed a removed-settings check, extend it.
+- System checks: add the removed settings to the central removed-settings check that DCM-BILL-27 creates in `ai_policy` (`src/django_core_micha/ai_policy/apps.py`); `assistant/catalogue.py:193-207` is gone with DCM-BILL-31.
 - Unrelated `sender` fields in `messaging/` and `billing/` stay.
 - Docs: `docs/design/assistant-chat.md`, `docs/design/assistant-masking.md`, `docs/design/assistant-mcp.md`.
 - Tests: `assistant/tests/test_shared_scopes.py`, `test_shared_live_view.py`, `test_review_fixes_shared_structured.py`, `test_chat_masking_modes.py`, `test_mcp_masking_modes.py`, `test_mcp_field_selection.py`, `test_tool_result_validity_context.py`, `test_provider_execution.py`, `test_completion.py`, `test_actor_chat_authorization.py`.

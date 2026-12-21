@@ -9,7 +9,7 @@ WO-Format: 2
 - Expected outcome:
   - Everything listed below is removed from dcm `main`, with its tables (forward-only migration).
   - No import, URL, setting, management command or system check of the removed parts remains.
-  - Settings that only configured removed parts yield a system-check error naming each one still set, so every app removes them when it moves to the major. This covers `DCM_BILLING_FILE`, `STRIPE_SECRET_KEY` and any setting read only by the removed modules.
+  - Settings that only configured removed parts are added to the central removed-settings check that DCM-BILL-27 creates in `ai_policy` and yield its error naming each one still set, so every app removes them when it moves to the major. This covers `DCM_BILLING_FILE`, `STRIPE_SECRET_KEY` and any setting read only by the removed modules.
   - This lands on `main` without a version bump. The joint major is released once at the end; the operator approves the version.
 - Existing capabilities: the paths that stay are DCM-BILL-27 (configuration state, groups, `ai_guard`), DCM-BILL-28 (purchase state, trial, cancel and resume) and DCM-BILL-29 (team).
 
