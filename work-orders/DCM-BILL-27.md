@@ -40,6 +40,7 @@ WO-Format: 2
     - `served` (bool)
     - `models`: a list of `{id, family, tier, thinking}`, the central release, the same for every app and group
     - `default_model`
+    - `operator_subscription` (bool): one global switch, stored and exposed to the assistant, which decides the Claude subscription route from it and the superuser status (assistant expert chat's WO, not this one)
     - `groups`: `{user, privileged, operator}`, each `{monthly_cap_usd}`
     - `prices`: per model id `{usd_per_million_input, usd_per_million_output, tokens_per_million_input, tokens_per_million_output}`, and for audio routes `{usd_per_audio_second, tokens_per_audio_second}`
     - `catalogue`: a list, empty here (filled by BCO-BILL-6, consumed by DCM-BILL-28)
