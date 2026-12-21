@@ -141,6 +141,4 @@ Register through `wo.py`. No version bump, unless this is the last WO of the joi
 
 ## Gate record
 
-Gate #1 approved by the operator 2026-12-21 (billing expert chat: "Kannst du mit den WO anfangen?"; scope limited to this WO as the first step of the package, risk named in chat)
-
 ## Completion
