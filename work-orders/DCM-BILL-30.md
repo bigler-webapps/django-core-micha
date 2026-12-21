@@ -94,4 +94,6 @@ Register through `wo.py`. No version bump, unless this is the last WO of the joi
 
 ## Gate record
 
+- Operator decision 2026-12-21 (billing expert chat, question round on the review route): whole-file deletions are reviewed by path list; changed code goes through size-split parts of at most about 150K characters.
+
 ## Completion

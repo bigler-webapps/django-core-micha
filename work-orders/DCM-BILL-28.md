@@ -26,8 +26,8 @@ WO-Format: 2
   - **Purchase fields:** `id`, `account_ref`, `product_id`, `kind` (`personal_monthly` | `team_monthly` | `token_package`), `status` (`pending` | `active` | `cancel_scheduled` | `ended` | `refunded`), `period_start`, `period_end`, `tokens_per_period` and `updated_at`.
   - **Polling.** The app polls with the previous `server_time` minus a fixed overlap. Re-applying a state changes nothing.
   - **Cancel and resume.** `POST /v1/purchases/<id>/cancel` and `/resume` return the new purchase state. A refused request returns `409` with a code.
-  - **Checkout.** `POST /v1/checkouts` stays, with `product_id` and `account_ref`.
-  - Catalogue entry fields: `{id, kind, name, price_chf, tokens, duration_days (trial), max_members (team_monthly)}`.
+  - **Checkout.** `POST /v1/checkouts` stays, with `product_id`, `account_ref` and `currency` (`chf`, `usd` or `eur`, the currency the user chose; operator decision 2026-12-21).
+  - Catalogue entry fields: `{id, kind, name, prices: {chf, usd, eur}, tokens, duration_days (trial), max_members (team_monthly)}`.
 - Explicit non-goals / do-not-touch:
   - `team_monthly` handling, team pool and invitations (DCM-BILL-29); here `team_monthly` purchases are stored but grant nothing;
   - the legacy direct-Stripe path (`stripe_service.py`, webhook, reconcile, schedules, `billing.yaml`), annual plans, installments, team packages, object subscriptions, operator free access, legacy declarations and withdrawal. These stay untouched here; DCM-BILL-30 removes them before the joint major is released;

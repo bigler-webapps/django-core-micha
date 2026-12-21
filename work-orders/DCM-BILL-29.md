@@ -11,7 +11,7 @@ WO-Format: 2
   - **Pool.** The team pool receives the purchase's tokens once per paid period. On `ended` or `refunded` the pool's remaining tokens are removed and the team stops paying.
   - **Invitations.**
     - The payer invites by typing an e-mail address. There is no lookup or autocomplete of existing users.
-    - The person with an account under that verified e-mail accepts or declines it in the app. The payer can withdraw a pending invitation and remove a member.
+    - The person with an account under that verified e-mail accepts or declines it in the app. The payer can withdraw a pending invitation and remove a member, without a confirmation step. A member can leave the team; from then on they pay with their own tokens (operator decision 2026-12-21).
     - Members plus pending invitations never exceed the catalogue's `max_members`. The payer counts as a member.
   - **Project binding.** The payer binds a project to the team, or unbinds it, in one step. There is no request/confirm round and no binding revision.
   - **Which tokens pay.**
@@ -52,6 +52,7 @@ WO-Format: 2
   - invite by e-mail;
   - accept and decline only by the account with that verified e-mail;
   - withdraw and remove only by the payer (others 403);
+  - a member leaves, and the next call in a bound project is charged to their own tokens;
   - `max_members` is enforced, counting pending invitations.
 - Paying source:
   - member in a bound project: pool;
