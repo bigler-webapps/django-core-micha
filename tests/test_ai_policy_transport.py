@@ -1,5 +1,8 @@
+import io
+import urllib.error
 from io import BytesIO
 
+import pytest
 from django.test import override_settings
 
 from django_core_micha.ai_policy.transport import EnrollmentTransport
@@ -9,7 +12,7 @@ from django_core_micha.ai_policy.transport import EnrollmentTransport
     DCM_AI_POLICY_BASE_URL="https://example.test",
     DCM_AI_POLICY_ENROLLMENT_CREDENTIAL="test-credential",
 )
-def test_enrollment_requests_include_expected_headers():
+def test_config_request_includes_expected_headers():
     class CapturingOpener:
         def __init__(self):
             self.requests = []
@@ -19,49 +22,27 @@ def test_enrollment_requests_include_expected_headers():
             return BytesIO(b"{}")
 
     opener = CapturingOpener()
-    transport = EnrollmentTransport(opener=opener)
-    transport.get()
-    transport.applied(1)
+    EnrollmentTransport(opener=opener).get_config()
 
-    get_request, post_request = opener.requests
-    for request in opener.requests:
-        assert request.get_header("User-agent") == "django-core-micha/ai-policy"
-        assert request.get_header("Authorization") == "Bearer test-credential"
-        assert request.get_header("Accept") == "application/json"
-    assert get_request.get_method() == "GET"
-    assert get_request.get_header("Content-type") is None
-    assert post_request.get_method() == "POST"
-    assert post_request.get_header("Content-type") == "application/json"
+    (request,) = opener.requests
+    assert request.get_header("User-agent") == "django-core-micha/ai-policy"
+    assert request.get_header("Authorization") == "Bearer test-credential"
+    assert request.get_header("Accept") == "application/json"
+    assert request.get_method() == "GET"
+    assert request.get_header("Content-type") is None
 
 
-def test_policy_get_advertises_access_and_operator_route_versions():
+@pytest.mark.parametrize("status", [404, 500, 302])
+@override_settings(
+    DCM_AI_POLICY_BASE_URL="https://example.test",
+    DCM_AI_POLICY_ENROLLMENT_CREDENTIAL="test-credential",
+)
+def test_http_errors_are_generic_transport_errors_without_the_credential_or_url(status):
     class Opener:
-        def __init__(self):
-            self.requests = []
-        def open(self, request, timeout):
-            self.requests.append(request)
-            return BytesIO(b"{}")
-    opener = Opener()
-    with override_settings(DCM_AI_POLICY_BASE_URL="https://example.test", DCM_AI_POLICY_ENROLLMENT_CREDENTIAL="secret"):
-        EnrollmentTransport(opener=opener).get()
-    assert opener.requests[0].get_header("X-dcm-access-contract-versions") == "1,2"
-    assert opener.requests[0].get_header("X-dcm-operator-route-versions") == "1,2"
+        def open(self, request, timeout=None):
+            raise urllib.error.HTTPError(request.full_url, status, "synthetic", {}, io.BytesIO(b"{}"))
 
-
-def test_versioned_wire_fields_and_legacy_ack():
-    import json
-    class Opener:
-        def __init__(self):
-            self.requests = []
-        def open(self, request, timeout):
-            self.requests.append(request)
-            return BytesIO(b"{}")
-    opener = Opener()
-    with override_settings(DCM_AI_POLICY_BASE_URL="https://example.test", DCM_AI_POLICY_ENROLLMENT_CREDENTIAL="secret"):
-        transport = EnrollmentTransport(opener=opener)
-        transport.get()
-        transport.applied(4294967299, operator_contract_version=1, masking_revision=3)
-        transport.applied(4)
-    assert opener.requests[0].get_header("X-dcm-operator-route-versions") == "1,2"
-    assert json.loads(opener.requests[1].data) == {"revision": 4294967299, "operator_contract_version": 1, "masking_revision": 3}
-    assert json.loads(opener.requests[2].data) == {"revision": 4}
+    with pytest.raises(RuntimeError) as exc:
+        EnrollmentTransport(opener=Opener()).get_config()
+    assert str(exc.value) == "policy_transport_error"
+    assert "test-credential" not in str(exc.value) and "example.test" not in str(exc.value)

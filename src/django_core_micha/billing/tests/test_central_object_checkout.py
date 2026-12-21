@@ -2,7 +2,7 @@ import pytest
 
 from django_core_micha.billing.central_payments import CentralUnavailable
 from django_core_micha.billing.object_checkout import ObjectCheckoutConflict, start_object_checkout
-from django_core_micha.billing.offer_catalogue import accept_validated_catalogue_snapshot
+from django_core_micha.billing.tests.catalogue_support import seed_published_catalogue
 from django_core_micha.billing.tests.central_fakes import catalogue, install
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -13,7 +13,7 @@ def project(catalogue, settings, monkeypatch, django_user_model):
     fake = install(monkeypatch, settings)
     offer = {"key": "project", "kind": "object_subscription", "name": "Project", "tax_code": "tx",
              "member_limit": 5, "prices": {"month": {"chf": 1000}}}
-    accept_validated_catalogue_snapshot(app="sample", scope="offers", revision=2, content={"offers": [offer]})
+    seed_published_catalogue(app="sample", scope="offers", revision=2, content={"offers": [offer]})
     user = django_user_model.objects.create_user(username="buyer")
     args = dict(object_key="project-1", plan_key="project", idempotency_key="a" * 16,
         authorize=lambda u, k: True, success_url="https://app.test/ok", cancel_url="https://app.test/no",
@@ -58,7 +58,7 @@ def test_uncertain_retry_after_new_revision(project, monkeypatch):
         start_object_checkout(user=user, **args)
     offer = {"key": "project", "kind": "object_subscription", "name": "Project", "tax_code": "tx",
              "member_limit": 9, "prices": {"month": {"chf": 1200}}}
-    accept_validated_catalogue_snapshot(app="sample", scope="offers", revision=3, content={"offers": [offer]})
+    seed_published_catalogue(app="sample", scope="offers", revision=3, content={"offers": [offer]})
     monkeypatch.setattr(central_payments, "_transport", fake)
     start_object_checkout(user=user, **args)
     assert fake.calls[0][2] == fake.calls[1][2]

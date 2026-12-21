@@ -11,7 +11,7 @@ from django.test import RequestFactory
 from django.utils import timezone
 
 from django_core_micha.billing import operator, views
-from django_core_micha.billing.fx import accept_fx_snapshot
+from django_core_micha.billing.tests.fx_support import seed_fx_snapshot
 from django_core_micha.billing.metering import (MeteringError, TOKEN_PICO, _fingerprint,
     ai_balance, reconcile_ai_reservations, release_ai_reservation, reserve_ai_cost, reserve_ai_duration)
 from django_core_micha.billing.metering_prices import UnpricedRoute
@@ -135,7 +135,7 @@ def test_retry_keeps_tariff_and_fx(settings, owner):
     row = settings.AI_MODEL_PRICES_USD_PER_MILLION["speech"]
     row.update(currency="USD", version="first")
     def snapshot(revision, chf):
-        return accept_fx_snapshot({"provider": "duration", "base": "USD", "quote_date": now.date().isoformat(),
+        return seed_fx_snapshot({"provider": "duration", "base": "USD", "quote_date": now.date().isoformat(),
             "published_at": now.isoformat(), "effective_at": now.isoformat(), "revision": revision,
             "rates": {"CHF": chf, "EUR": "0.75"}}, now=now)[0]
     first = snapshot(1, "0.9")
@@ -243,16 +243,6 @@ def test_trial_first_and_expiry(owner):
     reserve(owner, "later", now=now)
     expired = settle_ai_duration(owner, "later", audio_seconds=10, now=now + timedelta(hours=3))
     assert expired.charged_pico == 0 and expired.overrun_pico == TOKEN_PICO
-
-
-def test_duration_allowance_uses_same_charge_bound(owner):
-    policy = SimpleNamespace(internal_usage=False, monthly_tokens=1, request_chf=None, monthly_chf=None)
-    with patch("django_core_micha.billing.effective_usage.managed_policy", return_value=policy):
-        hold = reserve(owner, seconds=20)
-    assert hold.allowance_pico == TOKEN_PICO
-    result = settle_ai_duration(owner, hold.reference, audio_seconds=25)
-    assert result.allowance_pico == result.charged_pico == TOKEN_PICO
-    assert result.overrun_pico == 5000000000
 
 
 def test_duration_cost_records_and_reports(settings, owner):

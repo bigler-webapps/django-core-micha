@@ -177,7 +177,6 @@ def test_real_completion_uses_title_purpose_and_payer(first_turn, monkeypatch):
     billing = []
     if apps.is_installed("django_core_micha.billing"):
         from django_core_micha.billing import services
-        monkeypatch.setattr(services, "require_ai_usage_adapter", lambda *args: None)
         monkeypatch.setattr(services, "record_ai_call", lambda **kwargs: billing.append(kwargs))
     result = async_to_sync(title.generate_title)(turn, user, "Question")
     assert result.title == "A title"
@@ -192,44 +191,6 @@ def test_denied_socket_disconnect_without_group():
     async_to_sync(c.disconnect)(4403)
     c.channel_layer.group_discard.assert_not_awaited()
 
-
-def test_managed_fast_family_and_public_chat_shape(first_turn, monkeypatch):
-    from django_core_micha.ai_policy import resolver
-    from django_core_micha.ai_policy.policy import apply_policy
-
-    user, chat, turn = first_turn
-    chat.selected_provider, chat.selected_family = "openai", "sol"
-    chat.selected_source_id = turn.source_id = "account"
-    chat.save()
-    monkeypatch.setattr(resolver, "find_spec", lambda library: object())
-    monkeypatch.setattr(resolver, "refresh_policy", lambda: None)
-    completion = AsyncMock(return_value=SimpleNamespace(text="Managed title"))
-    monkeypatch.setattr(title, "acomplete", completion)
-    with override_settings(DCM_AI_POLICY_ENABLED=True, DCM_AI_POLICY_APP_ID="title-test",
-                           DCM_AI_POLICY_ENVIRONMENT="staging", DCM_ASSISTANT_CATALOGUE=[],
-                           DCM_AI_POLICY_SOURCES={"account": {"driver": "openai_api",
-                                                             "credential_setting": "OPENAI_API_KEY"}}):
-        apply_policy({
-            "app_id": "title-test", "environment": "staging", "revision": 1,
-            "allowed": {"account": ["slow", "small"]},
-            "standard": {"source_id": "account", "model_id": "slow"},
-            "families": [
-                {"provider": "openai", "family": "sol", "source_id": "account",
-                 "model_id": "slow", "capabilities": ["chat", "completion"]},
-                {"provider": "openai", "family": "luna", "source_id": "account",
-                 "model_id": "small", "capabilities": ["completion"]},
-            ],
-            "default_family": {"provider": "openai", "family": "sol"},
-        })
-        updated = async_to_sync(title.generate_title)(turn, user, chat.title)
-        completion.assert_awaited_once()
-        resolved = completion.await_args.kwargs["resolved"]
-        assert (resolved.provider, resolved.family, resolved.model, resolved.source_id) == (
-            "openai", "luna", "small", "account")
-        data = payload(updated)
-        assert data["title"] == "Managed title"
-        assert data["selection"] == {"entry": "openai:sol", "provider": "openai", "family": "sol", "effort": "low"}
-        assert not {"source_id", "driver", "model"}.intersection(data)
 
 @pytest.mark.parametrize("case", ["later", "failed", "user_title"])
 def test_only_successful_automatic_first_turn_schedules_title(monkeypatch, case):

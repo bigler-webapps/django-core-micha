@@ -126,7 +126,7 @@ def test_concurrent_personal_checkout_is_serialized(catalogue, settings, monkeyp
 @pytest.mark.parametrize("kind", ["personal", "team"])
 def test_uncertain_retry_after_new_catalogue_revision(catalogue, settings, monkeypatch, django_user_model, kind):
     from copy import deepcopy
-    from django_core_micha.billing.offer_catalogue import accept_validated_catalogue_snapshot
+    from django_core_micha.billing.tests.catalogue_support import seed_published_catalogue
     fake = install(monkeypatch, settings)
     user = django_user_model.objects.create_user(username=kind + "-revision")
     if kind == "personal":
@@ -136,7 +136,7 @@ def test_uncertain_retry_after_new_catalogue_revision(catalogue, settings, monke
         scope, revision = "packages", 2
         offer = {"key": "team", "kind": "team_package", "name": "Team", "tax_code": "tx",
                  "seats": 4, "term_months": 3, "token_allowance": 80, "prices": {"once": {"chf": 3000}}}
-        accept_validated_catalogue_snapshot(app="sample", scope=scope, revision=revision, content={"offers": [offer]})
+        seed_published_catalogue(app="sample", scope=scope, revision=revision, content={"offers": [offer]})
         changes = {"plan_key": "team", "term": "once", "offer_revision": revision}
     def uncertain(*args):
         fake(*args)
@@ -145,7 +145,7 @@ def test_uncertain_retry_after_new_catalogue_revision(catalogue, settings, monke
     assert post(user, **changes)[0] == 502
     newer = deepcopy(offer)
     newer["prices"]["month" if kind == "personal" else "once"]["chf"] += 100
-    accept_validated_catalogue_snapshot(app="sample", scope=scope, revision=revision + 1, content={"offers": [newer]})
+    seed_published_catalogue(app="sample", scope=scope, revision=revision + 1, content={"offers": [newer]})
     monkeypatch.setattr(central_payments, "_transport", fake)
     assert post(user, **changes)[0] == 200
     assert fake.calls[0][2] == fake.calls[1][2]
@@ -155,7 +155,7 @@ def test_uncertain_retry_after_new_catalogue_revision(catalogue, settings, monke
 def test_recurring_team_checkout_claims_and_payload(catalogue, settings, monkeypatch, django_user_model):
     from dataclasses import replace
     from uuid import uuid4
-    from django_core_micha.billing.offer_catalogue import accept_validated_catalogue_snapshot
+    from django_core_micha.billing.tests.catalogue_support import seed_published_catalogue
     from django_core_micha.billing.team_billing import TeamContext
     from django_core_micha.billing.published_prices import price_reference
 
@@ -163,7 +163,7 @@ def test_recurring_team_checkout_claims_and_payload(catalogue, settings, monkeyp
     offer = {"key": "team_5", "kind": "team_subscription", "name": "Team 5", "tax_code": "tx",
              "seats": 5, "monthly_allowance": 10000, "prices": {
                  "month": {"chf": 12000, "eur": 11000}, "year": {"chf": 120000, "eur": 110000}}}
-    accept_validated_catalogue_snapshot(app="sample", scope="offers", revision=7, content={"offers": [offer]})
+    seed_published_catalogue(app="sample", scope="offers", revision=7, content={"offers": [offer]})
     user = django_user_model.objects.create_user(username="team-payer")
     rival = django_user_model.objects.create_user(username="team-rival")
     team = uuid4()
@@ -198,13 +198,13 @@ def test_recurring_team_checkout_claims_and_payload(catalogue, settings, monkeyp
 
 def test_team_uncertain_retry_and_definitive_refusal(catalogue, settings, monkeypatch, django_user_model):
     from uuid import uuid4
-    from django_core_micha.billing.offer_catalogue import accept_validated_catalogue_snapshot
+    from django_core_micha.billing.tests.catalogue_support import seed_published_catalogue
     from django_core_micha.billing.team_billing import TeamContext
 
     fake = install(monkeypatch, settings)
     offer = {"key": "team_5", "kind": "team_subscription", "name": "Team", "tax_code": "tx",
              "seats": 5, "monthly_allowance": 10000, "prices": {"month": {"chf": 12000}}}
-    accept_validated_catalogue_snapshot(app="sample", scope="offers", revision=7, content={"offers": [offer]})
+    seed_published_catalogue(app="sample", scope="offers", revision=7, content={"offers": [offer]})
     user = django_user_model.objects.create_user(username="team-uncertain")
     rival = django_user_model.objects.create_user(username="team-retry-rival")
     team = uuid4()
@@ -236,7 +236,7 @@ def test_team_uncertain_retry_and_definitive_refusal(catalogue, settings, monkey
 @pytest.mark.django_db(transaction=True)
 def test_competing_team_payers_are_serialized(catalogue, settings, monkeypatch, django_user_model):
     from uuid import uuid4
-    from django_core_micha.billing.offer_catalogue import accept_validated_catalogue_snapshot
+    from django_core_micha.billing.tests.catalogue_support import seed_published_catalogue
     from django_core_micha.billing.team_billing import TeamContext
 
     if connection.vendor != "postgresql":
@@ -244,7 +244,7 @@ def test_competing_team_payers_are_serialized(catalogue, settings, monkeypatch, 
     fake = install(monkeypatch, settings)
     offer = {"key": "team_5", "kind": "team_subscription", "name": "Team", "tax_code": "tx",
              "seats": 5, "monthly_allowance": 10000, "prices": {"year": {"chf": 120000}}}
-    accept_validated_catalogue_snapshot(app="sample", scope="offers", revision=7, content={"offers": [offer]})
+    seed_published_catalogue(app="sample", scope="offers", revision=7, content={"offers": [offer]})
     users = [django_user_model.objects.create_user(username=f"team-race-{i}") for i in range(2)]
     team = uuid4()
     settings.DCM_BILLING_TEAM_CONTEXT = lambda request: TeamContext(

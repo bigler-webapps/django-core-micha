@@ -1,0 +1,30 @@
+"""System checks of the AI policy app, run by every app that installs it."""
+
+from django.apps import apps
+from django.conf import settings
+from django.core.checks import Error
+
+# The one list of settings removed in the joint major: (setting name, work order that removed it).
+# Later work orders only append their names here.
+REMOVED_SETTINGS = (
+    ("DCM_ASSISTANT_USAGE_HOOK", "DCM-BILL-27"),
+    ("DCM_AI_USAGE_SETTLEMENT_HOOK", "DCM-BILL-27"),
+    ("DCM_BILLING_OPERATOR_ATTESTATION", "DCM-BILL-27"),
+    ("DCM_AI_POLICY_GROUP_ONLY", "DCM-BILL-27"),
+    ("DCM_AI_POLICY_SHARED_EXTRACTION_DEFAULT", "DCM-BILL-27"),
+)
+
+
+def removed_settings_check(app_configs, **kwargs):
+    return [Error(f"{name} was removed by {work_order}; delete it from the settings.", id="dcm_ai_policy.E001")
+            for name, work_order in REMOVED_SETTINGS if hasattr(settings, name)]
+
+
+def selling_requires_billing_check(app_configs, **kwargs):
+    """A state with a catalogue sells tokens; without the billing app no token could be debited."""
+    from .app_config import sells
+
+    if apps.is_installed("django_core_micha.billing") or not sells():
+        return []
+    return [Error("The AI configuration sells (its catalogue is not empty) but django_core_micha.billing is not "
+                  "installed, so no token could be debited.", id="dcm_ai_policy.E002")]

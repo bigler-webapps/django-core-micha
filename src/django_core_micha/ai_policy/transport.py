@@ -1,10 +1,6 @@
-"""Small, bounded enrollment transport with an injectable test seam.
+"""Small, bounded transport to BCO with an injectable test seam.
 
-The authenticated GET advertises ``X-DCM-Operator-Route-Versions: 1,2``.
-Versioned policies carry ``operator_route`` as documented in policy.py.  Their
-applied POST contains the opaque integer ``revision`` and integer
-``operator_contract_version``; optional ``masking_revision`` is independent.
-Legacy applied POSTs contain only their existing revision fields.
+The only request is the authenticated ``GET /api/app-config/`` with the app's enrollment bearer credential.
 """
 
 import json
@@ -15,27 +11,9 @@ from urllib.parse import urljoin
 from django.conf import settings
 
 
-class CostPolicyMissing(RuntimeError):
-    """BCO answered 404 ``cost_policy_missing``: the Owner has published no cost policy yet."""
-
-
-def _is_cost_policy_missing(error):
-    """True only for a 404 whose small JSON object body carries exactly that code."""
-    try:
-        if error.code != 404:
-            return False
-        raw = error.read(4097)
-        if len(raw) > 4096:
-            return False
-        payload = json.loads(raw)
-        return isinstance(payload, dict) and payload.get("code") == "cost_policy_missing"
-    except Exception:
-        return False
-    finally:
-        try:
-            error.close()
-        except Exception:
-            pass
+def _etag(headers):
+    value = headers.get("ETag") if headers is not None else None
+    return value if isinstance(value, str) and len(value) <= 256 else ""
 
 
 class EnrollmentTransport:
@@ -49,7 +27,8 @@ class EnrollmentTransport:
             raise RuntimeError("invalid_policy_transport")
         return urljoin(base, path.lstrip("/"))
 
-    def _request(self, method, path, body=None):
+    def _request(self, method, path, body=None, *, headers=None, with_etag=False):
+        """Return the JSON body; with ``with_etag`` return ``(body, etag)`` and ``(None, etag)`` for 304."""
         credential = getattr(settings, "DCM_AI_POLICY_ENROLLMENT_CREDENTIAL", "") or ""
         if not credential:
             raise RuntimeError("policy_not_configured")
@@ -57,9 +36,8 @@ class EnrollmentTransport:
         request = urllib.request.Request(self._url(path), data=data, method=method,
             headers={"Authorization": f"Bearer {credential}", "Accept": "application/json",
                      "User-Agent": "django-core-micha/ai-policy",
-                     "X-DCM-Operator-Route-Versions": "1,2",
-                     "X-DCM-Access-Contract-Versions": "1,2",
-                     **({"Content-Type": "application/json"} if data is not None else {})})
+                     **({"Content-Type": "application/json"} if data is not None else {}),
+                     **(headers or {})})
         try:
             with self.opener.open(request, timeout=self.timeout) as response:
                 if getattr(response, "geturl", lambda: request.full_url)() != request.full_url:
@@ -67,31 +45,26 @@ class EnrollmentTransport:
                 body = response.read(1_048_577)
                 if len(body) > 1_048_576:
                     raise RuntimeError("policy_response_too_large")
-                return json.loads(body)
+                payload = json.loads(body)
+                if with_etag:
+                    return payload, _etag(getattr(response, "headers", None))
+                return payload
         except urllib.error.HTTPError as exc:
-            if _is_cost_policy_missing(exc):
-                # Fixed message: the original error carries the URL.
-                raise CostPolicyMissing("cost_policy_missing") from None
-            raise RuntimeError("policy_transport_error") from exc
+            try:
+                if with_etag and exc.code == 304:
+                    return None, _etag(exc.headers)
+                raise RuntimeError("policy_transport_error") from exc
+            finally:
+                exc.close()
         except (urllib.error.URLError, TimeoutError, ValueError, json.JSONDecodeError) as exc:
             raise RuntimeError("policy_transport_error") from exc
 
-    def get(self):
-        return self._request("GET", "/api/ai-policy/enrollment/")
-
-    def applied(self, revision, masking_revision=None, operator_contract_version=None):
-        body = {"revision": revision}
-        if masking_revision is not None:
-            body["masking_revision"] = masking_revision
-        if operator_contract_version is not None:
-            body["operator_contract_version"] = operator_contract_version
-        return self._request("POST", "/api/ai-policy/enrollment/applied/", body)
+    def get_config(self, etag=None):
+        """GET the app configuration; ``(None, etag)`` when the sent ETag is still current (304)."""
+        return self._request("GET", "/api/app-config/", headers={"If-None-Match": etag} if etag else None,
+                             with_etag=True)
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         raise urllib.error.HTTPError(req.full_url, code, "redirect refused", headers, fp)
-
-
-PolicyTransport = EnrollmentTransport
-

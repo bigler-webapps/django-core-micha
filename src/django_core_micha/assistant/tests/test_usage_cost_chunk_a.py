@@ -144,7 +144,7 @@ def chat(user):
         yield AssistantChat.objects.create(owner=user, selected_driver="openai_api", selected_model="priced-test")
 
 
-def test_turn_prices_all_rounds_saves_payload_and_notifies_hook(monkeypatch, chat, user):
+def test_turn_prices_all_rounds_and_saves_payload(monkeypatch, chat, user):
     from django_core_micha.assistant import turns
     from django_core_micha.assistant.hooks import AfterTurnResult
     from django_core_micha.assistant.turns import turn_payload
@@ -164,12 +164,10 @@ def test_turn_prices_all_rounds_saves_payload_and_notifies_hook(monkeypatch, cha
     def repair(_chat, _user, _turn, _text):
         calls.append(1)
         return AfterTurnResult(repair="fix") if len(calls) == 1 else None
-    hook_rows = []
-    def usage_hook(c, u, t, usage): hook_rows.append((c.pk, u.pk, usage.copy()))
     frames = []
     async def emit(frame): frames.append(frame)
     async def run(): return await turns.run_turn(chat, user, "question", emit)
-    with override_settings(DCM_ASSISTANT_AFTER_TURN=repair, DCM_ASSISTANT_USAGE_HOOK=usage_hook,
+    with override_settings(DCM_ASSISTANT_AFTER_TURN=repair,
                            AI_MODEL_PRICES_USD_PER_MILLION={"priced-test": {"input": 2, "output": 3,
                                "cache_read": 1, "cache_write": 4}}):
         async_to_sync(run)()
@@ -179,28 +177,6 @@ def test_turn_prices_all_rounds_saves_payload_and_notifies_hook(monkeypatch, cha
     assert turn.usage == expected and turn.cost_usd_micros == 105 and turn.context_tokens == 16
     assert turn_payload(turn)["usage"] == expected
     assert frames[-1]["type"] == "turn" and frames[-1]["turn"]["usage"] == expected
-    assert hook_rows == [(chat.pk, user.pk, {"kind": "reply", **expected})]
-
-
-def test_usage_hook_failure_does_not_change_turn_and_absent_hook_is_noop(monkeypatch, chat, user, caplog):
-    from django_core_micha.assistant import turns
-    monkeypatch.setattr(turns, "resolve_credential", lambda *_: ("key", "deployment"))
-    monkeypatch.setattr(turns, "build_system_prompt", lambda *_: "system")
-    monkeypatch.setattr(turns, "tools_for_chat", lambda *_: [])
-    class Driver:
-        async def stream(self, **_kwargs):
-            yield {"type": "usage", "usage": {"input_tokens": 1, "output_tokens": 1}}
-            yield {"type": "delta", "text": "ok"}
-    monkeypatch.setattr(turns, "_make_driver", lambda *_: Driver())
-    async def emit(_frame): pass
-    async def run(): await turns.run_turn(chat, user, "question", emit)
-    def fail(*_args): raise RuntimeError("sensitive detail")
-    with override_settings(DCM_ASSISTANT_USAGE_HOOK=fail): async_to_sync(run)()
-    row = AssistantTurn.objects.get(chat=chat)
-    assert row.state == "completed" and row.assistant_text == "ok"
-    assert "usage hook failed (RuntimeError)" in caplog.text and "sensitive detail" not in caplog.text
-    async_to_sync(run)()
-    assert AssistantTurn.objects.filter(chat=chat, state="completed").count() == 2
 
 
 def test_billing_record_ai_call_uses_new_price_and_legacy_cache_argument(user):

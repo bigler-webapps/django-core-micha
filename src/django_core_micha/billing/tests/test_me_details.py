@@ -200,19 +200,10 @@ def test_payer_name_never_falls_back_to_the_database_id(monkeypatch):
     assert payer_name == "noname-owner@example.test" and payer_name != str(owner.pk)  # the username is the last allowed fallback
 
 
-def test_effective_response_is_opt_in_and_private(monkeypatch, settings):
-    from django_core_micha.billing.effective import store_billing_snapshot
+def test_me_response_has_effective_block_without_limits(monkeypatch, settings):
     u = user("managed@example.test")
     settings.DCM_BILLING_APP = "synthetic"
     settings.DCM_BILLING_PLAN_FEATURES = lambda app, plan: {"chat"}
-    store_billing_snapshot(app="synthetic", scope_type="group", scope_key="user", revision=1,
-        revoked=False, payload={"monthly_tokens": 2, "monthly_chf": 5, "request_chf": 3, "warning": 1, "purchase_allowed": True, "reason": "synthetic", "expires_at": "2099-01-01T00:00:00+00:00"})
-    store_billing_snapshot(app="synthetic", scope_type="account", scope_key=str(u.pk), revision=1,
-        revoked=False, payload={"group": "user"})
-    data = get(u, monkeypatch)
-    assert data["effective"] == {"group": "user", "plan": "free", "features": ["chat"],
-        "monthly_tokens": 2, "monthly_chf": 5, "request_chf": 3, "warning": 1,
-        "purchase_allowed": True, "expires_at": "2099-01-01T00:00:00+00:00", "reason": "synthetic"}
-    assert "revision" not in data["effective"] and "scope_key" not in data["effective"]
-    settings.DCM_BILLING_PLAN_FEATURES = None
-    assert "effective" not in get(u, monkeypatch)
+    effective = get(u, monkeypatch)["effective"]
+    assert effective["group"] == "user" and effective["features"] == ["chat"]
+    assert effective["monthly_tokens"] is None and effective["purchase_allowed"] is True

@@ -10,7 +10,7 @@ from django.utils import timezone
 from django_core_micha.billing import stripe_service
 from django_core_micha.billing.contracts import contract_summary
 from django_core_micha.billing.models import Contract, PublishedPriceIdentity, Purchase
-from django_core_micha.billing.offer_catalogue import accept_validated_catalogue_snapshot
+from django_core_micha.billing.tests.catalogue_support import seed_published_catalogue
 from django_core_micha.billing.tests.test_published_fulfilment import sales, binding
 
 
@@ -40,7 +40,7 @@ def test_contract_retains_agreed_price_after_catalogue_changes(sales, monkeypatc
     assert contract.purchase.amount_paid_cents == amount
     offers[0].update(name='Changed', available=False, token_allowance=99,
                      prices={'month': {'chf': 1200, 'eur': 1100}})
-    accept_validated_catalogue_snapshot(app='sample', scope='offers', revision=2, content={'offers': offers})
+    seed_published_catalogue(app='sample', scope='offers', revision=2, content={'offers': offers})
     summary = contract_summary(contract)
     assert summary['plan_name'] == 'Offer'
     assert summary['next_charge']['amount_cents'] == amount

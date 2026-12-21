@@ -5,7 +5,7 @@ import yaml
 from django_core_micha.billing import stripe_service
 from django_core_micha.billing.installments import end_installments, issue_due_installments
 from django_core_micha.billing.models import AnnualInstallment, PublishedPriceIdentity, Subscription, TokenEntry
-from django_core_micha.billing.offer_catalogue import accept_validated_catalogue_snapshot
+from django_core_micha.billing.tests.catalogue_support import seed_published_catalogue
 from django_core_micha.billing.tests.central_fakes import identity_for
 
 pytestmark = pytest.mark.django_db
@@ -23,7 +23,7 @@ def annual(tmp_path, monkeypatch, settings, django_user_model):
     user = django_user_model.objects.create_user(username="annual")
     offer = {"key": "personal", "name": "Personal", "kind": "subscription", "tax_code": "tx",
              "monthly_allowance": 20, "prices": {"year": {"chf": 12000}}}
-    snapshot, _ = accept_validated_catalogue_snapshot(app="sample", scope="offers", revision=1, content={"offers": [offer]})
+    snapshot, _ = seed_published_catalogue(app="sample", scope="offers", revision=1, content={"offers": [offer]})
     identity = identity_for("sample", "personal", "year", "chf", 1)
     from django_core_micha.billing.tests.central_fakes import install
     from django_core_micha.billing.models import CheckoutAttempt

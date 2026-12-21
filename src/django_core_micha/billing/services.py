@@ -154,78 +154,6 @@ def tokens_for(rate_name,units):
     if rate_name not in rates: raise KeyError(rate_name)
     return units*rates[rate_name]
 
-def require_ai_usage_adapter(user_id, source_id, purpose):
-    """Deny a managed user call before dispatch when no tariff adapter exists."""
-    if user_id is None or not source_id:
-        return
-    from django_core_micha.ai_policy.policy import current_policy, policy_enabled
-    state = current_policy() if policy_enabled() else None
-    if not state or not state.families:
-        return
-    from django.utils.module_loading import import_string
-    name = "DCM_ASSISTANT_USAGE_HOOK" if purpose == "chat" else "DCM_AI_USAGE_SETTLEMENT_HOOK"
-    hook = getattr(settings, name, None)
-    try:
-        if isinstance(hook, str):
-            hook = import_string(hook)
-    except (ImportError, AttributeError):
-        hook = None
-    if not callable(hook):
-        raise ValueError("accounting_unavailable")
-
-def settle_ai_usage(record_id):
-    """Run the app's idempotent tariff adapter for a reported user operation."""
-    from django.utils.module_loading import import_string
-    identity = AICostRecord.objects.only("purpose", "reference").get(pk=record_id)
-    with transaction.atomic():
-        turn = None
-        if identity.purpose == "chat":
-            from django.apps import apps
-            if not apps.is_installed("django_core_micha.assistant"):
-                return False
-            from django_core_micha.assistant.models import AssistantTurn
-            # Turn finalization takes these locks in the same order.
-            turn = AssistantTurn.objects.select_for_update().select_related("chat").get(pk=identity.reference)
-        row = AICostRecord.objects.select_for_update().get(pk=record_id)
-        if row.user_id is not None:
-            user_model = AICostRecord._meta.get_field("user").remote_field.model
-            row.user = user_model.objects.select_for_update().get(pk=row.user_id)
-        if row.settlement_status != "pending" or row.usage_status != "reported" or row.user_id is None:
-            return row.settlement_status == "settled"
-        if row.purpose == "chat":
-            from django_core_micha.assistant.hooks import _hook
-            hook = _hook("USAGE_HOOK")
-            if not hook:
-                return False
-            if (turn.sender_id or turn.chat.owner_id) != row.user_id or turn.source_id != row.source_id or turn.model != row.model:
-                raise ValueError("ai_cost_reference_route_changed")
-            from django_core_micha.ai_prices import price_usage_with_basis
-            counts = {"input_tokens":row.input_tokens,"output_tokens":row.output_tokens,
-                      "cache_read_tokens":row.cache_read_tokens,"cache_write_tokens":row.cache_write_tokens}
-            usage = {**(turn.usage or {}), **counts}
-            if row.cost_usd_micros is not None:
-                # The durable amount already includes the execution surcharge.
-                usage["cost_usd_micros"] = row.cost_usd_micros
-                usage["price_basis"] = row.price_basis
-            else:
-                micros, usage["price_basis"] = price_usage_with_basis(row.model, **counts)
-                usage["cost_usd_micros"] = micros + int(usage.get("execution_usd_micros", 0) or 0)
-            turn.usage, turn.usage_reported = usage, True
-            turn.save(update_fields=("usage", "usage_reported"))
-            hook(turn.chat, row.user, turn, {"kind":"reply", **usage})
-        else:
-            hook = getattr(settings, "DCM_AI_USAGE_SETTLEMENT_HOOK", None)
-            if isinstance(hook, str):
-                hook = import_string(hook)
-            if not hook:
-                return False
-            # The adapter owns tariff, exemptions, account selection and refunds.
-            # Its reference is stable across retries and late usage reconciliation.
-            hook(row.user, row)
-        row.settlement_status = "settled"
-        row.save(update_fields=("settlement_status",))
-    return True
-
 def record_ai_call(*,user,provider,model,input_tokens=0,output_tokens=0,cache_tokens=0,cache_read_tokens=0,cache_write_tokens=0,purpose,reference="",extra_cost_usd_micros=0,source_id="",usage_reported=True,provider_cache_rates=False,audio_seconds=None):
     try:
         duration = audio_seconds is not None
@@ -267,12 +195,11 @@ def record_ai_call(*,user,provider,model,input_tokens=0,output_tokens=0,cache_to
             "cost_usd_micros":max(0,micros) if micros is not None else None,"usage_status":status,
             "price_basis":price_basis,
             "reference":reference,"purpose":purpose}
-        needs_settlement = bool(not duration and user is not None and source_id)
         with transaction.atomic():
             app = getattr(settings,"DCM_BILLING_APP","")
             if reference:
                 row, created = AICostRecord.objects.get_or_create(app=app,purpose=purpose,operation_reference=reference,
-                    defaults={**values, "settlement_status": "pending" if needs_settlement else "not_required"})
+                    defaults=values)
                 if not created and row.usage_status == "unresolved" and usage_reported:
                     identity = (row.user_id, row.provider, row.model, row.source_id, row.unit)
                     updated_identity = (values["user"].pk if values["user"] is not None else None,
@@ -290,14 +217,7 @@ def record_ai_call(*,user,provider,model,input_tokens=0,output_tokens=0,cache_to
                             getattr(row,key)==value for key,value in values.items() if key not in ignored)):
                         raise ValueError("ai_cost_reference_reused")
             else:
-                row = AICostRecord.objects.create(app=app,**values,
-                    settlement_status="pending" if needs_settlement else "not_required")
-        if row.settlement_status == "pending" and row.usage_status == "reported":
-            try:
-                settle_ai_usage(row.pk)
-                row.refresh_from_db()
-            except Exception:
-                log.error("Could not settle AI usage (%s)", __import__("sys").exc_info()[0].__name__)
+                row = AICostRecord.objects.create(app=app,**values)
         return row
     except Exception:
         log.error("Could not record AI cost (%s)", __import__("sys").exc_info()[0].__name__)

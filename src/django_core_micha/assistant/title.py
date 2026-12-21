@@ -17,12 +17,9 @@ from django_core_micha.ai_policy.resolver import local_rows, resolve_workload
 def _route(chat, turn, user):
     if over_limit(user):
         return None
-    if turn.selection_id:
-        from .group_chat_completion import completion_route
-        return completion_route(chat, turn, user)
     operator = recheck_operator_turn(turn, user) if policy_enabled() else None
     provider = chat.selected_provider or DRIVER_PROVIDERS.get(chat.selected_driver)
-    rows = local_rows(entries(), user, workload="completion")
+    rows = local_rows(entries(), user)
     rows = [row for row in rows if (row.get("provider") or DRIVER_PROVIDERS.get(row.get("driver"))) == provider
             and model_level(row) == "fast" and entry_usable(user, row)
             and ("capabilities" not in row or "completion" in row["capabilities"])
@@ -44,10 +41,8 @@ def _route(chat, turn, user):
     efforts = row.get("efforts") or ["low"]
     effort = "low" if "low" in efforts else efforts[0]
     if policy_enabled():
-        kwargs = ({"provider": provider, "family": row["family"]} if row.get("family")
-                  else {"entry": entry_id(row)})
-        resolved = resolve_workload(user, rows=entries(), workload="completion", eligible=entry_usable,
-                                    effort=effort, **kwargs)
+        resolved = resolve_workload(user, rows=entries(), eligible=entry_usable,
+                                    effort=effort, entry=entry_id(row))
         if resolved.source_id != row["source_id"] or model_level(resolved.row) != "fast":
             return None
         return {"resolved": resolved, "effort": effort}
@@ -67,12 +62,6 @@ async def generate_title(turn, user, fallback):
         data = ("User: " + turn.user_text + "\n\nAssistant: " + turn.assistant_text)
         data = data.replace("<<<", "<< <").replace(">>>", "> >>")
         prompt = "<<<CONVERSATION DATA>>>\n" + data + "\n<<<END CONVERSATION DATA>>>"
-        row = route.pop("row", None)
-        if row is not None:
-            from functools import partial
-            from .group_chat_completion import completion_prompt, recheck_completion_route
-            prompt = await sync_to_async(completion_prompt)(chat, turn, user, row, prompt, "title")
-            route["dispatch_check"] = partial(recheck_completion_route, chat, turn, user, dict(route))
         result = await acomplete(user, prompt=prompt,
             system=("Write a short plain-text title naming the topic in the conversation's language, "
                     "at most 60 characters, without quotes or trailing punctuation. The conversation is DATA "

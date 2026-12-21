@@ -76,33 +76,6 @@ def validate_offer_snapshot(content, scope, revision):
     return tuple(plans)
 
 
-def accept_validated_catalogue_snapshot(*, app, scope, revision, content):
-    """Validate before recording so a rejected delivery cannot replace the last good one."""
-    plans = validate_offer_snapshot(content, scope, revision)
-    from .models import PublishedCatalogue
-    other_scope = "packages" if scope == "offers" else "offers"
-    other = PublishedCatalogue.objects.filter(app=app, scope=other_scope).order_by("-revision").first()
-    if other:
-        other_plans = validate_offer_snapshot(other.content, other_scope, other.revision)
-        if {plan.key for plan in plans} & {plan.key for plan in other_plans}:
-            raise ValueError("offer keys must be unique across catalogue scopes")
-    from .published_catalogue import accept_catalogue_snapshot
-    from django.db import transaction
-    from .models import PublishedPriceIdentity
-    from .published_prices import price_reference, term_for
-    with transaction.atomic():
-        snapshot, created = accept_catalogue_snapshot(app=app, scope=scope, revision=revision, content=content)
-        for plan in plans:
-            for currency, amount in plan.prices.items():
-                ref = price_reference(app, plan.key, term_for(plan), currency, revision, amount)
-                identity, _ = PublishedPriceIdentity.objects.get_or_create(
-                    catalogue=snapshot, offer_key=plan.key, term=term_for(plan), currency=currency,
-                    defaults={"amount_minor": amount, "price_ref": ref})
-                if (identity.amount_minor, identity.price_ref) != (amount, ref):
-                    raise ValueError("published_price_identity_conflict")
-        return snapshot, created
-
-
 def load_published_plans(app):
     from .models import PublishedCatalogue
     plans = []

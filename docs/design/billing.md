@@ -283,17 +283,15 @@ plus CHF 0.006 consumes one token with no carry. CHF 0.004 plus CHF 0.009
 consumes one token and leaves CHF 0.003; CHF 0.007 then consumes another token.
 Carry persists across periods and is never transferred between accounts.
 
-`accept_fx_snapshot(payload, now=...)` accepts a USD-base snapshot containing
-`provider`, `base`, `quote_date`, UTC `published_at` and `effective_at`,
-`rates` as decimal strings and a positive `revision`. A content identity is
-computed from the normalized payload. CHF per USD is `rates.CHF`; CHF per EUR
-is `rates.CHF / rates.EUR` from the same snapshot. CHF needs no snapshot.
-BCO production imports the last completed UTC date; staging uses its restored
-snapshot. Per provider and date, lower revisions and conflicting equal revisions
-are rejected. An identical replay is idempotent and never renews publication
-age (BCO-UI-35). Never invent a missing production revision. The latest
-already-effective quote can be used through 72 hours after publication; stale,
-missing, partial, future or unsupported quotes block foreign reservations.
+An FX snapshot (`FxRateSnapshot`) is a USD-base quote containing `provider`,
+`base`, `quote_date`, UTC `published_at` and `effective_at`, `rates` as decimal
+strings and a positive `revision`, with a content identity of the normalized
+payload. CHF per USD is `rates.CHF`; CHF per EUR is `rates.CHF / rates.EUR` from
+the same snapshot. CHF needs no snapshot. `pin_fx_snapshot` uses the latest
+already-effective quote through 72 hours after publication; stale, missing,
+partial, future or unsupported quotes block foreign reservations. The former
+push acceptor `accept_fx_snapshot` is removed; this package no longer has a
+delivery path for new quotes.
 
 `reserve_ai_cost(owner, reference=..., purpose=..., model=..., max_input_tokens=...,
 max_output_tokens=...)` pins payer, tariff version, currency and snapshot, and
@@ -443,10 +441,10 @@ The bearer-authenticated `GET /billing/cost-report/` retains its authentication,
 month query and errors; operator overview retains its operator guard. No
 additional request fields are introduced by these report additions.
 
-An app can opt into published offers with `catalogue: published` in `billing.yaml`, replacing the legacy `currency` and `plans` keys. Published snapshots define CHF and optional fixed EUR prices per term; no accepted snapshot means no offers. Deliver snapshots through `accept_validated_catalogue_snapshot`.
+An app can opt into published offers with `catalogue: published` in `billing.yaml`, replacing the legacy `currency` and `plans` keys. Published snapshots define CHF and optional fixed EUR prices per term; no accepted snapshot means no offers. The former acceptor `accept_validated_catalogue_snapshot` is removed; the catalogue content comes with the app configuration state (DCM-BILL-28).
 ## Published catalogues and installments
 
-An app opts in with `app: <app-key>`, `catalogue: published`, and `token_rates` in its YAML; legacy `currency` and `plans` cannot be combined with this mode. Deliver snapshots with `accept_validated_catalogue_snapshot(app=..., scope=..., revision=..., content=...)`. Each scope (`offers` for subscriptions, `packages` for team and token packages) has a positive externally supplied revision and content shaped as `{"offers": [...]}`. An offer has `key`, `kind`, `name`, `tax_code`, and `prices`; optional `available` is boolean. Subscription prices use `month` and/or `year`; team and token packages use `once`. Team packages also specify `seats`, `term_months` and optionally `token_allowance`; token packages specify `tokens`. Subscriptions may specify `token_allowance` for the monthly term and must specify `monthly_allowance` for an annual term. Each price map contains positive integer minor units under `chf` and optionally an independently fixed `eur`. Missing EUR is unavailable; no conversion or zero-price fallback occurs. Quantities do not depend on currency.
+An app opts in with `app: <app-key>`, `catalogue: published`, and `token_rates` in its YAML; legacy `currency` and `plans` cannot be combined with this mode. The former acceptor `accept_validated_catalogue_snapshot` is removed (the delivery path is DCM-BILL-28's). Each scope (`offers` for subscriptions, `packages` for team and token packages) has a positive externally supplied revision and content shaped as `{"offers": [...]}`. An offer has `key`, `kind`, `name`, `tax_code`, and `prices`; optional `available` is boolean. Subscription prices use `month` and/or `year`; team and token packages use `once`. Team packages also specify `seats`, `term_months` and optionally `token_allowance`; token packages specify `tokens`. Subscriptions may specify `token_allowance` for the monthly term and must specify `monthly_allowance` for an annual term. Each price map contains positive integer minor units under `chf` and optionally an independently fixed `eur`. Missing EUR is unavailable; no conversion or zero-price fallback occurs. Quantities do not depend on currency.
 
 Recurring team offers use a distinct `team_subscription` kind in `offers`, with positive integer `seats` and explicit positive integer `monthly_allowance`, and `month` and/or `year` prices. They have neither `term_months` nor a one-off `token_allowance`. The existing `team_package` stays in `packages` with its one-time terms. The app-facing `/billing/me` plan list includes recurring team offers only when the reader opts in with `team_subscriptions=1`; each projected term includes `interval`, `seats`, `credit_per_month`, `prices` and `offer_revision`. The allowance is the same explicit monthly amount for either term, never a division of the annual price or grant. For example, `team_5` revision 7 can specify five seats, `monthly_allowance: 10000`, monthly CHF 12000 / EUR 11000 and annual CHF 120000 / EUR 110000 (minor units). Its annual CHF reference uses the existing SHA-256 derivation over UTF-8 `maana|team_5|year|chf|7|120000`.
 
@@ -548,33 +546,30 @@ Extraordinary termination requiring an immediate or dated termination is refused
 term-end cancellation uses BCO.
 
 
-## Central token prices
+## Token prices
 
-An enrolled app can run `sync_ai_prices` to pull its cost policy from
-`/api/ai-policy/cost-policy/enrollment/`. Configure the existing enrollment transport
-and `DCM_AI_POLICY_APP_ID` (or `DCM_BILLING_APP`; if both are set they must agree).
-Apply billing migration `0023_central_token_prices` before importing. The command
-sends its independently persisted revision and canonical content identity on every
-pull. Invalid content, identity conflicts, regressed policy or tariff revisions,
-and price changes without a higher tariff revision leave the snapshot unchanged.
-Removed models retain tariff revision history. Token entries require USD input
-and output rates; omitted cache rates use the input rate. Central rows have no tiers.
+Token prices come from the price card of the app's current AI configuration state
+(`ai_policy.ai_guard.price_card(model)`: `usd_per_million_input`,
+`usd_per_million_output` and the token equivalents). The former `sync_ai_prices`
+command and its revisioned cost policy are removed; keep the state fresh with
+`sync_ai_policy`. Billing migration `0026_drop_central_snapshots` drops the old
+tables. Token entries require USD input and output rates; cache rates use the input
+rate of the card. Central rows have no tiers.
 
-Pricing reads the last imported snapshot on each call, falling back to the existing
-table for unlisted models or absent snapshots. Application table wrappers continue
-to supply their own duration routes. Cost records identify the pricing basis;
-metering reservations pin it with the rates and retain central policy and tariff
-revisions through settlement. Schedule the command in the consuming app at least
-hourly to adopt provider price changes within an hour; scheduling is app-owned.
+Pricing reads the current state on each call, falling back to the existing table for
+unlisted models or an absent state. Application table wrappers continue to supply
+their own duration routes. Cost records identify the pricing basis (`source` and the
+card); a replay of a recorded call after a price refresh keeps the recorded cost and
+is not a conflict. Reservations pin the rates they were made with through settlement.
 
-## Managed effective billing
+## Effective billing after the configuration state
 
-A trusted server stores group and account rules with `store_billing_snapshot(app, scope_type, scope_key, revision, revoked, payload)`. Revisions are positive, monotonic per scope; identical replays are idempotent and revocations are retained as tombstones. An account scope key is the local user primary key. A synthetic fixture is a `user` group with `{"monthly_tokens": 100, "monthly_chf": 500, "request_chf": 20, "purchase_allowed": true}` and an account rule `{"group": "user"}`. Limits are integers, CHF limits in minor units; null personal limits inherit and zero is an explicit limit. Caps narrow limits. Aware ISO expiry is exclusive.
+The billing rule snapshots (`store_billing_snapshot`, `BillingRuleSnapshot`), the operator
+attestation and the monthly token allowance are removed. `resolve_effective_billing` and
+`require_purchase_permission` stay with their public surface: the group comes from
+`ai_policy.groups.group_for`, all limits are `None`, `purchase_allowed` is true for every
+group except `operator`, and `internal_usage` is true only for `operator`. This is an interim
+rule until DCM-BILL-28 reworks purchases. The group, the monthly USD cap and the release
+come from the configuration state through `ai_policy.ai_guard`.
 
-Configure `DCM_BILLING_APP` and the trusted `DCM_BILLING_PLAN_FEATURES(app, plan)` callable to opt in. The optional `DCM_BILLING_OPERATOR_ATTESTATION(app, user)` must return exactly `True` for an active user; operator rules require explicit monthly and per-request CHF limits. The underlying user plan comes from a current subscription, then active team seat or owned package, otherwise `free`; a temporary group plan does not replace that agreement. Purchased credits remain on their account and do not grant feature access. The monthly token allowance covers usage without creating ledger credits. It is measured against the current month’s settled unreversed usage and open holds, including usage before a role change. Reservations record the covered amount; settlement charges purchased credits only for the remainder, and reversal releases the corresponding usage. Purchases remain usable when the allowance is exhausted, subject to the CHF limits. Revoked account rules fall back to User benefits with purchase denied. Central checkout requires explicit current purchase authorization even without the feature mapper. Team-account metering retains its separate legacy policy and never inherits a person's policy.
-
-During a privilege, paid features remain available alongside the assigned features. The higher allowance and cost limits apply within mandatory caps. Expiry removes the temporary benefits. An active legacy free grant contributes the features mapped to `free`.
-
-Operator and personal usage have separate monthly totals. Each hold and settlement counts in the capacity in which it was reserved. Switching roles preserves both totals. Operator usage leaves the personal allowance, CHF limits and purchased balance untouched.
-
-Authenticated `GET <prefix>/me/` adds `effective` only when managed resolution succeeds. It includes the group, plan, feature keys, monthly token allowance, monthly and per-request CHF limits, warning, purchase permission, expiry and reason. Unmanaged responses retain their existing shape. This response does not alter app masking decisions.
+`GET <prefix>/me/` still returns an `effective` block (group, features, null limits).

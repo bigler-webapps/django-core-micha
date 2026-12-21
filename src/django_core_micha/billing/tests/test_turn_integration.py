@@ -18,9 +18,8 @@ def test_turn_cost_recorded_once_and_without_billing_hook_is_neutral(monkeypatch
     assert AICostRecord.objects.filter(purpose="chat").count()==1
 
 @pytest.mark.django_db
-def test_turn_without_metering_creates_no_metering_rows(settings):
+def test_turn_without_metering_creates_no_metering_rows():
     from django_core_micha.billing.models import AIReservation, AISettlement
-    settings.DCM_AI_USAGE_SETTLEMENT_HOOK = None
     user = get_user_model().objects.create_user(username='unmetered-turn')
     chat = AssistantChat.objects.create(owner=user, selected_driver='openai_api', selected_model='gpt-4o-mini')
     turn = AssistantTurn.objects.create(chat=chat, sender=user, sequence=1, user_text='hello', driver='openai_api', model='gpt-4o-mini')

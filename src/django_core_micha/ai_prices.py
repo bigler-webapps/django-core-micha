@@ -22,14 +22,27 @@ def get_price_table():
     return getattr(settings, "AI_MODEL_PRICES_USD_PER_MILLION", _DEFAULT_PRICES)
 
 
+def central_price_row(model):
+    """The token price card of a released model from the app's current configuration state, or ``None``."""
+    from django.apps import apps
+    if not apps.is_installed("django_core_micha.ai_policy"):
+        return None
+    from .ai_policy.ai_guard import price_card
+    card = price_card(model)
+    if card is None:
+        return None
+    rate_in, rate_out = card["usd_per_million_input"], card["usd_per_million_output"]
+    return {"input": rate_in, "output": rate_out, "cache_read": rate_in, "cache_write": rate_in,
+            "currency": "USD", "price_basis": {"source": "central", "card": card}}
+
+
 def get_price_row(model):
-    """Compose central token tariffs with the configured table's dynamic reads."""
+    """Compose the central price card with the configured table's dynamic reads."""
     table = get_price_table()
     row = table.get(model) if isinstance(table, dict) else None
     if isinstance(row, dict) and ("unit" in row or "price_per_audio_second" in row):
         return row
-    from .billing.central_token_prices import price_row
-    central = price_row(model)
+    central = central_price_row(model)
     return central if central is not None else row
 
 

@@ -182,16 +182,6 @@ class AISettlementReversal(ImmutableMeteringModel):
     created_at=models.DateTimeField(default=timezone.now)
 class StripeEvent(models.Model):
     event_id=models.CharField(max_length=255,unique=True); type=models.CharField(max_length=120); status=models.CharField(max_length=24); received_at=models.DateTimeField(default=timezone.now); processed_at=models.DateTimeField(null=True,blank=True); error_text=models.CharField(max_length=120,blank=True)
-class CentralTokenPricePolicy(models.Model):
-    """Last accepted cost policy and tariff history, including removed models."""
-    id = models.PositiveSmallIntegerField(primary_key=True, default=1, editable=False)
-    app_id = models.CharField(max_length=128)
-    revision = models.PositiveBigIntegerField(default=0)
-    identity = models.CharField(max_length=64, default="")
-    data = models.JSONField(default=dict)
-    tariff_history = models.JSONField(default=dict)
-
-
 class AICostRecord(models.Model):
     provider=models.CharField(max_length=80); model=models.CharField(max_length=120); user=models.ForeignKey(User,null=True,blank=True,on_delete=models.SET_NULL)
     unit=models.CharField(max_length=16,default="token")
@@ -488,21 +478,6 @@ class AnnualInstallment(models.Model):
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=("subscription", "term_start", "index"), name="dcm_bill_installment_unique")]
-
-class BillingRuleSnapshot(models.Model):
-    """Latest production-authored rule, including revocation tombstones."""
-    app = models.CharField(max_length=80)
-    scope_type = models.CharField(max_length=16)
-    scope_key = models.CharField(max_length=128)
-    revision = models.PositiveBigIntegerField()
-    revoked = models.BooleanField(default=False)
-    payload = models.JSONField(default=dict)
-
-    class Meta:
-        constraints = [
-            models.UniqueConstraint(fields=("app", "scope_type", "scope_key"), name="dcm_bill_rule_scope_unique"),
-            models.CheckConstraint(condition=Q(revision__gt=0), name="dcm_bill_rule_revision_positive"),
-        ]
 
 class TeamSubscriptionClaim(models.Model):
     app = models.CharField(max_length=80)

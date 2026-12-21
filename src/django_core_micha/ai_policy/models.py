@@ -1,5 +1,7 @@
 from django.db import models
 
+from .models_guard import AIConfigState, AIGuardReservation, AIUsageCapLedger, UserBillingGroup  # noqa: F401
+
 
 class AIModelPolicy(models.Model):
     """The last centrally applied policy for this deployment database."""
@@ -13,7 +15,6 @@ class AIModelPolicy(models.Model):
     standard_model_id = models.CharField(max_length=192)
     # Stable public choices are persisted separately from their private routes.
     families = models.JSONField(default=list, blank=True)
-    verified_execution = models.JSONField(default=list, blank=True)
     operator_route = models.JSONField(null=True, default=None, blank=True)
     access = models.JSONField(null=True, default=None, blank=True)
     acknowledgement_binding = models.JSONField(null=True, default=None, blank=True)

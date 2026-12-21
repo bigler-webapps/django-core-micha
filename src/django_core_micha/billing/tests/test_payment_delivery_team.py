@@ -7,7 +7,7 @@ from django.test import RequestFactory
 
 from django_core_micha.billing.models import (CheckoutAttempt, Contract, ContractPayment,
     PaymentDelivery, Subscription, TeamPackage, TokenEntry)
-from django_core_micha.billing.offer_catalogue import accept_validated_catalogue_snapshot
+from django_core_micha.billing.tests.catalogue_support import seed_published_catalogue
 from django_core_micha.billing.payment_delivery import apply_delivery
 from django_core_micha.billing.tests.central_fakes import catalogue, identity_for, install
 from django_core_micha.billing.views import checkout
@@ -24,7 +24,7 @@ def team_sale(catalogue, settings, monkeypatch, django_user_model):
             "prices": {"once": {"chf": 3000}}}
     tokens = {"key": "tokens", "kind": "token_package", "name": "Tokens", "tax_code": "tx",
               "tokens": 100, "prices": {"once": {"chf": 500}}}
-    accept_validated_catalogue_snapshot(app="sample", scope="packages", revision=2,
+    seed_published_catalogue(app="sample", scope="packages", revision=2,
                                         content={"offers": [team, tokens]})
 
     def make(key="team", suffix=""):
@@ -188,7 +188,7 @@ def recurring_team_sale(catalogue, settings, monkeypatch, django_user_model):
     offer = {"key": "team_5", "kind": "team_subscription", "name": "Team 5", "tax_code": "tx",
              "seats": 5, "monthly_allowance": 10000,
              "prices": {"month": {"chf": 12000}, "year": {"chf": 120000}}}
-    accept_validated_catalogue_snapshot(app="sample", scope="offers", revision=7, content={"offers": [offer]})
+    seed_published_catalogue(app="sample", scope="offers", revision=7, content={"offers": [offer]})
     def make(interval):
         identity = identity_for("sample", "team_5", interval, "chf", 7)
         team = uuid4()

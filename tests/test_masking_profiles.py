@@ -2,7 +2,7 @@ import copy
 import pytest
 from django.test import override_settings
 from django_core_micha.ai_policy.masking import apply_masking, get_masking_profile
-from django_core_micha.ai_policy.policy import PolicyError, refresh_policy
+from django_core_micha.ai_policy.policy import PolicyError
 
 pytestmark = pytest.mark.django_db
 
@@ -35,52 +35,11 @@ def test_independent_revision_identity_and_conflicts():
 
 
 @override_settings(DCM_AI_POLICY_ENABLED=True, DCM_AI_POLICY_APP_ID="app", DCM_AI_POLICY_ENVIRONMENT="test")
-def test_ack_after_application_and_legacy_fallback(django_capture_on_commit_callbacks):
-    model = {"app_id": "app", "environment": "test", "revision": 4,
-             "allowed": {"source": ["model"]}, "standard": {"source_id": "source", "model_id": "model"}}
-    class Transport:
-        payload = {**model, "masking": publication(7)}
-        calls = []
-        def get(self): return self.payload
-        def applied(self, revision, masking_revision=None):
-            assert get_masking_profile("baseline").revision == 7
-            self.calls.append((revision, masking_revision))
-    transport = Transport()
-    with django_capture_on_commit_callbacks(execute=True):
-        refresh_policy(transport=transport, force=True)
-    assert transport.calls == [(4, 7)]
-    transport.payload = {**model, "masking": {"schema": 1}}
-    with django_capture_on_commit_callbacks(execute=True):
-        refresh_policy(transport=transport, force=True)
-    assert transport.calls[-1] == (4, None)
-    assert get_masking_profile("baseline").revision == 7
-    class Legacy:
-        def get(self): return {**model, "masking": publication(7)}
-        def applied(self, revision): self.revision = revision
-    legacy = Legacy()
-    with django_capture_on_commit_callbacks(execute=True):
-        refresh_policy(transport=legacy, force=True)
-    assert legacy.revision == 4
-
-
-@pytest.mark.django_db(transaction=True)
-@override_settings(DCM_AI_POLICY_ENABLED=True, DCM_AI_POLICY_APP_ID="rollback-app", DCM_AI_POLICY_ENVIRONMENT="test")
-def test_rollback_never_acknowledges():
-    from django.db import transaction
-    class Transport:
-        calls = []
-        def get(self):
-            return {"app_id": "rollback-app", "environment": "test", "revision": 4,
-                    "allowed": {"source": ["model"]}, "standard": {"source_id": "source", "model_id": "model"},
-                    "masking": publication(7)}
-        def applied(self, *args, **kwargs): self.calls.append((args, kwargs))
-    transport = Transport()
-    with pytest.raises(RuntimeError):
-        with transaction.atomic():
-            refresh_policy(transport=transport, force=True)
-            raise RuntimeError("rollback")
-    assert transport.calls == []
-    assert get_masking_profile("baseline") is None
+def test_masking_revision_is_bounded_by_signed_64_bit():
+    maximum = (1 << 63) - 1
+    assert apply_masking(publication(maximum))
+    with pytest.raises(PolicyError):
+        apply_masking(publication(maximum + 1))
 
 
 def test_workload_capability_and_digest(settings):

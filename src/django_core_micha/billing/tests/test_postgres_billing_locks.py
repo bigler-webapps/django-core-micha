@@ -18,7 +18,7 @@ from django_core_micha.billing.models import (
     AICostRecord, Contract, ContractPayment, Declaration, Purchase, Refund,
 )
 from django_core_micha.billing.services import (
-    debit_tokens, grant_tokens, reverse_debit, settle_ai_usage, token_balance,
+    debit_tokens, grant_tokens, reverse_debit, token_balance,
 )
 from django_core_micha.billing.tests.test_team_billing import (
     catalogue, recurring_access, recurring_team_sale,
@@ -252,22 +252,6 @@ def test_public_confirmation_locks_related_contract(contract, monkeypatch):
     assert probes == [True]
 
 
-@pytest.mark.django_db(transaction=True)
-def test_usage_settlement_locks_related_user(owner):
-    _require_postgresql()
-    row = AICostRecord.objects.create(user=owner, provider="test", model="test", purpose="workload",
-        usage_status="reported", settlement_status="pending")
-    probes = []
-
-    def settle_with_probe(user, usage):
-        _assert_locked_by_another_transaction(get_user_model(), owner.pk)
-        probes.append(True)
-
-    with override_settings(DCM_AI_USAGE_SETTLEMENT_HOOK=settle_with_probe):
-        assert settle_ai_usage(row.pk)
-    assert probes == [True]
-
-
 def test_public_confirmation_locks_optional_contract(contract, monkeypatch):
     declaration = Declaration.objects.create(app="app", kind="cancellation", channel="public",
         contract=contract, status="awaiting_confirmation")
@@ -278,48 +262,6 @@ def test_public_confirmation_locks_optional_contract(contract, monkeypatch):
     assert confirmed.confirmed_at is not None
     assert confirmed.user_id == contract.user_id
     assert confirm_public_declaration(token) is None
-
-
-def test_usage_settlement_debits_once_retries_and_refunds(owner):
-    grant_tokens(owner, 20, reference="lock-grant", purpose="test")
-    row = AICostRecord.objects.create(user=owner, provider="test", model="test", purpose="workload",
-        reference="lock-usage", source_id="test", usage_status="reported", settlement_status="pending")
-    calls = []
-
-    def settle(user, usage):
-        calls.append(usage.pk)
-        debit_tokens(user, 5, purpose="test", reference=usage.reference)
-
-    with override_settings(DCM_AI_USAGE_SETTLEMENT_HOOK=settle):
-        assert settle_ai_usage(row.pk)
-        assert settle_ai_usage(row.pk)
-    assert calls == [row.pk]
-    assert token_balance(owner) == 15
-    reverse_debit(owner, reference=row.reference, reason="test")
-    assert token_balance(owner) == 20
-
-
-def test_usage_without_user_remains_pending():
-    row = AICostRecord.objects.create(user=None, provider="test", model="test", purpose="workload",
-        usage_status="reported", settlement_status="pending")
-    assert settle_ai_usage(row.pk) is False
-    row.refresh_from_db()
-    assert row.settlement_status == "pending"
-
-
-def test_failed_usage_settlement_remains_pending_for_retry(owner):
-    row = AICostRecord.objects.create(user=owner, provider="test", model="test", purpose="workload",
-        usage_status="reported", settlement_status="pending")
-
-    def fail(user, usage):
-        raise ValueError("tariff unavailable")
-
-    with override_settings(DCM_AI_USAGE_SETTLEMENT_HOOK=fail), pytest.raises(ValueError):
-        settle_ai_usage(row.pk)
-    row.refresh_from_db()
-    assert row.settlement_status == "pending"
-    with override_settings(DCM_AI_USAGE_SETTLEMENT_HOOK=lambda user, usage: None):
-        assert settle_ai_usage(row.pk)
 
 
 def test_contract_refund_updates_payment_once(contract, monkeypatch):
@@ -368,33 +310,4 @@ def test_parallel_ai_holds_and_settlement(owner, settings):
         ids = list(pool.map(lambda _: run(lambda: settle_ai_reservation(owner, ref, input_tokens=1, output_tokens=0)).pk, range(6)))
     assert len(set(ids)) == 1 and AISettlement.objects.count() == 2
     assert TokenEntry.objects.filter(kind='debit').count() == 1
-
-
-@pytest.mark.django_db(transaction=True)
-def test_parallel_fx_import_is_idempotent_and_conflicts(settings):
-    _require_postgresql()
-    from django_core_micha.billing.fx import FxError, accept_fx_snapshot
-    from django_core_micha.billing.models import FxRateSnapshot
-    now = timezone.now()
-    base = {'provider': 'concurrent', 'base': 'USD', 'quote_date': now.date().isoformat(),
-            'published_at': now.isoformat(), 'effective_at': now.isoformat(), 'revision': 1,
-            'rates': {'CHF': '0.9', 'EUR': '0.75'}}
-    def run(payload):
-        close_old_connections()
-        try:
-            try:
-                return accept_fx_snapshot(payload, now=now)[0].pk
-            except FxError as exc:
-                return str(exc)
-        finally:
-            close_old_connections()
-    with ThreadPoolExecutor(max_workers=6) as pool:
-        replay_ids = list(pool.map(run, [base] * 6))
-    stored = FxRateSnapshot.objects.get(provider='concurrent')
-    assert all(result == stored.pk for result in replay_ids)
-    candidates = [dict(base, revision=2, rates={'CHF': f'0.{n}', 'EUR': '0.75'}) for n in range(1, 7)]
-    with ThreadPoolExecutor(max_workers=6) as pool:
-        results = list(pool.map(run, candidates))
-    assert results.count('fx_conflicting_revision') == 5
-    assert FxRateSnapshot.objects.filter(provider='concurrent', revision=2).count() == 1
 

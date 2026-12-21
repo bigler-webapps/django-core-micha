@@ -6,7 +6,7 @@ import pytest
 from django_core_micha.billing.installment_schedule import boundary, windows
 from django_core_micha.billing.models import (AnnualInstallment, CheckoutAttempt, Contract,
     ContractPayment, PaymentDelivery, Purchase, Subscription, TokenEntry)
-from django_core_micha.billing.offer_catalogue import accept_validated_catalogue_snapshot
+from django_core_micha.billing.tests.catalogue_support import seed_published_catalogue
 from django_core_micha.billing.payment_delivery import apply_delivery
 from django_core_micha.billing.tests.central_fakes import catalogue, identity_for, install
 
@@ -154,7 +154,7 @@ def test_original_revision_survives_catalogue_update(sale, catalogue):
     offer = deepcopy(catalogue[1])
     offer["token_allowance"] = 99
     offer["prices"]["month"]["chf"] = 1200
-    accept_validated_catalogue_snapshot(app="sample", scope="offers", revision=2, content={"offers": [offer]})
+    seed_published_catalogue(app="sample", scope="offers", revision=2, content={"offers": [offer]})
     assert apply_delivery(payload) == "applied"
     assert TokenEntry.objects.get().amount == 20
     assert Contract.objects.get().published_price == identity

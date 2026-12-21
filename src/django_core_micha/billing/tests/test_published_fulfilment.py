@@ -8,7 +8,7 @@ from django.utils import timezone
 from django_core_micha.billing import stripe_service
 from django_core_micha.billing.models import Contract, ContractPayment, Purchase, PublishedPriceIdentity, TeamPackage, TokenEntry
 from django_core_micha.billing.services import InsufficientTokens, debit_tokens, token_balance
-from django_core_micha.billing.offer_catalogue import accept_validated_catalogue_snapshot
+from django_core_micha.billing.tests.catalogue_support import seed_published_catalogue
 from django_core_micha.billing.published_fulfilment import PublishedFulfilmentError, resolve_published_sale
 
 pytestmark = pytest.mark.django_db
@@ -30,7 +30,7 @@ def sales(tmp_path, monkeypatch, settings, django_user_model):
     from django_core_micha.billing.tests.central_fakes import install
     install(monkeypatch, settings)
     for scope, items in (("offers", offers), ("packages", packages)):
-        accept_validated_catalogue_snapshot(app="sample", scope=scope, revision=1, content={"offers": items})
+        seed_published_catalogue(app="sample", scope=scope, revision=1, content={"offers": items})
     return user, None, offers
 
 
@@ -58,7 +58,7 @@ def test_original_revision_is_used_after_change(sales):
     metadata = binding(user, "personal", "chf")
     offers[0]["token_allowance"] = 99
     offers[0]["prices"]["month"]["chf"] = 1200
-    accept_validated_catalogue_snapshot(app="sample", scope="offers", revision=2, content={"offers": offers})
+    seed_published_catalogue(app="sample", scope="offers", revision=2, content={"offers": offers})
     assert resolve_published_sale(identity.price_ref, metadata).token_allowance == 20
     assert resolve_published_sale("legacy_price", {}) is None
 

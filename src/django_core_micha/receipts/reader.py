@@ -28,7 +28,7 @@ def _managed_workload(user, provider, effort):
     rows = getattr(settings, "DCM_RECEIPTS_AI_POLICY_CATALOGUE", ()) or ()
     try:
         workload = resolve_workload(user, rows=rows, effort=effort,
-            workload="extraction", eligible=lambda _user, row: row.get("driver") in allowed_drivers)
+            eligible=lambda _user, row: row.get("driver") in allowed_drivers)
         if workload.driver not in allowed_drivers:
             raise ReceiptError("provider_unavailable")
         return workload
@@ -92,9 +92,6 @@ def read_receipts(user,content:bytes,*,context=None,extension=None):
             call_options={"provider":provider,"api_key":key,"model":model,"user_id":user.pk}
             if source_id:
                 call_options["source_id"]=source_id
-            if policy_enabled() and workload.row.get("_shared_extraction_default"):
-                call_options["managed_selection"] = workload
-                call_options["receipt_disclosure"] = True
             result=extract_document(req,**call_options)
             payload=require_json_payload(result.raw_text,getattr(result,"raw_response",None))
     except ReceiptError:raise

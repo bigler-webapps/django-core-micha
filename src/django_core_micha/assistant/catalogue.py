@@ -4,8 +4,7 @@ from django.core.checks import Error, register
 from django.core.exceptions import ImproperlyConfigured
 from .availability import availability
 from .hooks import _hook
-from django_core_micha.ai_policy.policy import (PROVIDER_FAMILIES, current_policy,
-    policy_enabled)
+from django_core_micha.ai_policy.policy import PROVIDER_FAMILIES, policy_enabled
 from django_core_micha.ai_policy.resolver import (effective_entry_id, local_rows, source_id,
     source_label, source_available)
 
@@ -17,23 +16,7 @@ def entries():
     return [dict(row) for row in rows]
 
 def effective_entries(user=None):
-    return local_rows(entries(), user, refresh=True, workload="chat")
-
-
-def group_entries(user, *, project, chat=None, refresh=True):
-    """Private rows for the context-aware catalogue integration."""
-    from django_core_micha.ai_policy.group_selection import group_entries as resolve_entries
-    return [row for row in resolve_entries(user, project=project, chat=chat, rows=entries(),
-                                          refresh=refresh) if entry_usable(user, row)]
-
-
-def verify_group_selection(user, *, project, entry, revision, effort=None, chat=None, refresh=True):
-    from django_core_micha.ai_policy.group_selection import resolve_group_selection
-    row = resolve_group_selection(user, project=project, entry=entry, revision=revision,
-                                  effort=effort, chat=chat, rows=entries(), refresh=refresh)
-    if not entry_usable(user, row):
-        raise ValueError("invalid_selection")
-    return row
+    return local_rows(entries(), user)
 
 DEFAULT_LEVELS = {"claude-fable-5-1": "top", "gpt-6-astra": "top", "claude-opus-5-5": "best",
                   "claude-sonnet-5-5": "balanced", "gpt-6.1-sol": "balanced",
@@ -67,17 +50,7 @@ def usable_entries(user):
     return [row for row in effective_entries(user) if entry_usable(user, row)]
 
 def default_entry(user=None):
-    state = current_policy() if policy_enabled() else None
-    if state and state.families:
-        rows = usable_entries(user) if user is not None else effective_entries()
-    else:
-        rows = usable_entries(user) if user is not None else entries()
-    if policy_enabled():
-        if state and state.families:
-            return next((row for row in rows if row.get("provider") == state.default_provider and
-                         row.get("family") == state.default_family), None)
-        return next((row for row in rows if state and row_source_id(row) == state.standard_source_id
-                     and row["model"] == state.standard_model_id), None)
+    rows = usable_entries(user) if user is not None else entries()
     if user is not None and rows:
         from .limit import stored_default_entry
         selected = stored_default_entry()
@@ -100,11 +73,7 @@ def row_source_label(row):
 
 def selection_of(row, effort=None):
     efforts = row.get("efforts") or ["medium"]
-    if row.get("provider") and row.get("family") and current_family_policy():
-        return {"entry": entry_id(row), "provider": row["provider"], "family": row["family"],
-                "effort": effort if effort in efforts else efforts[0]}
     result = {"entry": entry_id(row), "effort": effort if effort in efforts else efforts[0]}
-    from django_core_micha.ai_policy.policy import policy_enabled
     if policy_enabled() and row.get("source_id"):
         result["source_id"] = row["source_id"]
     return result
@@ -126,24 +95,8 @@ def validate(driver, model, effort, user=None, source=None):
     raise ValueError("invalid_selection")
 
 
-def current_family_policy():
-    if not policy_enabled():
-        return False
-    state = current_policy()
-    return bool(state and state.families)
-
-
-def validate_family(provider, family, effort, user=None):
-    rows = usable_entries(user) if user is not None else effective_entries()
-    matches = [row for row in rows if row.get("provider") == provider and row.get("family") == family
-               and (effort is None or effort in (row.get("efforts") or []))]
-    if len(matches) == 1:
-        return matches[0]
-    raise ValueError("invalid_selection")
-
 def _local_source_usable(user, row):
-    from django_core_micha.ai_policy.resolver import source_eligible, source_config
-    from django_core_micha.ai_policy.policy import policy_enabled
+    from django_core_micha.ai_policy.resolver import source_eligible
     if not policy_enabled():
         return True
     return source_eligible(user, row) and _managed_credential(row)

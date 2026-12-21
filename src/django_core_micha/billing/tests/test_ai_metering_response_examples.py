@@ -2,7 +2,8 @@ from datetime import datetime, timezone, timedelta
 
 import pytest
 from django.contrib.auth import get_user_model
-from django_core_micha.billing.fx import FxError, accept_fx_snapshot
+from django_core_micha.billing.fx import FxError
+from django_core_micha.billing.tests.fx_support import seed_fx_snapshot
 from django_core_micha.billing.metering import MeteringError, ai_balance, release_ai_reservation, reserve_ai_cost
 from django_core_micha.billing.metering_prices import UnpricedRoute
 from django_core_micha.billing.metering_settlement import reverse_ai_settlement, settle_ai_reservation
@@ -27,7 +28,7 @@ def test_balance_examples_and_rejections(settings):
                                max_input_tokens=1, max_output_tokens=kwargs.get('max_output_tokens', 1), now=kwargs.get('now', now))
     with pytest.raises(FxError, match='^fx_quote_missing$'):
         reserve('missing', 'usd')
-    accept_fx_snapshot(payload, now=now)
+    seed_fx_snapshot(payload, now=now)
     assert ai_balance(user, now=now) == {'currency': 'CHF', 'token_value_chf': '0.01', 'tokens': 2, 'fractional_carry_chf': '0', 'open_holds_chf': '0', 'spendable_chf': '0.02', 'settled_chf': '0', 'overrun_chf': '0', 'settlements': 0}
     reserve('one')
     assert ai_balance(user, now=now) == {'currency': 'CHF', 'token_value_chf': '0.01', 'tokens': 2, 'fractional_carry_chf': '0', 'open_holds_chf': '0.004', 'spendable_chf': '0.016', 'settled_chf': '0', 'overrun_chf': '0', 'settlements': 0}

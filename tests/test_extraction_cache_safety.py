@@ -39,6 +39,7 @@ def test_extra_body_cannot_bypass_prefix_boundaries(provider, body, upload):
     assert endpoint.calls[0]["extra_body"] == body
 
 
+@pytest.mark.django_db  # the price lookup reads the stored app-config state first; none stored falls back
 @pytest.mark.parametrize("usage,expected", [
     ({"input_tokens": 1000, "output_tokens": 200, "input_tokens_details": {"cached_tokens": 800}}, 3840),
     ({"input_tokens": 200, "output_tokens": 200, "cache_read_input_tokens": 800}, 3840),
@@ -51,6 +52,7 @@ def test_billing_prices_normalized_provider_usage_without_double_counting(usage,
                        cache_write_tokens=normalized.cache_write_tokens, provider_cache_rates=True) == expected
 
 
+@pytest.mark.django_db
 @override_settings(AI_MODEL_PRICES_USD_PER_MILLION={}, AI_MODEL_COST_TABLE_CENTS_PER_1K={
     "custom": {"input": 2, "output": 3, "cache_read": 0.5, "cache_write": 4}})
 def test_billing_fallback_preserves_configured_cache_rates_and_prices_unknown_write():
@@ -72,6 +74,7 @@ def test_long_system_and_unknown_write_price_are_reserved_before_provider(provid
     cache.clear()
 
 
+@pytest.mark.django_db
 @override_settings(AI_MODEL_PRICES_USD_PER_MILLION={"custom": {"input": 2, "output": 3}},
                    AI_MODEL_COST_TABLE_CENTS_PER_1K={"custom": {"input": 2, "output": 3}})
 def test_missing_write_rate_uses_input_rate_for_actual_usage():
@@ -105,14 +108,10 @@ def test_anthropic_modality_content_has_no_cache_directive(mode):
                    DCM_AI_POLICY_ENABLED=True, DCM_AI_POLICY_APP_ID="test-app",
                    DCM_AI_POLICY_ENVIRONMENT="test")
 def test_prefix_provider_usage_reaches_billing_and_budget_settlement(usage, expected_cost, expected_cents):
-    from django_core_micha.ai_policy.policy import apply_policy
     from django_core_micha.billing.models import AICostRecord
     from django_core_micha.extraction.cost_guard import _reservation_buckets, _reservation_key, _today_key
     import time
 
-    apply_policy({"app_id": "test-app", "environment": "test", "revision": 1,
-                  "allowed": {"test-source": ["claude-sonnet-5"]},
-                  "standard": {"source_id": "test-source", "model_id": "claude-sonnet-5"}})
     cache.clear()
     client = _anthropic_client()
     client.messages.response.usage = usage
@@ -166,6 +165,7 @@ def test_prefix_pricing_and_legacy_pricing_on_success_and_error(prefix, failed, 
     cache.clear()
 
 
+@pytest.mark.django_db
 @override_settings(AI_MODEL_PRICES_USD_PER_MILLION={}, AI_MODEL_COST_TABLE_CENTS_PER_1K={
     "custom": {"input": 2, "output": 3, "cache_read": 0.5, "cache_write": 3}})
 def test_shared_price_usage_keeps_legacy_fallback_rates():

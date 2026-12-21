@@ -5,6 +5,7 @@ import pytest
 from django_core_micha.billing.metering_prices import UnpricedRoute, exact_source_amount, pin_tariff, worst_case_source_amount
 
 
+@pytest.mark.django_db  # the price lookup reads the stored app-config state first; none stored falls back to the table
 def test_explicit_tariff_and_stable_version(settings):
     settings.AI_MODEL_PRICES_USD_PER_MILLION = {"model": {"input": "0.25", "output": "2"}}
     with pytest.raises(UnpricedRoute, match="^unpriced_route$"):
@@ -16,6 +17,7 @@ def test_explicit_tariff_and_stable_version(settings):
     assert pin_tariff("model")["tariff_version"] != pinned["tariff_version"]
 
 
+@pytest.mark.django_db
 def test_tier_pricing_and_bounds(settings):
     settings.AI_MODEL_PRICES_USD_PER_MILLION = {"model": {
         "input": "1", "output": "2", "cache_read": "0.1", "cache_write": "3",
@@ -30,6 +32,7 @@ def test_tier_pricing_and_bounds(settings):
             worst_case_source_amount(rates, max_input_tokens=100, max_output_tokens=bad)
 
 
+@pytest.mark.django_db
 def test_worst_case_bounds_a_cheaper_higher_tier(settings):
     settings.AI_MODEL_PRICES_USD_PER_MILLION = {"model": {
         "input": "4", "output": "5", "tiers": [{"above_prompt_tokens": 100, "input": "1", "output": "1"}],
@@ -38,6 +41,7 @@ def test_worst_case_bounds_a_cheaper_higher_tier(settings):
     assert worst_case_source_amount(rates, max_input_tokens=101, max_output_tokens=10) == Decimal("0.000454")
 
 
+@pytest.mark.django_db
 @pytest.mark.parametrize("row", [{"input": "1"}, {"input": "NaN", "output": "2"},
                                   {"input": "1", "output": "2", "currency": "GBP"}])
 def test_invalid_tariff_fails_closed(settings, row):

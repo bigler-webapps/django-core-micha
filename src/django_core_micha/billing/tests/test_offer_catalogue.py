@@ -5,7 +5,8 @@ import yaml
 from django.test import override_settings
 
 from django_core_micha.billing.config import load_billing_config
-from django_core_micha.billing.offer_catalogue import accept_validated_catalogue_snapshot, validate_offer_snapshot
+from django_core_micha.billing.offer_catalogue import validate_offer_snapshot
+from django_core_micha.billing.tests.catalogue_support import seed_published_catalogue
 from django_core_micha.billing.published_prices import price_reference
 from django_core_micha.billing.views import _plans
 
@@ -32,7 +33,7 @@ def test_recurring_team_publication_and_projection(tmp_path):
     from hashlib import sha256
 
     with write_config(tmp_path):
-        snapshot, _ = accept_validated_catalogue_snapshot(app="sample", scope="offers", revision=7,
+        snapshot, _ = seed_published_catalogue(app="sample", scope="offers", revision=7,
                                                           content={"offers": [team_offer()]})
         month, year = load_billing_config().plans
         assert [(p.kind, p.interval, p.seats, p.token_allowance, p.offer_revision) for p in (month, year)] == [
@@ -79,10 +80,10 @@ def write_config(tmp_path, **extra):
 def test_empty_published_catalogue_and_independent_prices(tmp_path):
     with write_config(tmp_path):
         assert load_billing_config().plans == ()
-        accept_validated_catalogue_snapshot(app="sample", scope="offers", revision=7, content={"offers": [offer()]})
+        seed_published_catalogue(app="sample", scope="offers", revision=7, content={"offers": [offer()]})
         package = {"key": "topup", "kind": "token_package", "name": "Tokens", "tax_code": "tx",
                    "tokens": 300, "prices": {"once": {"chf": 550, "eur": 430}}}
-        accept_validated_catalogue_snapshot(app="sample", scope="packages", revision=3, content={"offers": [package]})
+        seed_published_catalogue(app="sample", scope="packages", revision=3, content={"offers": [package]})
         cfg = load_billing_config()
         month, year, topup = cfg.plans
         assert cfg.currency is None
@@ -129,11 +130,11 @@ def test_annual_allowance_required():
 def test_invalid_new_snapshot_leaves_prior_value(tmp_path):
     first = {"offers": [offer()]}
     with write_config(tmp_path):
-        accept_validated_catalogue_snapshot(app="sample", scope="offers", revision=1, content=first)
+        seed_published_catalogue(app="sample", scope="offers", revision=1, content=first)
         invalid = copy.deepcopy(first)
         invalid["offers"][0]["prices"]["year"]["eur"] = 0
         with pytest.raises(ValueError):
-            accept_validated_catalogue_snapshot(app="sample", scope="offers", revision=2, content=invalid)
+            seed_published_catalogue(app="sample", scope="offers", revision=2, content=invalid)
         assert load_billing_config().plans[1].offer_revision == 1
         assert load_billing_config().plans[1].prices["eur"] == 8500
 

@@ -4,7 +4,7 @@ import pytest
 import yaml
 from django.test import RequestFactory
 
-from django_core_micha.billing.offer_catalogue import accept_validated_catalogue_snapshot
+from django_core_micha.billing.tests.catalogue_support import seed_published_catalogue
 from django_core_micha.billing.views import me
 
 pytestmark = pytest.mark.django_db
@@ -30,8 +30,8 @@ def test_published_plans_response_has_explicit_prices_and_monthly_credits(tmp_pa
                    prices={'month': {'chf': 500}})]
     package = {'key': 'tokens', 'kind': 'token_package', 'name': 'Tokens', 'tax_code': 'tx',
                'tokens': 100, 'prices': {'once': {'chf': 500, 'eur': 450}}}
-    accept_validated_catalogue_snapshot(app='sample', scope='offers', revision=7, content={'offers': offers})
-    accept_validated_catalogue_snapshot(app='sample', scope='packages', revision=3, content={'offers': [package]})
+    seed_published_catalogue(app='sample', scope='offers', revision=7, content={'offers': offers})
+    seed_published_catalogue(app='sample', scope='packages', revision=3, content={'offers': [package]})
     user = django_user_model.objects.create_user(username='plans-user')
     rows = plans_for(user)
     month, year = [row for row in rows if row['key'] == 'personal']

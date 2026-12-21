@@ -4,7 +4,7 @@ import pytest
 from django.contrib.auth import get_user_model
 from django.utils import timezone
 
-from django_core_micha.billing.fx import accept_fx_snapshot
+from django_core_micha.billing.tests.fx_support import seed_fx_snapshot
 from django_core_micha.billing.metering import reserve_ai_cost
 from django_core_micha.billing.metering_settlement import settle_ai_reservation, reverse_ai_settlement
 from django_core_micha.billing.models import AIReservation, AISettlement, AISettlementReversal, FxRateSnapshot, TeamPackage
@@ -21,7 +21,7 @@ def test_deleting_owner_cascades_metering_but_keeps_fx(settings, team):
     if team:
         owner = TeamPackage.objects.create(owner=user, plan_key='team', seats=1, starts_at=now,
                                            ends_at=now + timedelta(days=1), stripe_ref='delete-team')
-    snapshot, _ = accept_fx_snapshot({'provider': 'test', 'base': 'USD', 'quote_date': now.date().isoformat(),
+    snapshot, _ = seed_fx_snapshot({'provider': 'test', 'base': 'USD', 'quote_date': now.date().isoformat(),
         'published_at': now.isoformat(), 'effective_at': now.isoformat(), 'rates': {'CHF': '1'}, 'revision': 1}, now=now)
     grant_tokens(owner, 1, reference='grant', purpose='test')
     reserve_ai_cost(owner, reference='hold', purpose='test', model='cost', max_input_tokens=1, max_output_tokens=1)

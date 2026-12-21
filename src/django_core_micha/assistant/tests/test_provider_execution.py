@@ -1185,11 +1185,7 @@ def test_private_turn_persists_execution_results_and_cost_shared_payload_hides_r
     assert saved.cost_usd_micros >= 30_000
     assert used_usd_micros(owner, timezone.now() - timedelta(days=1), timezone.now() + timedelta(days=1)) >= 30_000
     assert AICostRecord.objects.get(reference=str(saved.pk)).cost_usd_micros >= 30_000
-    received = []
-    from django_core_micha.assistant.turns import _invoke_usage_hook
-    with override_settings(DCM_ASSISTANT_USAGE_HOOK=lambda chat, user, turn, usage: received.append(usage)):
-        _invoke_usage_hook(saved.pk)
-    assert received[0]["execution_usd_micros"] == 30_000
+    assert saved.usage["execution_usd_micros"] == 30_000
     assert turn_payload(saved)["execution_results"] == rows
     shared = AssistantChat.objects.create(owner=owner, scope="team")
     shared_turn = AssistantTurn.objects.create(chat=shared, sender=owner, sequence=1, user_text="analyze",

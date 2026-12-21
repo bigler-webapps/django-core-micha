@@ -7,7 +7,7 @@ from django.utils import timezone
 
 from django_core_micha.billing import stripe_service
 from django_core_micha.billing.models import PublishedPriceIdentity, Subscription
-from django_core_micha.billing.offer_catalogue import accept_validated_catalogue_snapshot
+from django_core_micha.billing.tests.catalogue_support import seed_published_catalogue
 from django_core_micha.billing.views import checkout
 from django_core_micha.billing.tests.central_fakes import catalogue, install
 
@@ -29,7 +29,7 @@ def test_old_price_stays_on_subscription_but_new_checkout_needs_latest_revision(
     sub = Subscription.objects.create(user=user, plan_key='personal', status='active', stripe_subscription_id='sub_old',
         stripe_price_id=original.price_ref, current_period_end=timezone.now() + timedelta(days=20))
     offer['prices']['month']['chf'] = 1300
-    accept_validated_catalogue_snapshot(app='sample', scope='offers', revision=2, content={'offers': [offer]})
+    seed_published_catalogue(app='sample', scope='offers', revision=2, content={'offers': [offer]})
     base = {'plan_key': 'personal', 'term': 'month', 'currency': 'chf'}
     assert post(user, {**base, 'offer_revision': 1}) == (400, {'detail': 'stale_offer_revision'})
     assert post(user, base) == (400, {'detail': 'invalid_offer_revision'})
@@ -45,7 +45,7 @@ def test_midterm_plan_interval_and_currency_changes_are_denied(catalogue, django
     _, offer = catalogue
     fake = install(monkeypatch, settings)
     second = dict(offer, key='other', name='Other')
-    accept_validated_catalogue_snapshot(app='sample', scope='offers', revision=2, content={'offers': [offer, second]})
+    seed_published_catalogue(app='sample', scope='offers', revision=2, content={'offers': [offer, second]})
     user = django_user_model.objects.create_user(username='active-customer')
     original = PublishedPriceIdentity.objects.get(catalogue__revision=2, offer_key='personal', term='month', currency='chf')
     Subscription.objects.create(user=user, plan_key='personal', status='active', stripe_subscription_id='sub_active',

@@ -26,9 +26,8 @@ from .hooks import (AfterTurnResult, availability_reason, build_system_prompt,
 from .history import build_history, latest_summary
 from .limits import get_limit
 from .models import AssistantChat, AssistantSummary, AssistantTurn
-from django_core_micha.ai_policy.policy import current_policy, policy_enabled, refresh_policy
-from django_core_micha.ai_policy.resolver import (family_identity_for_route, resolve_workload,
-    source_id as row_source_id)
+from django_core_micha.ai_policy.policy import policy_enabled
+from django_core_micha.ai_policy.resolver import resolve_workload, source_id as row_source_id
 from .operator_route import (OperatorRouteUnavailable, operator_resolution, recheck_operator_turn)
 
 log = logging.getLogger(__name__)
@@ -67,63 +66,27 @@ def _start(chat_id, user_id, message, selection=None):
     return turn
 
 def _select_managed_turn(chat, user):
-    from . import group_chat_selection
-    if group_chat_selection.active() or chat.selected_entry_id:
-        try:
-            return group_chat_selection.resolve(user, chat, chat.selected_entry_id,
-                chat.selected_policy_revision, chat.selected_effort), None
-        except ValueError as exc:
-            raise DriverError("invalid_selection") from exc
     try:
         resolved, grant = operator_resolution(chat, user, effort=chat.selected_effort)
         if resolved is not None:
             return resolved, grant
     except OperatorRouteUnavailable as exc:
         raise DriverError("operator_route_unavailable") from exc
-    state = current_policy()
-    if state and state.families:
-        try:
-            if chat.selected_provider and chat.selected_family:
-                if not any(item["provider"] == chat.selected_provider and item["family"] == chat.selected_family
-                           for item in state.families):
-                    return resolve_workload(user, rows=entries(), workload="chat", refresh=False,
-                                            eligible=entry_usable), None
-                return resolve_workload(user, rows=entries(), provider=chat.selected_provider,
-                    family=chat.selected_family, effort=chat.selected_effort, workload="chat", refresh=False,
-                    eligible=entry_usable), None
-            if chat.selected_model or chat.selected_driver or chat.selected_source_id:
-                return resolve_workload(user, rows=entries(), source=chat.selected_source_id or None,
-                    driver=chat.selected_driver or None, model=chat.selected_model,
-                    effort=chat.selected_effort, workload="chat", refresh=False, eligible=entry_usable), None
-            return resolve_workload(user, rows=entries(), workload="chat", refresh=False, eligible=entry_usable), None
-        except ValueError as exc:
-            raise DriverError("unavailable") from exc
     selector = {"source": chat.selected_source_id or None, "driver": chat.selected_driver or None,
                 "model": chat.selected_model or None}
     if any(selector.values()):
         try:
-            return resolve_workload(user, rows=entries(), effort=chat.selected_effort, refresh=False,
+            return resolve_workload(user, rows=entries(), effort=chat.selected_effort,
                                     eligible=entry_usable, **selector), None
         except ValueError:
             pass
     try:
-        return resolve_workload(user, rows=entries(), refresh=False, eligible=entry_usable), None
+        return resolve_workload(user, rows=entries(), eligible=entry_usable), None
     except ValueError as exc:
         raise DriverError("unavailable") from exc
 
 
 def _recheck_managed_turn(turn, user):
-    from . import group_chat_selection
-    if group_chat_selection.active() or turn.selection_id:
-        try:
-            resolved = group_chat_selection.resolve(user, turn.chat, turn.selection_id,
-                turn.policy_revision, turn.effort)
-            if (resolved.driver, resolved.model, resolved.source_id, resolved.provider, resolved.family) != (
-                    turn.driver, turn.model, turn.source_id, turn.provider, turn.family):
-                raise ValueError("invalid_selection")
-            return resolved
-        except ValueError as exc:
-            raise DriverError("invalid_selection") from exc
     try:
         operator = recheck_operator_turn(turn, user)
         if operator is not None:
@@ -131,22 +94,14 @@ def _recheck_managed_turn(turn, user):
     except OperatorRouteUnavailable as exc:
         raise DriverError("operator_route_unavailable") from exc
     try:
-        if turn.provider and turn.family:
-            return resolve_workload(user, rows=entries(), provider=turn.provider, family=turn.family,
-                                    effort=turn.effort, workload="chat", eligible=entry_usable)
         return resolve_workload(user, rows=entries(), source=turn.source_id, driver=turn.driver,
-                                model=turn.model, effort=turn.effort, workload="chat", eligible=entry_usable)
+                                model=turn.model, effort=turn.effort, eligible=entry_usable)
     except ValueError as exc:
         raise DriverError("unavailable") from exc
 
 
 def _create_turn(chat_id, user_id, message, selection=None):
     reconcile_interrupted()
-    if policy_enabled():
-        try:
-            refresh_policy()
-        except Exception:
-            pass
     try:
         with transaction.atomic():
             chat = AssistantChat.objects.select_for_update().get(pk=chat_id)
@@ -154,16 +109,7 @@ def _create_turn(chat_id, user_id, message, selection=None):
             if not can_view_chat(user, chat): raise AccessLost()
 
             if chat.archived_at: raise DriverError("archived")
-            from . import group_chat_selection
-            if group_chat_selection.active() or chat.selected_entry_id:
-                try:
-                    row, effort = group_chat_selection.choose(user, chat.scope, selection, chat)
-                except ValueError as exc:
-                    raise DriverError("invalid_selection") from exc
-                group_chat_selection.bind(chat, row, effort)
-                chat.save(update_fields=("selected_entry_id", "selected_policy_revision", "selected_provider",
-                    "selected_family", "selected_driver", "selected_model", "selected_source_id", "selected_effort", "updated_at"))
-            elif selection is not None:
+            if selection is not None:
                 raise DriverError("invalid_selection")
             grant = None
             if policy_enabled():
@@ -275,20 +221,7 @@ def _finish(turn_id, text, state, error="", usage=None, trace=None, session_id=N
         chat.save(update_fields=("title", "session_driver", "session_reference", "session_source_id", "session_tokens", "session_prompt_version", "updated_at"))
         return True
 
-def _invoke_usage_hook(turn_id, kind="reply"):
-    """Synchronous hook boundary; the caller dispatches this with sync_to_async."""
-    try:
-        from .hooks import _hook
-        fn = _hook("USAGE_HOOK")
-        if not fn:
-            return
-        turn = AssistantTurn.objects.select_related("chat", "sender").get(pk=turn_id)
-        usage = dict(turn.usage or {})
-        fn(turn.chat, turn.sender or turn.chat.owner, turn, {"kind": kind, **usage})
-    except Exception as exc:
-        log.error("Assistant usage hook failed (%s)", type(exc).__name__)
-
-async def _finish_and_hook(*args, usage_kind="reply", **kwargs):
+async def _finish_and_hook(*args, **kwargs):
     turn_id = args[0] if args else kwargs["turn_id"]
     reported_usage = kwargs.get("usage_reported")
     if reported_usage is None:
@@ -304,25 +237,7 @@ async def _finish_and_hook(*args, usage_kind="reply", **kwargs):
         if await sync_to_async(has_unresolved_call, thread_sensitive=True)():
             reported_usage = False
             kwargs["usage_reported"] = False
-    finished = await sync_to_async(_finish)(*args, **kwargs)
-    if finished and reported_usage and not await sync_to_async(
-            AssistantTurn.objects.filter(pk=turn_id, driver="claude_cli").exclude(selection_id="").exists)():
-        def uses_managed_settlement():
-            from django.apps import apps
-            if not apps.is_installed("django_core_micha.billing") or not policy_enabled():
-                return False
-            return AssistantTurn.objects.filter(pk=turn_id).exclude(source_id="").exists()
-        if not await sync_to_async(uses_managed_settlement, thread_sensitive=True)():
-            await sync_to_async(_invoke_usage_hook, thread_sensitive=True)(turn_id, usage_kind)
-
-def _invoke_summary_hook(chat, user, turn, usage):
-    try:
-        from .hooks import _hook
-        fn = _hook("USAGE_HOOK")
-        if fn:
-            fn(chat, user, turn, {"kind": "summary", **usage})
-    except Exception as exc:
-        log.error("Assistant usage hook failed (%s)", type(exc).__name__)
+    await sync_to_async(_finish)(*args, **kwargs)
 
 async def _summarize_if_needed(chat, user, message, turn=None):
     """Compact older completed turns when measured context crosses the configured limit."""
@@ -366,59 +281,30 @@ async def _summarize_if_needed(chat, user, message, turn=None):
                    "Keep decisions, agreed codes and definitions, open questions, and which material was worked on. Write in the conversation's language. "
                    "Do NOT restate current project state; lookups provide it fresh.")
     prompt = "<<<CONVERSATION DATA>>>\n" + "\n\n".join(transcript).replace("<<<", "<< <").replace(">>>", "> >>") + "\n<<<END CONVERSATION DATA>>>"
-    group_route = None
-    if turn is not None and turn.selection_id:
-        from functools import partial
-        from .group_chat_completion import completion_route, completion_prompt, recheck_completion_route
-        group_route = await sync_to_async(completion_route)(chat, turn, user)
-        if not group_route:
-            return None
-        row = group_route.pop("row")
-        try:
-            prompt = await sync_to_async(completion_prompt)(chat, turn, user, row, prompt, "summary")
-        except Exception:
-            return None
-        group_route["dispatch_check"] = partial(recheck_completion_route, chat, turn, user, dict(group_route))
     entry = f"{chat.selected_source_id or chat.selected_driver}:{chat.selected_model}"
-    family_choice = bool(policy_enabled() and (chat.selected_provider and chat.selected_family))
     operator = None
-    if not group_route and turn is not None and policy_enabled():
+    if turn is not None and policy_enabled():
         try:
             operator = await sync_to_async(recheck_operator_turn)(turn, user)
         except OperatorRouteUnavailable:
             return None
-    if group_route:
-        configured = row
-        family_choice = False
-    elif operator is not None:
+    if operator is not None:
         configured = operator
-        family_choice = True
-    elif family_choice:
-        try:
-            configured = await sync_to_async(resolve_workload)(user, rows=entries(),
-                provider=chat.selected_provider, family=chat.selected_family,
-                effort=chat.selected_effort, workload="completion", eligible=entry_usable)
-        except ValueError:
-            return None
     else:
         configured = await sync_to_async(entry_by_id)(entry)
-    configured_efforts = (configured.row.get("efforts") or []) if family_choice else (configured or {}).get("efforts", [])
+    configured_efforts = (configured.row.get("efforts") or []) if operator is not None else (configured or {}).get("efforts", [])
     effort = "low" if "low" in configured_efforts else (configured_efforts or ["low"])[0]
     summary_reference = f"summary:{chat.pk}:{cutoff}"
     try:
-        call = (group_route if group_route else {"resolved": operator} if operator is not None else
-                {"provider":chat.selected_provider, "family":chat.selected_family} if family_choice else {"entry":entry})
-        if group_route:
-            effort = group_route.pop("effort")
+        call = {"resolved": operator} if operator is not None else {"entry": entry}
         result = await acomplete(user, prompt=prompt, system=system_text, **call, effort=effort,
             purpose="summary", reference=summary_reference)
-        subscription = bool(group_route and row.get("driver") == "claude_cli")
         usage = {key: max(0, int((result.usage or {}).get(key, 0) or 0)) for key in
                  ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")}
         usage_reported = getattr(result, "usage_reported", bool(result.usage))
         usage["reported"] = usage_reported
         cost_usd_micros = 0
-        if usage_reported and not subscription:
+        if usage_reported:
             from django_core_micha.ai_prices import price_usage
             from django.apps import apps
             cost_record = None
@@ -428,15 +314,12 @@ async def _summarize_if_needed(chat, user, message, turn=None):
                     app=getattr(settings, "DCM_BILLING_APP", ""), purpose="summary",
                     reference=summary_reference).first)()
             cost_usd_micros = (cost_record.cost_usd_micros if cost_record and cost_record.cost_usd_micros is not None
-                               else await sync_to_async(price_usage)(configured.model if family_choice else configured["model"],
+                               else await sync_to_async(price_usage)(configured.model if operator is not None else configured["model"],
                                                 **{key: usage[key] for key in ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")}))
         usage["cost_usd_micros"] = cost_usd_micros
         usage["context_tokens"] = usage["input_tokens"] + usage["cache_read_tokens"] + usage["cache_write_tokens"]
-        summary = await sync_to_async(AssistantSummary.objects.create)(chat=chat, up_to_sequence=cutoff,
+        return await sync_to_async(AssistantSummary.objects.create)(chat=chat, up_to_sequence=cutoff,
             text=result.text, usage=usage, cost_usd_micros=usage["cost_usd_micros"])
-        if usage_reported and not subscription:
-            await sync_to_async(_invoke_summary_hook, thread_sensitive=True)(chat, user, turn or old_turns[-1], usage)
-        return summary
     except Exception as exc:
         log.error("Assistant summarisation failed (%s)", type(exc).__name__)
         return None
@@ -803,13 +686,6 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
                 model=turn.model, source_id=turn.source_id, provider=turn.provider, family=turn.family,
                 billing_source=resolved.billing_source)
         kwargs["credential"] = credential
-        from django.apps import apps
-        if not (turn.selection_id and turn.driver == "claude_cli") and apps.is_installed("django_core_micha.billing"):
-            from django_core_micha.billing.services import require_ai_usage_adapter
-            try:
-                await sync_to_async(require_ai_usage_adapter)(getattr(user, "pk", None), turn.source_id, "chat")
-            except ValueError as exc:
-                raise DriverError("accounting_unavailable") from exc
         driver = _make_driver(turn.driver, credential)
         from .execution import prepare_execution
         model_entry = resolved.row if resolved else next((row for row in entries()
@@ -1100,13 +976,8 @@ def turn_payload(turn, chat=None, *, viewer=None):
             from .protected_delivery import display_text
             result["assistant_text"] = display_text(turn, viewer, chat)
     if policy_enabled():
-        provider, family = turn.provider, turn.family
-        if not provider or not family:
-            identity = family_identity_for_route(turn.source_id, turn.model, turn.driver)
-            if identity:
-                provider, family = identity
-        if provider and family:
-            result.update({"provider":provider,"family":family})
+        if turn.provider and turn.family:
+            result.update({"provider":turn.provider,"family":turn.family})
     else:
         result.update({"driver":turn.driver,"model":turn.model,"source_id":turn.source_id or None,
                        "billing_source":turn.billing_source})

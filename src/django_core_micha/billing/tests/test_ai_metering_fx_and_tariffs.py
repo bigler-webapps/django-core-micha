@@ -4,7 +4,8 @@ import pytest
 from django.contrib.auth import get_user_model
 from django.utils import timezone
 
-from django_core_micha.billing.fx import FxError, accept_fx_snapshot
+from django_core_micha.billing.fx import FxError
+from django_core_micha.billing.tests.fx_support import seed_fx_snapshot
 from django_core_micha.billing.metering import reserve_ai_cost
 from django_core_micha.billing.metering_settlement import settle_ai_reservation, reverse_ai_settlement
 from django_core_micha.billing.services import grant_tokens
@@ -13,7 +14,7 @@ pytestmark = pytest.mark.django_db
 
 
 def snapshot(now, revision, chf):
-    return accept_fx_snapshot({"provider": "test", "base": "USD", "quote_date": now.date().isoformat(),
+    return seed_fx_snapshot({"provider": "test", "base": "USD", "quote_date": now.date().isoformat(),
         "published_at": now.isoformat(), "effective_at": now.isoformat(), "revision": revision,
         "rates": {"CHF": chf, "EUR": "0.75"}}, now=now)[0]
 

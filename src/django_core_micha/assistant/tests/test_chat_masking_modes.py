@@ -16,61 +16,8 @@ from django_core_micha.assistant.masking_modes import MaskingCapability, Workloa
 from django_core_micha.assistant.tests.test_chat_field_selection import PRIVATE, selected  # noqa: F401
 from django_core_micha.assistant.tests.test_protected_input import chat_setup, emit, protected_setup  # noqa: F401
 from django_core_micha.assistant.tests.test_protected_provider_disclosure import CapturingProvider
-from django_core_micha.assistant.tests.test_chat_selection_boundaries import group_chat, _public_choices, _choice
 
 pytestmark = pytest.mark.django_db
-
-
-@pytest.mark.parametrize("contract", [None, "legacy", "field_selection", "modes"])
-@pytest.mark.parametrize("protected", [False, True])
-def test_managed_standard_contract_dispatch(group_chat, settings, contract, protected):
-    f = group_chat
-    if contract is None:
-        del settings.DCM_ASSISTANT_MASKING_CONTRACT
-    else:
-        settings.DCM_ASSISTANT_MASKING_CONTRACT = contract
-    if contract in (None, "legacy"):
-        settings.DCM_ASSISTANT_PROTECTED_CATEGORIES = {"test-source": ProtectedCategory("baseline", {})}
-    settings.DCM_ASSISTANT_PROTECTED_INPUT = (spec("birth_date" if contract in ("field_selection", "modes") else None)
-                                               if protected else lambda *_: None)
-    paid = next(row for row in _public_choices(f) if row["route_label"] == "Anthropic API")
-    row = async_to_sync(turns.run_turn)(f.chat, f.user, PRIVATE, emit, selection=_choice(paid))
-    assert row.selection_id == paid["id"]
-    assert len(f.client.requests) == 1
-    if protected and contract in ("field_selection", "modes"):
-        assert PRIVATE not in sent(f.client)
-
-
-def test_managed_context_refuses_contract_downgrade_and_support_loss(group_chat, settings, monkeypatch):
-    f = group_chat
-    f.state.access["operator"]["masking"]["api"]["mode"] = "context"
-    use_modes(settings, "context")
-    settings.DCM_ASSISTANT_PROTECTED_INPUT = spec()
-    paid = next(row for row in _public_choices(f) if row["route_label"] == "Anthropic API")
-    settings.DCM_ASSISTANT_MASKING_CONTRACT = "field_selection"
-    assert _public_choices(f) == []
-    with pytest.raises(DriverError):
-        async_to_sync(turns.run_turn)(f.chat, f.user, PRIVATE, emit, selection=_choice(paid))
-    assert f.client.requests == []
-    use_modes(settings, "context")
-    def revoke(*args, **kwargs):
-        use_modes(settings, "context", ready=False)
-        return None
-    monkeypatch.setattr(turns, "build_turn_context", revoke)
-    with pytest.raises(DriverError):
-        async_to_sync(turns.run_turn)(f.chat, f.user, PRIVATE, emit, selection=_choice(paid))
-    assert f.client.requests == []
-
-
-def test_managed_profile_revoked_before_protected_dispatch(group_chat, settings, monkeypatch):
-    f = group_chat
-    settings.DCM_ASSISTANT_MASKING_CONTRACT = "field_selection"
-    settings.DCM_ASSISTANT_PROTECTED_INPUT = spec("birth_date")
-    paid = next(row for row in _public_choices(f) if row["route_label"] == "Anthropic API")
-    monkeypatch.setattr(disclosure, "_profile", lambda *_: (_ for _ in ()).throw(ValueError()))
-    with pytest.raises(DriverError, match="protected_content_unavailable"):
-        async_to_sync(turns.run_turn)(f.chat, f.user, PRIVATE, emit, selection=_choice(paid))
-    assert f.client.requests == []
 
 
 def use_modes(settings, mode="standard", *, ready=True, reviewed=True, workload="chat"):
