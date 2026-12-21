@@ -92,7 +92,7 @@ def test_projection_and_existing_schema_change_require_new_consent(mcp_setup, se
     tool = mcp_request(issued['token'], 'tools/list').json()['result']['tools'][0]
     assert (tool['title'], tool['description'], tool['inputSchema']) == ('Read Record', 'Reads app records', {'type': 'object'})
     settings.DCM_ASSISTANT_TOOL_REGISTRY = [
-        ToolSpec(t.name, t.label, t.description, {'type': 'object', 'properties': {'new': {'type': 'string'}}}, t.handler)
+        ToolSpec(t.name, t.label, t.description, {'type': 'object', 'properties': {'new': {'type': 'string'}}}, t.handler, effect=t.effect)
         if t.name == 'read_record' else t for t in settings.DCM_ASSISTANT_TOOL_REGISTRY
     ]
     assert mcp_request(issued['token'], 'tools/list').json()['result']['tools'] == []
@@ -110,7 +110,7 @@ def test_partial_group_revocation_during_execution_is_refused(mcp_setup, setting
         MCPConnection.objects.filter(pk=issued['connection'].pk).update(group_ids=['records'])
         return 'should not escape', []
     settings.DCM_ASSISTANT_TOOL_REGISTRY = [
-        ToolSpec(t.name, t.label, t.description, t.input_schema, revoke_group if t.name == 'read_record' else t.handler)
+        ToolSpec(t.name, t.label, t.description, t.input_schema, revoke_group if t.name == 'read_record' else t.handler, effect=t.effect)
         for t in settings.DCM_ASSISTANT_TOOL_REGISTRY
     ]
     response = mcp_request(issued['token'], 'tools/call', {'name': 'read_record', 'arguments': {'group_id': 'restricted'}})

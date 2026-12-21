@@ -163,6 +163,13 @@ async def invoke_tool(tool, user, chat, arguments, trust_class, *, disclosure=No
                 chat.allowed_objects = objects
             elif hasattr(chat, "allowed_objects"):
                 del chat.allowed_objects
+        elif getattr(tool, "effect", None) == "propose":
+            # No grant exists here, so nothing can hold the `propose` effect.
+            raise DriverError("access_lost")
+        if getattr(tool, "effect", None) == "propose":
+            from ..proposal_arguments import PLACEHOLDER_REFUSED, contains_placeholder
+            if contains_placeholder(arguments):
+                raise DriverError(PLACEHOLDER_REFUSED)
         if inspect.iscoroutinefunction(handler):
             result = await handler(user, chat, arguments, trust_class)
         else:

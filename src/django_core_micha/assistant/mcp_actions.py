@@ -13,6 +13,7 @@ from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.utils import timezone
 
+from .hooks import EFFECT_PROPOSE, registered_tools
 from .models import MCPAccessToken, MCPAuthorizationCode, MCPConnection, MCPRefreshToken
 from .mcp_oauth import (
     ACCESS_TOKEN_TTL,
@@ -37,6 +38,7 @@ class MCPActionContext:
     owner: object
     group_grants: list
     allowed_objects: dict = field(default_factory=dict)
+    effect_grants: list = field(default_factory=lambda: ["read"])
     grant_revision: int = 0
     archived_at: object = None
 
@@ -89,12 +91,13 @@ def _scope_is_eligible(user, project_id):
         return False
 
 
-def _action_context(user, project_id, connection_id=None, group_ids=None, object_selection=None):
+def _action_context(user, project_id, connection_id=None, group_ids=None, object_selection=None, effects=None):
     context = MCPActionContext(
         pk=connection_id,
         scope=project_id,
         owner=user,
         group_grants=list(group_ids or []),
+        effect_grants=sorted(effects) if effects is not None else ["read"],
     )
     if object_selection is not None:
         from .group_grants import catalogue_with_scopes, effective_objects
@@ -104,7 +107,7 @@ def _action_context(user, project_id, connection_id=None, group_ids=None, object
                 raise ValueError
             groups, scopes = result
             active = {g.get("object_scope") for g in groups
-                      if g["kind"] == "read" and g["id"] in context.group_grants
+                      if g["id"] in context.group_grants
                       and any(m["available"] for m in g["members"])}
             context.allowed_objects = {
                 key: value if key in active else frozenset()
@@ -115,9 +118,9 @@ def _action_context(user, project_id, connection_id=None, group_ids=None, object
     return context
 
 
-def group_catalogue(user, project_id, connection_id=None, group_ids=None):
+def group_catalogue(user, project_id, connection_id=None, group_ids=None, effects=None):
     from .group_grants import catalogue
-    context = _action_context(user, project_id, connection_id, group_ids)
+    context = _action_context(user, project_id, connection_id, group_ids, effects=effects)
     try:
         groups = catalogue(context, user)
     except Exception:
@@ -140,17 +143,20 @@ def catalogue_scopes(user, project_id):
 
 def display_object_scopes(user, project_id):
     _, groups, _ = action_catalogue(user, project_id)
-    referenced = {group.get("object_scope") for group in groups
-                  if group["kind"] == "read"}
+    referenced = {group.get("object_scope") for group in groups}
     return [scope for scope in catalogue_scopes(user, project_id) if scope["id"] in referenced]
+
+
+def proposals_offered(user, project_id):
+    """Whether the project offers any `propose` tool over MCP, for the consent page."""
+    _, _, actions = action_catalogue(user, project_id)
+    return any(item["tool"].effect == EFFECT_PROPOSE for item in actions.values())
 
 
 def display_groups(user, project_id):
     _, groups, actions = action_catalogue(user, project_id)
     result = []
     for group in groups:
-        if group["kind"] != "read":
-            continue
         members = [
             {"id": member["id"], "label": member["label"], "available": True}
             for member in group["members"] if member["available"] and any(
@@ -158,22 +164,12 @@ def display_groups(user, project_id):
                 for name in member["tools"]
             )
         ]
-        # Empty read groups remain selectable under consent_snapshot's contract.
-        entry = {"id": group["id"], "label": group["label"],
-                 "kind": "read", "members": members}
+        # Empty groups remain selectable under consent_snapshot's contract.
+        entry = {"id": group["id"], "label": group["label"], "members": members}
         if "object_scope" in group:
             entry["object_scope"] = group["object_scope"]
         result.append(entry)
     return result
-
-def _registered_tools(context):
-    from .hooks import _hook, _validate_tool_registry, tool_registry
-    callback = _hook("TOOLS_FOR_CHAT")
-    tools = callback(context) if callback else None
-    if tools is None:
-        return tool_registry() if callback is None or not context.scope else []
-    return _validate_tool_registry(tools)
-
 
 def _mcp_action_allowlist():
     from .mcp_oauth import _TOOL_NAME
@@ -187,38 +183,38 @@ def _mcp_action_allowlist():
 
 
 def _schema_hash(tool):
+    payload = {"name": tool.name, "label": tool.label,
+               "description": tool.description, "input_schema": tool.input_schema}
+    if tool.effect != "read":
+        # A read tool keeps its pre-effect hash, so existing read-only consents stay valid.
+        payload["effect"] = tool.effect
     try:
-        canonical = json.dumps({"name": tool.name, "label": tool.label,
-            "description": tool.description, "input_schema": tool.input_schema},
+        canonical = json.dumps(payload,
             ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
     except (TypeError, ValueError):
         raise MCPError("catalogue_unavailable") from None
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
-def action_catalogue(user, project_id, connection_id=None, group_ids=None):
+def action_catalogue(user, project_id, connection_id=None, group_ids=None, effects=None):
+    """Actions the project offers over MCP; `effects` limits them to the granted effects (None: all)."""
     from .group_grants import validate_catalogue
-    context, raw_groups = group_catalogue(user, project_id, connection_id, group_ids)
+    context, raw_groups = group_catalogue(user, project_id, connection_id, group_ids, effects)
     try:
         groups = validate_catalogue(raw_groups)
-        tools = _registered_tools(context)
+        tools = registered_tools(context)
         allowed_names = _mcp_action_allowlist()
-        read_members, write_names = {}, set()
+        members_of = {}
         for group in groups:
-            destination = read_members if group["kind"] == "read" else None
             for member in group["members"]:
-                if destination is None:
-                    # A tool classified as a write action never enters the MCP surface,
-                    # even when this user's write group is currently unavailable.
-                    write_names.update(member["tools"])
-                elif member["available"]:
+                if member["available"]:
                     for name in member["tools"]:
-                        read_members.setdefault(name, set()).add(group["id"])
+                        members_of.setdefault(name, set()).add(group["id"])
         result = {}
         for tool in tools:
-            if tool.name not in allowed_names or tool.name in write_names:
+            if tool.name not in allowed_names or (effects is not None and tool.effect not in effects):
                 continue
-            group_ids_for_tool = sorted(read_members.get(tool.name, set()))
+            group_ids_for_tool = sorted(members_of.get(tool.name, set()))
             if group_ids_for_tool:
                 result[tool.name] = {
                     "tool": tool,
@@ -232,16 +228,25 @@ def action_catalogue(user, project_id, connection_id=None, group_ids=None):
         raise MCPError("catalogue_unavailable") from None
 
 
-def consent_snapshot(user, project_id, requested_group_ids):
+def consent_effects(raw):
+    """Effects named with a consent; anything invalid or empty is refused."""
+    from .group_grants import normalize_effects
+    try:
+        return normalize_effects(raw)
+    except ValueError:
+        raise MCPError("invalid_request") from None
+
+
+def consent_snapshot(user, project_id, requested_group_ids, effects):
     if not _scope_is_eligible(user, project_id):
         raise MCPError("invalid_request")
     if (not isinstance(requested_group_ids, list) or len(requested_group_ids) > 100
             or any(not isinstance(item, str) for item in requested_group_ids)
             or len(set(requested_group_ids)) != len(requested_group_ids)):
         raise MCPError("invalid_request")
-    _, groups, actions = action_catalogue(user, project_id, group_ids=requested_group_ids)
-    readable = {group["id"] for group in groups if group["kind"] == "read"}
-    if not set(requested_group_ids) <= readable:
+    _, groups, actions = action_catalogue(user, project_id, group_ids=requested_group_ids,
+                                          effects=frozenset(effects))
+    if not set(requested_group_ids) <= {group["id"] for group in groups}:
         raise MCPError("invalid_request")
     selected = sorted(requested_group_ids)
     snapshots = {}
@@ -256,8 +261,7 @@ def consent_object_selection(user, project_id, selected_group_ids, raw):
     from .group_grants import normalize_object_selection
     _, groups, _ = action_catalogue(user, project_id, group_ids=selected_group_ids)
     selected = set(selected_group_ids)
-    referenced = {group.get("object_scope") for group in groups
-                  if group["kind"] == "read" and group["id"] in selected}
+    referenced = {group.get("object_scope") for group in groups if group["id"] in selected}
     all_scopes = catalogue_scopes(user, project_id)
     scopes = [scope for scope in all_scopes if scope["id"] in referenced]
     try:
@@ -316,12 +320,14 @@ def validate_access_token(raw_token):
         raise MCPError("invalid_token") from None
 
 
-def issue_authorization_code(user, client_id, redirect_uri, challenge, project_id, group_ids, object_selection=None):
+def issue_authorization_code(user, client_id, redirect_uri, challenge, project_id, group_ids,
+                             object_selection=None, effects=("read",)):
     config = configuration()
     client = config["clients"].get(client_id)
     if client is None or not redirect_allowed(client, redirect_uri) or not _CODE_CHALLENGE.fullmatch(challenge or ""):
         raise MCPError("invalid_request")
-    selected, actions = consent_snapshot(user, project_id, group_ids)
+    granted_effects = consent_effects(effects)
+    selected, actions = consent_snapshot(user, project_id, group_ids, granted_effects)
     selection = consent_object_selection(user, project_id, selected, object_selection)
     raw_code = secrets.token_urlsafe(32)
     with transaction.atomic():
@@ -332,6 +338,7 @@ def issue_authorization_code(user, client_id, redirect_uri, challenge, project_i
             client_id=client_id,
             project_id=project_id,
             group_ids=selected,
+            effects=granted_effects,
             object_grants=selection,
             actions=actions,
         )
@@ -416,12 +423,14 @@ def refresh_access_token(*, raw_token, client_id, resource):
 
 
 def _current_action(connection, user, name):
+    from .group_grants import stored_effects
     consented = connection.actions.get(name) if isinstance(connection.actions, dict) else None
     if (not isinstance(consented, dict) or not isinstance(consented.get("group_ids"), list)
             or not isinstance(consented.get("schema_hash"), str)):
         return None
     _, groups, actions = action_catalogue(
-        user, connection.project_id, connection.pk, connection.group_ids
+        user, connection.project_id, connection.pk, connection.group_ids,
+        effects=stored_effects(connection.effects),
     )
     current = actions.get(name)
     if current is None or current["schema_hash"] != consented["schema_hash"]:

@@ -141,9 +141,11 @@ async def invoke_mcp_action(connection_id, user_id, name, arguments):
         if action is None:
             raise MCPError("action_unavailable")
         safe_arguments = _validate_arguments(arguments, connection.project_id, action["group_ids"])
+        from .group_grants import stored_effects
         context = await sync_to_async(_action_context)(
             user, connection.project_id, connection.pk, connection.group_ids,
             connection.object_grants if connection.object_grants is not None else {},
+            stored_effects(connection.effects),
         )
         from .masking_contract import MODES, masking_contract
         if masking_contract() == MODES:

@@ -16,7 +16,7 @@ pytestmark = pytest.mark.django_db
 
 @pytest.fixture
 def catalogue():
-    return {"groups": [{"id": "g", "label": "Group", "kind": "read", "object_scope": "s",
+    return {"groups": [{"id": "g", "label": "Group", "object_scope": "s",
                          "members": [{"id": "m", "label": "Member", "available": True,
                                       "tools": ["tool"], "selectors": ["selector"]}]}],
             "object_scopes": [{"id": "s", "label": "Scope", "objects": [
@@ -53,7 +53,8 @@ def test_catalogue_validation(catalogue):
     bad = deepcopy(catalogue); bad["object_scopes"][0]["objects"][0]["id"] = "invalid id"; cases.append(bad)
     bad = deepcopy(catalogue); bad["groups"][0]["object_scope"] = "unknown"; cases.append(bad)
     bad = deepcopy(catalogue); bad["object_scopes"][0]["objects"].append(bad["object_scopes"][0]["objects"][0]); cases.append(bad)
-    bad = deepcopy(catalogue); bad["groups"][0]["kind"] = "write"; bad["groups"][0]["members"][0]["confirmation"] = "direct"; cases.append(bad)
+    bad = deepcopy(catalogue); bad["groups"][0]["kind"] = "write"; cases.append(bad)
+    bad = deepcopy(catalogue); bad["groups"][0]["members"][0]["confirmation"] = "direct"; cases.append(bad)
     for value in cases:
         with pytest.raises(ValueError, match="invalid_group_catalogue"):
             group_grants.validate_catalogue_with_scopes(value)
@@ -106,7 +107,7 @@ def test_context_and_tool_receive_objects(chat, catalogue):
     def handler(user, chat, arguments, trust_class):
         observed.append(chat.allowed_objects)
         return "ok", []
-    tool = hooks.ToolSpec("tool", "Tool", "Tool", {}, handler)
+    tool = hooks.ToolSpec("tool", "Tool", "Tool", {}, handler, effect="read")
     with override_settings(DCM_ASSISTANT_GROUP_CATALOGUE=lambda *_: catalogue,
                            DCM_ASSISTANT_TURN_CONTEXT=context, DCM_ASSISTANT_TOOL_REGISTRY=[tool]):
         assert call(chat, "put", payload(0, {"s": ["a"]})).status_code == 200
@@ -115,6 +116,21 @@ def test_context_and_tool_receive_objects(chat, catalogue):
         assert observed == [{"s": frozenset({"a"})}]
         with override_settings(DCM_ASSISTANT_TURN_CONTEXT=lambda *args, allowed_selectors: "unsafe"):
             assert hooks.build_turn_context(chat, chat.owner, "", None) is None
+
+
+def test_propose_tool_in_a_scoped_group_receives_the_chat_objects(chat, catalogue):
+    observed = []
+    def handler(user, chat, arguments, trust_class):
+        observed.append(chat.allowed_objects)
+        return "ok", []
+    tool = hooks.ToolSpec("tool", "Tool", "Tool", {}, handler, effect="propose")
+    with override_settings(DCM_ASSISTANT_GROUP_CATALOGUE=lambda *_: catalogue,
+                           DCM_ASSISTANT_TOOL_REGISTRY=[tool]):
+        saved = call(chat, "put", {**payload(0, {"s": ["a"]}), "effects": ["read", "propose"]})
+        assert saved.status_code == 200
+        async_to_sync(invoke_tool)(tool, chat.owner, chat, {}, "trusted")
+        assert observed == [{"s": frozenset({"a"})}]
+        assert chat.allowed_objects == {"s": frozenset({"a"})}
 
 
 def test_catalogue_scope_boundaries_and_optional_key(catalogue):

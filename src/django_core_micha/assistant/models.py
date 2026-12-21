@@ -2,6 +2,12 @@ import uuid
 from django.conf import settings
 from django.db import models
 
+
+def default_effects():
+    """Grants made before effects existed, and grants that name none, hold `read` only."""
+    return ["read"]
+
+
 class AssistantChat(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="dcm_assistant_chats")
@@ -11,6 +17,7 @@ class AssistantChat(models.Model):
     archived_at = models.DateTimeField(null=True, blank=True)
     group_grants = models.JSONField(null=True, blank=True, default=None)
     object_grants = models.JSONField(null=True, blank=True, default=None)
+    effect_grants = models.JSONField(default=default_effects)
     grant_revision = models.PositiveBigIntegerField(default=0)
     selected_driver = models.CharField(max_length=32, blank=True, default="")
     selected_model = models.CharField(max_length=128, blank=True, default="")
@@ -97,6 +104,7 @@ class MCPConnection(models.Model):
     client_id = models.CharField(max_length=128)
     project_id = models.CharField(max_length=255)
     group_ids = models.JSONField(default=list)
+    effects = models.JSONField(default=default_effects)
     actions = models.JSONField(default=dict)
     object_grants = models.JSONField(default=dict)
     created_at = models.DateTimeField(auto_now_add=True)

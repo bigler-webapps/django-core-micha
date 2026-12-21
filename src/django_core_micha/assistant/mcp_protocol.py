@@ -1,4 +1,4 @@
-"""Bounded JSON-RPC Streamable HTTP surface for app-owned read actions."""
+"""Bounded JSON-RPC Streamable HTTP surface for app-owned read and propose actions."""
 
 import json
 import logging
@@ -12,8 +12,10 @@ from rest_framework.response import Response
 from .drivers.base import DriverError
 from .mcp_auth import MCPBearerAuthentication
 from .mcp_actions import available_actions
+from .hooks import EFFECT_READ
 from .mcp_oauth import MAX_TOOL_ARGUMENT_BYTES, MCPError
 from .mcp_service import invoke_mcp_action
+from .proposal_arguments import PLACEHOLDER_REFUSED
 from .mcp_views import MCPBaseView
 
 
@@ -63,7 +65,7 @@ def _tool_projection(tool):
         "title": tool.label,
         "description": tool.description,
         "inputSchema": schema,
-        "annotations": {"readOnlyHint": True, "destructiveHint": False},
+        "annotations": {"readOnlyHint": tool.effect == EFFECT_READ, "destructiveHint": False},
     }
 
 
@@ -165,7 +167,19 @@ class MCPTransportView(MCPBaseView):
                     "structuredContent": {"result": _safe_result_text(text), "citations": citations},
                     "isError": False,
                 }
-            except (MCPError, DriverError):
+            except DriverError as exc:
+                if exc.code == PLACEHOLDER_REFUSED:
+                    # A stable code, so the client can repair the arguments instead of retrying blindly.
+                    return {
+                        "content": [{"type": "text", "text": PLACEHOLDER_REFUSED}],
+                        "structuredContent": {"error": PLACEHOLDER_REFUSED},
+                        "isError": True,
+                    }
+                return {
+                    "content": [{"type": "text", "text": "Action unavailable."}],
+                    "isError": True,
+                }
+            except MCPError:
                 return {
                     "content": [{"type": "text", "text": "Action unavailable."}],
                     "isError": True,

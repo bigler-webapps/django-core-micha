@@ -77,7 +77,7 @@ def test_malformed_or_conflicting_exclusions_are_rejected_by_the_registry(settin
     from django_core_micha.assistant.hooks import ToolSpec, _validate_tool_registry
     _modes(settings, "context")
     selection = FieldSelection("people", content={("note",): "free_text"}, exclude_content=exclusions)
-    tool = ToolSpec("read", "Read", "Read", {"type": "object"}, lambda *_: None, masking=(selection,))
+    tool = ToolSpec("read", "Read", "Read", {"type": "object"}, lambda *_: None, masking=(selection,), effect="read")
     with pytest.raises(ValueError, match="invalid_tool_registry"):
         _validate_tool_registry([tool])
 

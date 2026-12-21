@@ -3,10 +3,37 @@ import hashlib
 import json
 import re
 from django.db import transaction
-from .hooks import _hook
+from .hooks import EFFECT_PROPOSE, EFFECT_READ, EFFECTS, _hook, registered_tools
 
 _ID = re.compile(r"[A-Za-z0-9_-]{1,64}\Z")
-_POLICIES = {"direct", "confirmation_required"}
+
+
+def normalize_effects(raw):
+    """Validate a requested grant of effects: a non-empty, duplicate-free subset of the known effects."""
+    if (not isinstance(raw, (list, tuple)) or not raw or len(raw) > len(EFFECTS)
+            or any(not isinstance(item, str) or item not in EFFECTS for item in raw)
+            or len(set(raw)) != len(raw)):
+        raise ValueError("invalid_effects")
+    return [effect for effect in EFFECTS if effect in raw]
+
+
+def stored_effects(raw):
+    """The effects a stored grant holds; anything unreadable holds `read` only, never more."""
+    try:
+        return frozenset(normalize_effects(raw))
+    except ValueError:
+        return frozenset({EFFECT_READ})
+
+
+def chat_effects(chat):
+    return stored_effects(getattr(chat, "effect_grants", None))
+
+
+def offers_proposals(groups, tools):
+    """True when an available member of the catalogue lists a registered `propose` tool."""
+    proposing = {tool.name for tool in tools if tool.effect == EFFECT_PROPOSE}
+    return any(name in proposing for group in groups for member in group["members"]
+               if member["available"] for name in member["tools"])
 
 def catalogue(chat, user):
     result = catalogue_with_scopes(chat, user)
@@ -48,7 +75,7 @@ def validate_catalogue_with_scopes(raw):
         result.append({"id": sid, "label": scope["label"], "objects": projected})
     validated = validate_catalogue(groups)
     for group in validated:
-        if "object_scope" in group and (group["kind"] != "read" or group["object_scope"] not in ids):
+        if "object_scope" in group and group["object_scope"] not in ids:
             raise ValueError("invalid_group_catalogue")
     return validated, result
 
@@ -60,9 +87,10 @@ def validate_catalogue(groups):
     for group in groups:
         if not isinstance(group, dict):
             raise ValueError("invalid_group_catalogue")
-        gid, kind, members = group.get("id"), group.get("kind"), group.get("members")
+        gid, members = group.get("id"), group.get("members")
+        # Groups are functional areas only; the retired `kind` field is refused, not ignored.
         if (not isinstance(gid, str) or not _ID.fullmatch(gid) or gid in group_ids
-                or kind not in {"read", "write"} or not isinstance(group.get("label"), str)
+                or "kind" in group or not isinstance(group.get("label"), str)
                 or not isinstance(members, list) or len(members) > 100):
             raise ValueError("invalid_group_catalogue")
         group_ids.add(gid)
@@ -72,12 +100,10 @@ def validate_catalogue(groups):
                 raise ValueError("invalid_group_catalogue")
             mid = member.get("id")
             available = member.get("available")
-            policy = member.get("confirmation")
             tools, selectors = member.get("tools", []), member.get("selectors", [])
             if (not isinstance(mid, str) or not _ID.fullmatch(mid) or mid in member_ids
                     or not isinstance(member.get("label"), str) or type(available) is not bool
-                    or (kind == "write" and policy not in _POLICIES)
-                    or (kind == "read" and policy is not None)
+                    or "confirmation" in member
                     or any(not isinstance(items, list) or len(items) > 100 or
                            any(not isinstance(item, str) or not _ID.fullmatch(item) for item in items)
                            for items in (tools, selectors))
@@ -86,25 +112,32 @@ def validate_catalogue(groups):
             member_ids.add(mid)
             projected.append({"id": mid, "label": member["label"], "available": available,
                               "unavailable_reason": member.get("unavailable_reason") if not available else None,
-                              "confirmation": policy, "tools": tools, "selectors": selectors})
-        entry = {"id": gid, "label": group["label"], "kind": kind, "members": projected}
+                              "tools": tools, "selectors": selectors})
+        entry = {"id": gid, "label": group["label"], "members": projected}
         if "object_scope" in group:
             scope_id = group["object_scope"]
-            if not isinstance(scope_id, str) or not _ID.fullmatch(scope_id) or kind != "read":
+            if not isinstance(scope_id, str) or not _ID.fullmatch(scope_id):
                 raise ValueError("invalid_group_catalogue")
             entry["object_scope"] = scope_id
         result.append(entry)
     return result
 
 
-def catalogue_revision(groups):
-    security = sorted((g["id"], g["kind"], sorted((m["id"], m["available"], m["confirmation"] or "", sorted(m["tools"]), sorted(m["selectors"])) for m in g["members"])) + ((g["object_scope"],) if "object_scope" in g else ()) for g in groups)
+def catalogue_revision(groups, effects=None):
+    """Digest of everything a grant depends on; `effects` maps tool names to their declared effect."""
+    effects = effects or {}
+    security = sorted((g["id"], sorted((m["id"], m["available"], sorted((t, effects.get(t, "")) for t in m["tools"]), sorted(m["selectors"])) for m in g["members"])) + ((g["object_scope"],) if "object_scope" in g else ()) for g in groups)
     return hashlib.sha256(json.dumps(security, separators=(",", ":")).encode()).hexdigest()
+
+
+def tool_effects(tools):
+    return {tool.name: tool.effect for tool in tools}
 
 
 def enabled_ids(chat, groups):
     if chat.group_grants is None:
-        return {g["id"] for g in groups if g["kind"] == "read"}
+        # An unsaved chat has every group granted; the effects (default `read`) still limit what runs.
+        return {g["id"] for g in groups}
     return set(chat.group_grants) if isinstance(chat.group_grants, list) else set()
 
 
@@ -159,8 +192,11 @@ def _chat_object_grants(chat, scopes):
 def projection(chat, groups, scopes=()):
     enabled = enabled_ids(chat, groups)
     effective = effective_ids(chat, groups)
+    tools = registered_tools(chat)
     result = {"supported": True, "grant_revision": str(chat.grant_revision),
-            "catalogue_revision": catalogue_revision(groups),
+            "catalogue_revision": catalogue_revision(groups, tool_effects(tools)),
+            "effects": normalize_effects(sorted(chat_effects(chat))),
+            "offers_proposals": offers_proposals(groups, tools),
             "groups": [{**g, "enabled": g["id"] in enabled,
                         "editable": any(m["available"] for m in g["members"]),
                         "members": [{**{k: v for k, v in m.items() if k not in {"tools", "selectors"}},
@@ -170,14 +206,16 @@ def projection(chat, groups, scopes=()):
     return result
 
 
-def save_selection(chat, groups, selected, reauthorize=(), object_selection=None, scopes=()):
+def save_selection(chat, groups, selected, effects=(EFFECT_READ,), object_selection=None, scopes=()):
     # Unknown IDs are dropped, so a later-added group is never pre-enabled by a stale or forged selection.
     known = {group["id"] for group in groups}
+    granted_effects = normalize_effects(effects)
     if scopes:
         chat.object_grants = normalize_object_selection({} if object_selection is None else object_selection, scopes)
+    chat.effect_grants = granted_effects
     chat.group_grants = [gid for gid in selected if gid in known]
     chat.grant_revision += 1
-    fields = ["group_grants", "grant_revision"]
+    fields = ["group_grants", "effect_grants", "grant_revision"]
     if scopes:
         fields.append("object_grants")
     chat.save(update_fields=fields)
@@ -204,7 +242,8 @@ def authorized_chat(chat_id, user):
     return chat
 
 
-def _allowed(chat, user, key):
+def _live_grant(chat, user):
+    """The live chat, its catalogue and the effective member ids; None when no private grant applies."""
     from .hooks import is_shared_scope
     if _hook("GROUP_CATALOGUE") is None:
         return None
@@ -212,13 +251,28 @@ def _allowed(chat, user, key):
     if is_shared_scope(chat.scope):
         return None
     groups = catalogue(chat, chat._authorized_actor)
-    effective = effective_ids(chat, groups)
+    return chat, groups, effective_ids(chat, groups)
+
+
+def _allowed(chat, user, key):
+    live = _live_grant(chat, user)
+    if live is None:
+        return None
+    _, groups, effective = live
     return {item for group in groups for member in group["members"]
             if member["id"] in effective for item in member[key]}
 
 
 def allowed_tools(chat, user):
-    return _allowed(chat, user, "tools")
+    """Names of the tools whose group is granted and whose effect the chat's grant holds."""
+    live = _live_grant(chat, user)
+    if live is None:
+        return None
+    chat, groups, effective = live
+    effects, declared = chat_effects(chat), tool_effects(registered_tools(chat))
+    return {name for group in groups for member in group["members"]
+            if member["id"] in effective for name in member["tools"]
+            if declared.get(name) in effects}
 
 
 def allowed_selectors(chat, user):
@@ -232,7 +286,9 @@ def tool_authorization(chat_id, user, name):
         chat = authorized_chat(chat_id, user)
         allowed = allowed_tools(chat, chat._authorized_actor)
         if allowed is None:
-            return True, None
+            # No private grant applies, so a tool that is not read-only is never allowed.
+            return not any(tool.name == name and tool.effect != EFFECT_READ
+                           for tool in registered_tools(chat)), None
         return name in allowed and any(tool.name == name for tool in tools_for_chat(chat)), None
     except PermissionDenied:
         return False, None

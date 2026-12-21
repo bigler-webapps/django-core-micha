@@ -4,8 +4,15 @@ import inspect
 from django.db import transaction
 from django.conf import settings
 from django.utils.module_loading import import_string
+
+EFFECT_READ = "read"
+EFFECT_PROPOSE = "propose"
+EFFECTS = (EFFECT_READ, EFFECT_PROPOSE)
+
+
 @dataclass(frozen=True)
 class ToolSpec:
+    """A registered tool. `effect` is mandatory: `read` returns data, `propose` only creates a proposal."""
     name: str
     label: str
     description: str
@@ -14,6 +21,7 @@ class ToolSpec:
     protected: bool = False
     static_text: tuple = ()
     masking: tuple = ()
+    effect: str | None = None
 
 @dataclass(frozen=True)
 class ToolResult:
@@ -55,6 +63,8 @@ def _validate_tool_registry(value):
         raise ValueError("invalid_tool_registry")
     if any(not isinstance(getattr(tool, "input_schema", None), dict) for tool in tools):
         raise ValueError("invalid_tool_registry")
+    if any(not isinstance(getattr(tool, "effect", None), str) or tool.effect not in EFFECTS for tool in tools):
+        raise ValueError("invalid_tool_registry")
     from .disclosure import FieldSelection
     from .masking_selected import rules_overlap
     from .masking_modes import validate_exclusions
@@ -87,18 +97,25 @@ def _validate_tool_registry(value):
             raise ValueError("invalid_tool_registry")
     return tools
 
-def tools_for_chat(chat):
+def registered_tools(chat):
+    """Every validated tool the app registers for this chat or MCP context, before any grant applies."""
     hook = _hook("TOOLS_FOR_CHAT")
     tools = hook(chat) if hook else None
     if tools is None:
-        tools = tool_registry() if hook is None or not chat.scope else []
-    else:
-        tools = _validate_tool_registry(tools)
-    if _hook("GROUP_CATALOGUE") is None or is_shared_scope(chat.scope):
-        return tools
-    from .group_grants import allowed_tools
-    allowed = allowed_tools(chat, chat.owner)
-    return tools if allowed is None else [tool for tool in tools if tool.name in allowed]
+        return tool_registry() if hook is None or not chat.scope else []
+    return _validate_tool_registry(tools)
+
+
+def tools_for_chat(chat):
+    tools = registered_tools(chat)
+    allowed = None
+    if _hook("GROUP_CATALOGUE") is not None and not is_shared_scope(chat.scope):
+        from .group_grants import allowed_tools
+        allowed = allowed_tools(chat, chat.owner)
+    if allowed is None:
+        # Without a private grant nothing can hold the `propose` effect.
+        return [tool for tool in tools if tool.effect == EFFECT_READ]
+    return [tool for tool in tools if tool.name in allowed]
 def is_shared_scope(scope):
     if not scope:
         return False

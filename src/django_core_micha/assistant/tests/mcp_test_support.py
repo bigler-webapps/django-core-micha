@@ -32,17 +32,17 @@ def code_challenge(verifier=VERIFIER):
 
 def catalogue(_chat, _user):
     return [
-        {"id": "records", "label": "Records", "kind": "read", "members": [
+        {"id": "records", "label": "Records", "members": [
             {"id": "record-read", "label": "Read records", "available": True,
-             "confirmation": None, "tools": ["read_record"], "selectors": []},
+             "tools": ["read_record"], "selectors": []},
         ]},
-        {"id": "restricted", "label": "Restricted", "kind": "read", "members": [
+        {"id": "restricted", "label": "Restricted", "members": [
             {"id": "restricted-read", "label": "Restricted records", "available": True,
-             "confirmation": None, "tools": ["restricted_record"], "selectors": []},
+             "tools": ["restricted_record"], "selectors": []},
         ]},
-        {"id": "writes", "label": "Writes", "kind": "write", "members": [
-            {"id": "record-write", "label": "Write records", "available": True,
-             "confirmation": "confirmation_required", "tools": ["write_record"], "selectors": []},
+        {"id": "writes", "label": "Writes", "members": [
+            {"id": "record-write", "label": "Propose records", "available": True,
+             "tools": ["write_record"], "selectors": []},
         ]},
     ]
 
@@ -68,7 +68,7 @@ def mcp_setup(settings, monkeypatch):
 
     def write_record(_user, _chat, _arguments, _trust_class):
         calls.append(("write_record",))
-        return "written", []
+        return {"proposal": "created"}, []
 
     original_post = APIClient.post
 
@@ -114,7 +114,8 @@ def mcp_setup(settings, monkeypatch):
     )
     settings.DCM_ASSISTANT_GROUP_CATALOGUE = catalogue
     settings.DCM_ASSISTANT_TOOL_REGISTRY = [
-        ToolSpec(name, name.replace("_", " ").title(), "Reads app records", {"type": "object"}, handler)
+        ToolSpec(name, name.replace("_", " ").title(), "Reads app records", {"type": "object"}, handler,
+                 effect="propose" if name == "write_record" else "read")
         for name, handler in (
             ("read_record", read_record),
             ("new_record", new_record),
@@ -145,7 +146,7 @@ def oauth_request(**overrides):
 
 def authorize_and_issue_token(user, *, project_id="project-a", group_ids=None,
                               client_id=CLIENT_ID, redirect_uri=REDIRECT_URI,
-                              verifier=VERIFIER):
+                              verifier=VERIFIER, effects=None):
     client = APIClient()
     client.force_login(user)
     params = oauth_request(client_id=client_id, redirect_uri=redirect_uri,
@@ -158,6 +159,7 @@ def authorize_and_issue_token(user, *, project_id="project-a", group_ids=None,
         "project_id": project_id,
         "group_ids": list(group_ids or []),
         "approved": True,
+        **({} if effects is None else {"effects": effects}),
     }, format="json", secure=True)
     if approval.status_code != 302:
         return approval, None, None

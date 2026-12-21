@@ -14,7 +14,7 @@
     ]},
     {"id": "PROP-T1", "type": "T", "scope": "backend", "select": "src/django_core_micha/assistant/tests/test_mcp_oauth.py"},
     {"id": "PROP-T6", "type": "T", "scope": "backend", "select": [
-      "src/django_core_micha/assistant/tests/test_group_authority.py",
+      "src/django_core_micha/assistant/tests/test_chat_effect_grants.py",
       "src/django_core_micha/assistant/tests/test_object_grants.py"
     ]},
     {"id": "DCM-CHAT-46-T3", "type": "T", "scope": "backend", "select": "src/django_core_micha/assistant/tests/test_propose_placeholders.py"}

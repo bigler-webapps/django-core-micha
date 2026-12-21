@@ -39,7 +39,7 @@ def setup_protected_action(mcp_setup, settings):
     settings.DCM_ASSISTANT_TOOL_REGISTRY = [
         *settings.DCM_ASSISTANT_TOOL_REGISTRY,
         ToolSpec("protected_record", "Protected record", "Reads synthetic protected data",
-                 {"type": "object"}, protected_record),
+                 {"type": "object"}, protected_record, effect="read"),
     ]
     return category
 
@@ -47,7 +47,7 @@ def setup_protected_action(mcp_setup, settings):
 def _add_protected(groups):
     groups[0]["members"].append({
         "id": "protected-member", "label": "Protected records", "available": True,
-        "confirmation": None, "tools": ["protected_record"], "selectors": [],
+        "tools": ["protected_record"], "selectors": [],
     })
     return groups
 
@@ -181,7 +181,8 @@ def test_revocation_during_protected_processing_suppresses_the_result(
 
     settings.DCM_ASSISTANT_TOOL_REGISTRY = [
         ToolSpec(tool.name, tool.label, tool.description, tool.input_schema,
-                 revoke_while_processing if tool.name == "protected_record" else tool.handler)
+                 revoke_while_processing if tool.name == "protected_record" else tool.handler,
+                 effect=tool.effect)
         for tool in settings.DCM_ASSISTANT_TOOL_REGISTRY
     ]
     response = APIClient().post("/api/mcp/", {
@@ -203,7 +204,8 @@ def test_unwrapped_contextual_citation_is_masked(mcp_setup, settings, monkeypatc
     def plain(_user, _chat, _arguments, _trust_class):
         return 'Ordinary content', [{'note': f'Meeting with {SYNTHETIC_NAME}.'}]
     settings.DCM_ASSISTANT_TOOL_REGISTRY = [
-        ToolSpec(t.name, t.label, t.description, t.input_schema, plain if t.name == 'protected_record' else t.handler)
+        ToolSpec(t.name, t.label, t.description, t.input_schema, plain if t.name == 'protected_record' else t.handler,
+                 effect=t.effect)
         for t in settings.DCM_ASSISTANT_TOOL_REGISTRY
     ]
     issued = _issue_protected(mcp_setup, settings)
@@ -258,7 +260,7 @@ def test_native_tool_content_is_masked_before_response_serialization(
 
     settings.DCM_ASSISTANT_TOOL_REGISTRY = [
         ToolSpec(t.name, t.label, t.description, t.input_schema,
-                 plain if t.name == "protected_record" else t.handler)
+                 plain if t.name == "protected_record" else t.handler, effect=t.effect)
         for t in settings.DCM_ASSISTANT_TOOL_REGISTRY
     ]
     issued = _issue_protected(mcp_setup, settings)

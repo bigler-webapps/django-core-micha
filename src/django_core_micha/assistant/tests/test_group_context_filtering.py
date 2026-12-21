@@ -16,7 +16,7 @@ def chat():
 
 
 def test_context_receives_only_effective_selectors(chat):
-    groups = [{"id": "g", "label": "Group", "kind": "read", "members": [
+    groups = [{"id": "g", "label": "Group", "members": [
         {"id": "kept", "label": "Kept", "available": True, "selectors": ["kept"]},
         {"id": "removed", "label": "Removed", "available": False,
          "unavailable_reason": "No access", "selectors": ["withdrawn"]},
@@ -41,7 +41,7 @@ def test_legacy_context_is_suppressed_only_for_opted_in_private_chat(chat):
 def test_opted_in_none_tool_hook_does_not_restore_global_registry(chat):
     with override_settings(DCM_ASSISTANT_GROUP_CATALOGUE=lambda *_: [],
                            DCM_ASSISTANT_TOOLS_FOR_CHAT=lambda _: None,
-                           DCM_ASSISTANT_TOOL_REGISTRY=[hooks.ToolSpec("x", "x", "x", {}, lambda *_: None)]):
+                           DCM_ASSISTANT_TOOL_REGISTRY=[hooks.ToolSpec("x", "x", "x", {}, lambda *_: None, effect="read")]):
         assert hooks.tools_for_chat(chat) == []
 
 

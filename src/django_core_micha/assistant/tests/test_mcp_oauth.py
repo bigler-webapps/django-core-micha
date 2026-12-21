@@ -63,8 +63,12 @@ def test_authorization_contract_verifies_client_and_starts_with_no_groups(mcp_se
     assert "access_token" not in response.json()
 
     groups = signed_in_client.get("/api/mcp/authorize/", oauth_request(project_id="project-a"), secure=True)
-    assert [group["id"] for group in groups.json()["selected_scope"]["groups"]] == ["records", "restricted"]
+    assert [group["id"] for group in groups.json()["selected_scope"]["groups"]] == [
+        "records", "restricted", "writes"]
     assert "tools" not in groups.json()["selected_scope"]["groups"][0]["members"][0]
+    assert "kind" not in groups.json()["selected_scope"]["groups"][0]
+    assert groups.json()["selected_scope"]["offers_proposals"] is True
+    assert response.json()["selected_effects"] == ["read"]
 
 
 def test_authorization_rejects_redirect_mismatch_and_unapproved_client(mcp_setup, signed_in_client):
@@ -94,17 +98,17 @@ def test_denial_returns_only_the_registered_callback_and_state(mcp_setup, signed
     assert MCPConnection.objects.count() == 0
 
 
-def test_authorization_rejects_ineligible_projects_and_write_groups(mcp_setup, signed_in_client):
+def test_authorization_rejects_ineligible_projects_and_unknown_groups(mcp_setup, signed_in_client):
     params = oauth_request()
     no_project = signed_in_client.post("/api/mcp/authorize/", {
         **params, "project_id": "ungranted-project", "group_ids": [], "approved": True,
     }, format="json", secure=True)
-    write_group = signed_in_client.post("/api/mcp/authorize/", {
-        **params, "project_id": "project-a", "group_ids": ["writes"], "approved": True,
+    unknown_group = signed_in_client.post("/api/mcp/authorize/", {
+        **params, "project_id": "project-a", "group_ids": ["no-such-group"], "approved": True,
     }, format="json", secure=True)
 
     assert no_project.status_code == 400
-    assert write_group.status_code == 400
+    assert unknown_group.status_code == 400
 
 
 def test_exact_redirect_pkce_and_one_time_code_exchange(mcp_setup):
@@ -205,18 +209,18 @@ def test_token_expiry_audience_and_environment_are_rechecked(mcp_setup, settings
     assert client.post("/api/mcp/", {"jsonrpc": "2.0", "id": 4,
         "method": "tools/list"}, format="json", secure=True, **headers).status_code == 401
 
-def test_consent_displays_only_currently_offered_read_members(mcp_setup, settings, signed_in_client):
+def test_consent_displays_only_currently_offered_members(mcp_setup, settings, signed_in_client):
     from .mcp_test_support import catalogue
 
     def mixed(chat, user):
         groups = catalogue(chat, user)
         groups[0]["members"].extend([
             {"id": "not-allowed", "label": "Not allowed", "available": True,
-             "confirmation": None, "tools": ["new_record"], "selectors": []},
-            {"id": "write-alias", "label": "Write alias", "available": True,
-             "confirmation": None, "tools": ["write_record"], "selectors": []},
+             "tools": ["new_record"], "selectors": []},
+            {"id": "propose-alias", "label": "Propose alias", "available": True,
+             "tools": ["write_record"], "selectors": []},
             {"id": "unavailable", "label": "Unavailable", "available": False,
-             "unavailable_reason": "disabled", "confirmation": None, "tools": ["restricted_record"], "selectors": []},
+             "unavailable_reason": "disabled", "tools": ["restricted_record"], "selectors": []},
         ])
         return groups
 
@@ -226,8 +230,84 @@ def test_consent_displays_only_currently_offered_read_members(mcp_setup, setting
                                     oauth_request(project_id="project-a"), secure=True)
     assert response.status_code == 200, response.content
     groups = response.json()["selected_scope"]["groups"]
-    assert [member["id"] for member in groups[0]["members"]] == ["record-read"]
+    assert [member["id"] for member in groups[0]["members"]] == ["record-read", "propose-alias"]
     assert [member["id"] for member in groups[1]["members"]] == ["restricted-read"]
+    assert [member["id"] for member in groups[2]["members"]] == ["record-write"]
+
+
+def test_consent_states_whether_the_project_offers_proposals(mcp_setup, settings, signed_in_client):
+    settings.DCM_ASSISTANT_MCP_ACTIONS = ["read_record"]
+    response = signed_in_client.get("/api/mcp/authorize/",
+                                    oauth_request(project_id="project-a"), secure=True)
+    assert response.json()["selected_scope"]["offers_proposals"] is False
+
+
+def consent(client, **fields):
+    return client.post("/api/mcp/authorize/", {
+        **oauth_request(), "project_id": "project-a", "group_ids": ["records", "writes"],
+        "approved": True, **fields,
+    }, format="json", secure=True)
+
+
+@pytest.mark.parametrize("fields,stored", [
+    ({}, ["read"]),
+    ({"effects": ["read"]}, ["read"]),
+    ({"effects": ["propose"]}, ["propose"]),
+    ({"effects": ["propose", "read"]}, ["read", "propose"]),
+])
+def test_consent_stores_the_chosen_effects_and_defaults_to_read(mcp_setup, signed_in_client, fields, stored):
+    from django_core_micha.assistant.models import MCPConnection
+
+    response = consent(signed_in_client, **fields)
+    assert response.status_code == 302
+    assert MCPConnection.objects.get().effects == stored
+
+    listed = signed_in_client.get("/api/mcp/connections/", secure=True).json()["connections"]
+    assert listed[0]["effects"] == stored
+
+
+@pytest.mark.parametrize("bad", [[], None, "propose", ["write"], ["read", "read"], [1], ["read", "propose", "x"]])
+def test_consent_without_a_valid_effect_is_refused(mcp_setup, signed_in_client, bad):
+    from django_core_micha.assistant.models import MCPConnection
+
+    response = consent(signed_in_client, effects=bad)
+    assert response.status_code == 400
+    assert response.json()["code"] == "invalid_request"
+    assert not MCPConnection.objects.exists()
+
+
+def form_consent(client, effects=()):
+    from urllib.parse import urlencode
+
+    fields = [*oauth_request().items(), ("project_id", "project-a"),
+              ("group_ids", "records"), ("group_ids", "writes"), ("approved", "true"),
+              *[("effects", value) for value in effects]]
+    return client.post("/api/mcp/authorize/", urlencode(fields),
+                       content_type="application/x-www-form-urlencoded", secure=True)
+
+
+@pytest.mark.parametrize("effects,stored", [
+    ((), ["read"]),
+    (("read",), ["read"]),
+    (("read", "propose"), ["read", "propose"]),
+    (("propose",), ["propose"]),
+])
+def test_form_encoded_consent_stores_the_chosen_effects(mcp_setup, signed_in_client, effects, stored):
+    from django_core_micha.assistant.models import MCPConnection
+
+    response = form_consent(signed_in_client, effects)
+    assert response.status_code == 302
+    assert MCPConnection.objects.get().effects == stored
+
+
+@pytest.mark.parametrize("bad", ["", "write"])
+def test_form_encoded_consent_with_an_empty_or_unknown_effect_is_refused(mcp_setup, signed_in_client, bad):
+    from django_core_micha.assistant.models import MCPConnection
+
+    response = form_consent(signed_in_client, (bad,))
+    assert response.status_code == 400
+    assert response.json()["code"] == "invalid_request"
+    assert not MCPConnection.objects.exists()
 
 
 @pytest.mark.parametrize("field,bad", [

@@ -24,7 +24,7 @@ def setup_chat():
 
 
 def groups(chat, user):
-    return [{"id": "g", "label": "Group", "kind": "read", "members": [
+    return [{"id": "g", "label": "Group", "members": [
         {"id": "m", "label": "Member", "available": True,
          "tools": ["read"], "selectors": ["safe"]}]}]
 
@@ -32,7 +32,7 @@ def groups(chat, user):
 def test_missing_foreign_and_archived_inputs_are_denied(setup_chat):
     owner, other, chat = setup_chat
     calls = []
-    tool = hooks.ToolSpec("read", "Read", "Read", {}, lambda *args: (calls.append(args) or "secret", []))
+    tool = hooks.ToolSpec("read", "Read", "Read", {}, lambda *args: (calls.append(args) or "secret", []), effect="read")
     context = lambda *args, allowed_selectors: calls.append(args) or "secret"
     with override_settings(DCM_ASSISTANT_GROUP_CATALOGUE=groups,
                            DCM_ASSISTANT_TOOL_REGISTRY=[tool], DCM_ASSISTANT_TURN_CONTEXT=context):
@@ -54,7 +54,7 @@ def test_missing_foreign_and_archived_inputs_are_denied(setup_chat):
 
 def test_context_and_execution_use_live_chat_state(setup_chat):
     owner, _, chat = setup_chat
-    tool = hooks.ToolSpec("read", "Read", "Read", {}, lambda *args: ("ok", []))
+    tool = hooks.ToolSpec("read", "Read", "Read", {}, lambda *args: ("ok", []), effect="read")
 
     def context(current, user, message, turn, *, allowed_selectors):
         return current.scope, allowed_selectors
@@ -92,7 +92,7 @@ def test_legacy_and_authorized_shared_chat_compatibility(setup_chat):
 
 def test_stale_actor_object_is_reloaded_live(setup_chat):
     owner, _, chat = setup_chat
-    tool = hooks.ToolSpec("read", "Read", "Read", {}, lambda *args: ("ok", []))
+    tool = hooks.ToolSpec("read", "Read", "Read", {}, lambda *args: ("ok", []), effect="read")
     with override_settings(DCM_ASSISTANT_GROUP_CATALOGUE=groups, DCM_ASSISTANT_TOOL_REGISTRY=[tool]):
         assert group_grants.allowed_tools(chat, owner) == {"read"}
         get_user_model().objects.filter(pk=owner.pk).update(is_active=False)
@@ -107,7 +107,7 @@ def test_shared_discovery_does_not_reauthorize_owner(setup_chat):
     owner, other, chat = setup_chat
     chat.scope = "shared"
     chat.save(update_fields=["scope"])
-    tool = hooks.ToolSpec("read", "Read", "Read", {}, lambda *args: ("ok", []))
+    tool = hooks.ToolSpec("read", "Read", "Read", {}, lambda *args: ("ok", []), effect="read")
     with override_settings(DCM_ASSISTANT_GROUP_CATALOGUE=groups,
                            DCM_ASSISTANT_SHARED_SCOPE=lambda scope: scope == "shared",
                            DCM_ASSISTANT_SCOPE_PERMISSION=lambda user, scope: user.pk == other.pk,
@@ -118,7 +118,7 @@ def test_shared_discovery_does_not_reauthorize_owner(setup_chat):
 
 def test_empty_scope_legacy_tool_fallback_still_obeys_grants(setup_chat):
     owner, _, chat = setup_chat
-    tool = hooks.ToolSpec("read", "Read", "Read", {}, lambda *args: ("ok", []))
+    tool = hooks.ToolSpec("read", "Read", "Read", {}, lambda *args: ("ok", []), effect="read")
     with override_settings(DCM_ASSISTANT_GROUP_CATALOGUE=groups,
                            DCM_ASSISTANT_TOOLS_FOR_CHAT=lambda current: None,
                            DCM_ASSISTANT_TOOL_REGISTRY=[tool]):

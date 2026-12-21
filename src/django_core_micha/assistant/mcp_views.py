@@ -20,10 +20,12 @@ from .mcp_actions import (
     display_groups,
     display_object_scopes,
     issue_authorization_code,
+    proposals_offered,
     redeem_authorization_code,
     refresh_access_token,
     scope_choices,
 )
+from .group_grants import normalize_effects, stored_effects
 from .mcp_oauth import (
     ACCESS_TOKEN_TTL,
     MCPError,
@@ -156,7 +158,8 @@ class MCPAuthorizationView(MCPBaseView):
                 choice = next((row for row in choices if row["id"] == selected_project), None)
                 if choice is None:
                     raise MCPError("invalid_request")
-                selected = {**choice, "groups": display_groups(request.user, selected_project)}
+                selected = {**choice, "groups": display_groups(request.user, selected_project),
+                            "offers_proposals": proposals_offered(request.user, selected_project)}
                 scopes = display_object_scopes(request.user, selected_project)
                 if scopes:
                     selected["object_scopes"] = scopes
@@ -165,6 +168,7 @@ class MCPAuthorizationView(MCPBaseView):
                 "scope_choices": choices,
                 "selected_scope": selected,
                 "selected_group_ids": [],
+                "selected_effects": ["read"],
             }))
         except MCPError as exc:
             code = "invalid_client" if exc.code == "invalid_client" else "invalid_request"
@@ -173,9 +177,9 @@ class MCPAuthorizationView(MCPBaseView):
             return _problem("consent_unavailable", status.HTTP_503_SERVICE_UNAVAILABLE)
 
     def post(self, request):
-        allowed = self._oauth_fields | {"project_id", "group_ids", "object_selection", "approved", "csrfmiddlewaretoken"}
+        allowed = self._oauth_fields | {"project_id", "group_ids", "effects", "object_selection", "approved", "csrfmiddlewaretoken"}
         try:
-            params = _post_data(request, allowed, repeated=("group_ids",))
+            params = _post_data(request, allowed, repeated=("group_ids", "effects"))
             if request.content_type == "application/x-www-form-urlencoded":
                 approved_value = params.get("approved")
                 if approved_value not in ("true", "false"):
@@ -210,6 +214,8 @@ class MCPAuthorizationView(MCPBaseView):
                 params["project_id"],
                 params.get("group_ids", []),
                 params.get("object_selection"),
+                # An absent field grants `read` only; an explicit empty or null value is refused.
+                params.get("effects", ["read"]),
             )
             response = _oauth_redirect(params["redirect_uri"], code=raw_code,
                                        state=params["state"])
@@ -291,6 +297,7 @@ class MCPConnectionsView(MCPBaseView):
                 "client_name": clients.get(row.client_id, {}).get("name", "Unregistered client"),
                 "project_id": row.project_id,
                 "group_ids": row.group_ids if isinstance(row.group_ids, list) else [],
+                "effects": normalize_effects(sorted(stored_effects(row.effects))),
                 **({"object_selection": row.object_grants}
                    if isinstance(row.object_grants, dict) and row.object_grants else {}),
                 "created_at": row.created_at.isoformat(),

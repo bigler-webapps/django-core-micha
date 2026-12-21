@@ -45,7 +45,7 @@ def test_overlapping_selections_refused_by_registry_and_egress(settings, surface
     settings.DCM_ASSISTANT_MASKING_CONTRACT = FIELD_SELECTION
     selections = (FieldSelection("one", **{surface: {("rows", "*", "note"): "email"}}),
                   FieldSelection("two", **{surface: {("rows", "0"): "free_text"}}))
-    tool = ToolSpec("read", "Read", "Read", {"type": "object"}, lambda *_: None, masking=selections)
+    tool = ToolSpec("read", "Read", "Read", {"type": "object"}, lambda *_: None, masking=selections, effect="read")
     with pytest.raises(ValueError, match="invalid_tool_registry"):
         _validate_tool_registry([tool])
     with pytest.raises(DriverError, match="protected_content_unavailable"):
@@ -65,7 +65,7 @@ def _tool(settings, handler, masking=()):
     settings.DCM_ASSISTANT_MCP_ACTIONS = ["read_record"]
     settings.DCM_ASSISTANT_TOOL_REGISTRY = [
         ToolSpec("read_record", "Read record", "Reads synthetic records", {"type": "object"},
-                 handler, masking=masking),
+                 handler, masking=masking, effect="read"),
     ]
 
 
@@ -193,9 +193,10 @@ def test_tool_and_category_selection_do_not_affect_other_tools(mcp_setup, settin
         ToolSpec("tool_a", "Tool A", "Selected", {"type": "object"},
                  lambda *_: ({"note": NAME, "contact": EMAIL, "other": NAME}, []),
                  masking=(FieldSelection("people", content={("note",): "free_text"}),
-                          FieldSelection("contacts", content={("contact",): "email"}))),
+                          FieldSelection("contacts", content={("contact",): "email"})),
+                 effect="read"),
         ToolSpec("tool_b", "Tool B", "Unselected", {"type": "object"},
-                 lambda *_: ({"note": NAME}, [])),
+                 lambda *_: ({"note": NAME}, []), effect="read"),
     ]
     calls = _recording_detector(monkeypatch)
     issued = _issued(mcp_setup)

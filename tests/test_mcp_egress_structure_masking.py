@@ -19,7 +19,7 @@ class Disclosure:
     async def prepare(self, value): return value
 
 def tool(paths=()):
-    return ToolSpec('tool', 'label', 'description', {}, lambda: None, static_text=paths)
+    return ToolSpec('tool', 'label', 'description', {}, lambda: None, static_text=paths, effect='read')
 
 @pytest.fixture
 def setup(settings, monkeypatch):
@@ -55,7 +55,7 @@ def test_configured_field_type_takes_precedence(setup, monkeypatch):
 def test_invoke_uses_only_selected_tool_paths(setup, monkeypatch):
     selected = tool((('text',),))
     other = tool((('other',),))
-    connection = SimpleNamespace(project_id='project', pk=1, group_ids=[], object_grants={})
+    connection = SimpleNamespace(project_id='project', pk=1, group_ids=[], object_grants={}, effects=['read'])
     monkeypatch.setattr(mcp_service, '_connection_and_user', lambda *_: (connection, object()))
     monkeypatch.setattr(mcp_service, '_current_action',
                         lambda _c, _u, name: {'tool': selected if name == 'selected' else other, 'group_ids': []})

@@ -26,10 +26,10 @@ def user():
     return get_user_model().objects.create_user(username="tools-user", password="secret")
 
 
-def _tool(name, handler=None, schema=None):
+def _tool(name, handler=None, schema=None, effect="read"):
     return NS(name=name, label=name.title(), description=f"{name} description",
               input_schema={"type": "object"} if schema is None else schema,
-              handler=handler or (lambda *_: ("ok", [])))
+              handler=handler or (lambda *_: ("ok", [])), effect=effect)
 
 
 def _chat(user, scope=""):
@@ -112,10 +112,39 @@ def test_unset_hook_keeps_global_tools_for_scoped_chat(monkeypatch, user):
     assert driver.offered == [("pr:alpha", [global_tool])]
 
 
+def test_unset_hook_without_grants_offers_no_propose_tool(user):
+    from django_core_micha.assistant import hooks
+
+    read_tool, propose_tool = _tool("lookup"), _tool("create", effect="propose")
+    chat = _chat(user)
+    with override_settings(DCM_ASSISTANT_TOOL_REGISTRY=[read_tool, propose_tool]):
+        assert hooks.tools_for_chat(chat) == [read_tool]
+
+
+@pytest.mark.parametrize("effect", [None, "", "write", "READ", ["read"], 1])
+def test_tool_without_a_known_effect_is_refused(user, effect):
+    from django_core_micha.assistant import hooks
+
+    with override_settings(DCM_ASSISTANT_TOOL_REGISTRY=[_tool("lookup", effect=effect)]):
+        with pytest.raises(ValueError, match="invalid_tool_registry"):
+            hooks.tools_for_chat(_chat(user))
+    with pytest.raises(ValueError, match="invalid_tool_registry"):
+        hooks._validate_tool_registry([hooks.ToolSpec("lookup", "Lookup", "d", {}, lambda *_: None, effect=effect)])
+
+
+def test_tool_spec_without_effect_is_refused():
+    from django_core_micha.assistant import hooks
+
+    with pytest.raises(ValueError, match="invalid_tool_registry"):
+        hooks._validate_tool_registry([hooks.ToolSpec("lookup", "Lookup", "d", {}, lambda *_: None)])
+    assert hooks._validate_tool_registry([hooks.ToolSpec("lookup", "Lookup", "d", {}, lambda *_: None, effect="propose")])
+
+
 @pytest.mark.parametrize("invalid", [
     [_tool("duplicate"), _tool("duplicate")],
     [_tool("not valid")],
     [_tool("schema", schema=[])],
+    [_tool("effect", effect="write")],
     False,
     0,
     "alpha",

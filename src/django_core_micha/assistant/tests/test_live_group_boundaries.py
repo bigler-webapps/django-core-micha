@@ -15,15 +15,17 @@ def test_live_intersection_offer_invocation_and_selectors():
     user = get_user_model().objects.create_user(username="live-coverage")
     chat = AssistantChat.objects.create(owner=user)
     groups = [
-        {"id": "a", "label": "A", "kind": "read", "members": [
+        {"id": "a", "label": "A", "members": [
             {"id": "one", "label": "One", "available": True, "tools": ["one"], "selectors": ["one"]},
             {"id": "denied", "label": "Denied", "available": False, "unavailable_reason": "No access", "tools": ["denied"], "selectors": ["denied"]}]},
-        {"id": "b", "label": "B", "kind": "read", "members": [
+        {"id": "b", "label": "B", "members": [
             {"id": "two", "label": "Two", "available": True, "tools": ["two"], "selectors": ["two"]}]},
-        {"id": "w", "label": "W", "kind": "write", "members": [
-            {"id": "write", "label": "Write", "available": True, "confirmation": "direct", "tools": ["write"]}]},
+        {"id": "w", "label": "W", "members": [
+            {"id": "write", "label": "Write", "available": True, "tools": ["write"]}]},
     ]
-    registry = [hooks.ToolSpec(name, name, name, {}, lambda *_: ("ok", [])) for name in ("one", "two", "denied", "write", "new")]
+    registry = [hooks.ToolSpec(name, name, name, {}, lambda *_: ("ok", []),
+                               effect="propose" if name == "write" else "read")
+                for name in ("one", "two", "denied", "write", "new")]
     with override_settings(DCM_ASSISTANT_GROUP_CATALOGUE=lambda *_: groups, DCM_ASSISTANT_TOOL_REGISTRY=registry):
         assert {t.name for t in hooks.tools_for_chat(chat)} == {"one", "two"}
         assert group_grants.allowed_selectors(chat, user) == {"one", "two"}
@@ -48,14 +50,14 @@ def test_owner_archive_shared_and_unregistered_contract():
     owner = get_user_model().objects.create_user(username="live-owner")
     other = get_user_model().objects.create_user(username="live-other")
     chat = AssistantChat.objects.create(owner=owner)
-    groups = [{"id": "a", "label": "A", "kind": "read", "members": []}]
+    groups = [{"id": "a", "label": "A", "members": []}]
     factory = APIRequestFactory()
     def call(actor, method, data=None):
         request = getattr(factory, method)("/", data, format="json")
         force_authenticate(request, actor)
         return ChatGroupGrantsView.as_view()(request, chat_id=chat.pk)
     with override_settings(DCM_ASSISTANT_GROUP_CATALOGUE=lambda *_: groups, DCM_ASSISTANT_SHARED_SCOPE=lambda scope: scope == "shared", DCM_ASSISTANT_SCOPE_PERMISSION=lambda user, scope: True):
-        payload = {"group_ids": ["a", "unknown"], "grant_revision": "0", "catalogue_revision": "ignored", "reauthorize_group_ids": ["unknown"]}
+        payload = {"group_ids": ["a", "unknown"], "grant_revision": "0", "catalogue_revision": "ignored"}
         assert call(other, "get").status_code == 404
         assert call(other, "put", payload).status_code == 404
         response = call(owner, "put", payload)

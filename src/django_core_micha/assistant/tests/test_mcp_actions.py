@@ -71,15 +71,13 @@ def test_list_and_call_are_limited_to_consented_read_groups(mcp_setup):
     assert mcp_setup["calls"] == []
 
 
-def test_unavailable_write_group_cannot_reclassify_its_action_as_read(mcp_setup, settings):
+def test_propose_tool_in_a_granted_read_group_stays_hidden_without_the_effect(mcp_setup, settings):
     def overlapping_catalogue(chat, user):
         groups = catalogue(chat, user)
         groups[0]["members"].append({
-            "id": "unsafe-read-alias", "label": "Unsafe alias", "available": True,
-            "confirmation": None, "tools": ["write_record"], "selectors": [],
+            "id": "propose-alias", "label": "Alias", "available": True,
+            "tools": ["write_record"], "selectors": [],
         })
-        groups[2]["members"][0]["available"] = False
-        groups[2]["members"][0]["unavailable_reason"] = "No write access"
         return groups
 
     settings.DCM_ASSISTANT_GROUP_CATALOGUE = overlapping_catalogue
@@ -91,6 +89,83 @@ def test_unavailable_write_group_cannot_reclassify_its_action_as_read(mcp_setup,
 
     assert "write_record" not in {tool["name"] for tool in listed.json()["result"]["tools"]}
     assert call.json()["result"]["isError"] is True
+    assert mcp_setup["calls"] == []
+
+
+@pytest.mark.parametrize("effects,listed_names,called", [
+    (None, {"read_record"}, {"read_record": True, "write_record": False}),
+    (["read"], {"read_record"}, {"read_record": True, "write_record": False}),
+    (["read", "propose"], {"read_record", "write_record"}, {"read_record": True, "write_record": True}),
+    (["propose"], {"write_record"}, {"read_record": False, "write_record": True}),
+])
+def test_effects_decide_which_tools_are_listed_and_callable(mcp_setup, effects, listed_names, called):
+    result, issued, _ = authorize_and_issue_token(
+        mcp_setup["user"], group_ids=["records", "writes"], effects=effects)
+    assert result.status_code == 302
+    listed = mcp_request(issued["token"], "tools/list").json()["result"]["tools"]
+    assert {item["name"] for item in listed} == listed_names
+    for item in listed:
+        assert item["annotations"] == {
+            "readOnlyHint": item["name"] == "read_record", "destructiveHint": False}
+
+    for request_id, (name, allowed) in enumerate(called.items(), start=2):
+        mcp_setup["calls"].clear()
+        response = mcp_request(issued["token"], "tools/call", {"name": name, "arguments": {}},
+                               request_id=request_id).json()["result"]
+        assert (response["isError"] is False) is allowed
+        assert bool(mcp_setup["calls"]) is allowed
+
+
+def test_changing_a_tools_effect_changes_its_schema_hash_and_the_catalogue_revision(mcp_setup, settings):
+    from django_core_micha.assistant.group_grants import catalogue_revision, tool_effects, validate_catalogue
+    from django_core_micha.assistant.mcp_actions import _schema_hash
+
+    original = next(tool for tool in settings.DCM_ASSISTANT_TOOL_REGISTRY if tool.name == "write_record")
+    changed = ToolSpec(original.name, original.label, original.description, original.input_schema,
+                       original.handler, effect="read")
+    assert _schema_hash(original) != _schema_hash(changed)
+
+    groups = validate_catalogue(catalogue(None, None))
+    assert (catalogue_revision(groups, tool_effects([original]))
+            != catalogue_revision(groups, tool_effects([changed])))
+
+
+def test_read_tool_hash_equals_the_legacy_hash_and_a_propose_tool_hash_differs(mcp_setup, settings):
+    import hashlib
+
+    from django_core_micha.assistant.mcp_actions import _schema_hash
+
+    original = next(tool for tool in settings.DCM_ASSISTANT_TOOL_REGISTRY if tool.name == "write_record")
+    as_read = ToolSpec(original.name, original.label, original.description, original.input_schema,
+                       original.handler, effect="read")
+    as_propose = ToolSpec(original.name, original.label, original.description, original.input_schema,
+                          original.handler, effect="propose")
+    legacy = hashlib.sha256(json.dumps(
+        {"name": as_read.name, "label": as_read.label, "description": as_read.description,
+         "input_schema": as_read.input_schema},
+        ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False,
+    ).encode("utf-8")).hexdigest()
+
+    assert _schema_hash(as_read) == legacy
+    assert _schema_hash(as_propose) != _schema_hash(as_read)
+
+
+def test_changing_a_tools_effect_invalidates_a_propose_consent(mcp_setup, settings):
+    result, issued, _ = authorize_and_issue_token(
+        mcp_setup["user"], group_ids=["records", "writes"], effects=["read", "propose"])
+    assert result.status_code == 302
+    original = next(tool for tool in settings.DCM_ASSISTANT_TOOL_REGISTRY if tool.name == "write_record")
+    settings.DCM_ASSISTANT_TOOL_REGISTRY = [
+        ToolSpec(tool.name, tool.label, tool.description, tool.input_schema, tool.handler,
+                 effect="read" if tool is original else tool.effect)
+        for tool in settings.DCM_ASSISTANT_TOOL_REGISTRY
+    ]
+    listed = mcp_request(issued["token"], "tools/list").json()["result"]["tools"]
+    called = mcp_request(issued["token"], "tools/call", {"name": "write_record", "arguments": {}},
+                         request_id=2).json()["result"]
+
+    assert {item["name"] for item in listed} == {"read_record"}
+    assert called["isError"] is True
     assert mcp_setup["calls"] == []
 
 
@@ -164,7 +239,7 @@ def test_added_catalogue_action_needs_fresh_approval(mcp_setup, settings):
         groups = catalogue(chat, user)
         groups[0]["members"].append({
             "id": "record-added-later", "label": "New read action", "available": True,
-            "confirmation": None, "tools": ["new_record"], "selectors": [],
+            "tools": ["new_record"], "selectors": [],
         })
         return groups
 
@@ -217,7 +292,7 @@ def test_authority_is_rechecked_after_a_long_running_action(mcp_setup, settings)
 
     settings.DCM_ASSISTANT_TOOL_REGISTRY = [
         ToolSpec(tool.name, tool.label, tool.description, tool.input_schema,
-                 revoke_then_return if tool.name == current.name else tool.handler)
+                 revoke_then_return if tool.name == current.name else tool.handler, effect=tool.effect)
         for tool in settings.DCM_ASSISTANT_TOOL_REGISTRY
     ]
     response = mcp_request(issued["token"], "tools/call", {

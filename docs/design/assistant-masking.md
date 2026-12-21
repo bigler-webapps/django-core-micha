@@ -76,7 +76,7 @@ Synthetic examples:
 
 ```python
 # 1. Explicit empty selection: nothing is masked, no detector call, no profile needed (MCP).
-ToolSpec("search", "Search", "Search the catalogue.", schema, handler)
+ToolSpec("search", "Search", "Search the catalogue.", schema, handler, effect="read")
 
 # 2. Direct masking only (no detector call): the typed value is replaced as a whole.
 FieldSelection("people", content={("records", "*", "email"): "email"})
@@ -128,7 +128,7 @@ direct = ProtectedCategory("context", {("email",): "email"})
 mandatory = FieldSelection("people", content={("note",): "free_text"})
 # Context scans other text but leaves this reviewed field alone.
 context = FieldSelection("people", content={("note",): "free_text"}, exclude_content=(("public",),))
-tool = ToolSpec("read", "Read", "Read records", {"type": "object"}, lambda *_: None, masking=(context,))
+tool = ToolSpec("read", "Read", "Read records", {"type": "object"}, lambda *_: None, masking=(context,), effect="read")
 _validate_tool_registry([tool])
 settings.DCM_ASSISTANT_MASKING_CONTRACT = "modes"
 settings.DCM_AI_POLICY_APP_ID = "example-app"

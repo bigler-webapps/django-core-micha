@@ -6,7 +6,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .access import can_view_chat, is_creator
-from .group_grants import catalogue_with_scopes, projection, save_selection
+from .group_grants import catalogue_with_scopes, normalize_effects, projection, save_selection
 from .hooks import _hook, is_shared_scope
 from .models import AssistantChat
 
@@ -15,12 +15,19 @@ class GrantSelectionSerializer(serializers.Serializer):
     group_ids = serializers.ListField(child=serializers.RegexField(r"\A[A-Za-z0-9_-]{1,64}\Z"), max_length=100)
     grant_revision = serializers.CharField(max_length=64)
     catalogue_revision = serializers.CharField(max_length=64)
-    reauthorize_group_ids = serializers.ListField(child=serializers.RegexField(r"\A[A-Za-z0-9_-]{1,64}\Z"), max_length=100, required=False, default=list)
+    # A missing field grants `read` only; a save never widens the grant by omission.
+    effects = serializers.ListField(child=serializers.CharField(max_length=16, trim_whitespace=False), max_length=2, required=False)
 
     object_selection = serializers.DictField(required=False)
 
+    def validate_effects(self, value):
+        try:
+            return normalize_effects(value)
+        except ValueError:
+            raise serializers.ValidationError("invalid_request") from None
+
     def validate(self, attrs):
-        if set(self.initial_data) - {"group_ids", "grant_revision", "catalogue_revision", "reauthorize_group_ids", "object_selection"}:
+        if set(self.initial_data) - {"group_ids", "grant_revision", "catalogue_revision", "effects", "object_selection"}:
             raise serializers.ValidationError("invalid_request")
         if len(attrs.get("object_selection", {})) > 10:
             raise serializers.ValidationError("invalid_request")
@@ -68,7 +75,7 @@ class ChatGroupGrantsView(APIView):
         if data["grant_revision"] != str(chat.grant_revision):
             return problem("stale_grants", 409)
         try:
-            save_selection(chat, groups, data["group_ids"], data["reauthorize_group_ids"],
+            save_selection(chat, groups, data["group_ids"], data.get("effects", ["read"]),
                            data.get("object_selection"), scopes)
         except ValueError:
             return problem("invalid_selection", 400)
