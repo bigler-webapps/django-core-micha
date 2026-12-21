@@ -8,9 +8,10 @@ WO-Format: 2
 - Ziel: the central BCO payment path in the core reads each purchase's current state instead of an ordered event protocol. It knows only monthly subscriptions, token packages and a free trial. Cancellation happens inside the app.
 - Expected outcome:
   - **Purchase state.** The app learns about purchases with `GET /v1/purchases/?changed_since=<timestamp>` (contract below). It applies each state idempotently. There are no sequences, gap queue, acknowledgements or rejected deliveries.
-  - **Personal products.** A `personal_monthly` purchase grants its tokens once per paid period and the personal plan features while active. A `token_package` grants its tokens once. A refund ends access and removes the remaining tokens of that purchase.
+  - **Personal products.** A `personal_monthly` purchase grants its tokens once per paid period and, while active, the features listed in its catalogue entry. A `token_package` grants its tokens once. A refund ends access and removes the remaining tokens of that purchase.
   - **Cancellation.** It is a button in the app. The app calls `POST /v1/purchases/<id>/cancel`, which cancels at the end of the period, and `POST /v1/purchases/<id>/resume` while the period runs. The user never leaves the app.
-  - **Trial.** It is free, needs no payment details and makes no BCO call. It is a catalogue entry of kind `trial` with `duration_days` and `tokens`. It can be activated at most once per account and app; that record survives the trial's end. While active, it gives the same plan features as `personal_monthly`.
+  - **Trial.** It is free, needs no payment details and makes no BCO call. It is a catalogue entry of kind `trial` with `duration_days` and `tokens`. It can be activated at most once per account and app; that record survives the trial's end. While active, it gives the features listed in its catalogue entry.
+  - **Features** (operator decisions 2026-12-21). The app declares its features as a list of `{key, label}` in one setting. The sync sends that list with `PUT /api/app-config/features/` when it differs from the last list sent, without revision or acknowledgement. A feature key in a catalogue entry that the app no longer declares is ignored. The plan-to-feature mapping `DCM_BILLING_PLAN_FEATURES` is replaced by the entry's `features`.
   - **Catalogue source.** The catalogue comes from the `catalogue` field of the app configuration state (DCM-BILL-27). Entries of other kinds are ignored.
 - Existing capabilities: `billing/central_payments.py` (`CentralPaymentClient`, billing identity transport, `create_checkout`), `billing/effective.py` (`resolve_effective_billing`), token grants and debits in `billing/services.py`, trial debit precedence in `billing/services.py:95`.
 
@@ -27,7 +28,7 @@ WO-Format: 2
   - **Polling.** The app polls with the previous `server_time` minus a fixed overlap. Re-applying a state changes nothing.
   - **Cancel and resume.** `POST /v1/purchases/<id>/cancel` and `/resume` return the new purchase state. A refused request returns `409` with a code.
   - **Checkout.** `POST /v1/checkouts` stays, with `product_id`, `account_ref` and `currency` (`chf`, `usd` or `eur`, the currency the user chose; operator decision 2026-12-21).
-  - Catalogue entry fields: `{id, kind, name, prices: {chf, usd, eur}, tokens, duration_days (trial), max_members (team_monthly)}`.
+  - Catalogue entry fields: `{id, kind, name, prices: {chf, usd, eur}, tokens, features (personal_monthly, team_monthly, trial), duration_days (trial), max_members (team_monthly)}`.
 - Explicit non-goals / do-not-touch:
   - `team_monthly` handling, team pool and invitations (DCM-BILL-29); here `team_monthly` purchases are stored but grant nothing;
   - the legacy direct-Stripe path (`stripe_service.py`, webhook, reconcile, schedules, `billing.yaml`), annual plans, installments, team packages, object subscriptions, operator free access, legacy declarations and withdrawal. These stay untouched here; DCM-BILL-30 removes them before the joint major is released;
@@ -50,7 +51,8 @@ WO-Format: 2
 ## Required evidence
 - Purchase sync: `active` grants once per period; a re-poll does not grant again; the next `period_start` grants again; `token_package` grants once; `refunded` removes the remaining tokens of that purchase and ends access; `cancel_scheduled` keeps access until `period_end`; `ended` ends access. Tested with a fake transport.
 - Cancel and resume reach the transport, store the returned state, and pass a `409` code through.
-- Trial: activation grants tokens and plan features for `duration_days`; a second activation on the same account is refused, also after expiry; no BCO call happens.
+- Features: an active purchase or trial gives exactly its entry's declared keys, an undeclared key is ignored, and a changed declaration is sent once.
+- Trial: activation grants tokens and its entry's features for `duration_days`; a second activation on the same account is refused, also after expiry; no BCO call happens.
 - The catalogue ignores unknown kinds.
 - The removed central modules leave no import left in the core (import test or check); the legacy path suite stays green.
 
