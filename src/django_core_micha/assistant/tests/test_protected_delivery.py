@@ -8,6 +8,7 @@ from asgiref.sync import async_to_sync
 from django.contrib.auth import get_user_model
 from rest_framework.test import APIRequestFactory, force_authenticate
 
+from django_core_micha.ai_policy.masking import get_masking_profile as builtin_profile
 from django_core_micha.assistant import protected_delivery as delivery
 from django_core_micha.assistant.disclosure import ProtectedCategory, Release
 from django_core_micha.assistant.models import AssistantChat, AssistantTurn
@@ -39,8 +40,29 @@ def test_encrypted_mapping_authorization_and_exact_tokens(sample):
     assert delivery.display_text(turn, other, chat) == turn.assistant_text
     turn.assistant_text += " [NAME_" + "b" * 32 + "]"
     assert delivery.display_text(turn, owner, chat).endswith("[NAME_" + "b" * 32 + "]")
-    profile.revision += 1
+    profile.revision += 1  # the stored revision and version no longer take part in the comparison
+    assert delivery.display_text(turn, owner, chat) == "Hello Synthetic Name [NAME_" + "b" * 32 + "]"
+    profile.types = {"person_name": False}
     assert delivery.display_text(turn, owner, chat) == turn.assistant_text
+
+
+def _stored_turn(chat, receipt, sequence):
+    turn = AssistantTurn.objects.create(chat=chat, sequence=sequence, user_text="q", assistant_text="Hello " + TOKEN,
+                                        state="completed", protected_replay=[asdict(receipt)])
+    turn.protected_names = delivery.encode_names(turn.pk, chat.pk, [(receipt, {TOKEN: "Synthetic Name"})])
+    turn.save(update_fields=["protected_names"])
+    return turn
+
+
+def test_names_of_older_publication_are_restored_by_profile_id_only(sample, monkeypatch):
+    owner, _, chat, _, _, _ = sample
+    monkeypatch.setattr("django_core_micha.ai_policy.masking.get_masking_profile", builtin_profile)
+    older = _stored_turn(chat, Release("contacts", "release-1", "revision-1", "context", 3, 2), 2)
+    assert delivery.display_text(older, owner, chat) == "Hello Synthetic Name"
+    other_profile = _stored_turn(chat, Release("contacts", "release-1", "revision-1", "baseline", 3, 2), 3)
+    assert delivery.display_text(other_profile, owner, chat) == other_profile.assistant_text
+    monkeypatch.setattr(delivery, "release_allowed", lambda *args: False)
+    assert delivery.display_text(older, owner, chat) == older.assistant_text
 
 
 def test_tampering_and_binding_fail_closed(sample, monkeypatch):

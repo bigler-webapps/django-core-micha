@@ -6,7 +6,7 @@ from django.conf import settings
 from django_core_micha.ai_policy.policy import policy_enabled
 from django_core_micha.ai_policy.resolver import resolve_workload
 from django_core_micha.extraction import ExtractionRequest, extract_document, require_json_payload
-from django_core_micha.extraction.cost_guard import AICostLimitExceeded
+from django_core_micha.extraction.errors import ExtractionDenied
 from .accounts import get_accounts,filter_suggestions
 from .consent import has_consent
 from .errors import ReceiptError
@@ -16,6 +16,7 @@ from .prepare import prepare
 from .prompt import build_prompts
 from .schema import CORE, build_schema,resolve_extension
 log=logging.getLogger(__name__)
+CLIENT_GUARD_CODES=frozenset({"monthly_cap_reached","insufficient_tokens"})
 
 def _managed_workload(user, provider, effort):
     drivers = {"openai": "openai_api", "anthropic": "anthropic_api"}
@@ -25,9 +26,9 @@ def _managed_workload(user, provider, effort):
     ):
         raise ReceiptError("provider_unavailable")
     allowed_drivers = {drivers[name] for name in providers}
-    rows = getattr(settings, "DCM_RECEIPTS_AI_POLICY_CATALOGUE", ()) or ()
     try:
-        workload = resolve_workload(user, rows=rows, effort=effort,
+        # Only released models of a disclosed provider family are eligible.
+        workload = resolve_workload(user, effort=effort,
             eligible=lambda _user, row: row.get("driver") in allowed_drivers)
         if workload.driver not in allowed_drivers:
             raise ReceiptError("provider_unavailable")
@@ -80,22 +81,21 @@ def read_receipts(user,content:bytes,*,context=None,extension=None):
             if policy_enabled():
                 workload = _managed_workload(user, provider, effort)
                 model, key = workload.model, workload.credential
-                source_id = workload.source_id
+                effort = workload.effort
                 provider = {"openai_api":"openai", "anthropic_api":"anthropic"}.get(workload.driver, "")
                 if not provider:
                     raise ReceiptError("provider_unavailable")
             else:
                 model = getattr(settings, "DCM_RECEIPTS_MODEL", "gpt-6-luna")
                 key = getattr(settings, "OPENAI_API_KEY" if provider == "openai" else "ANTHROPIC_API_KEY", "")
-                source_id = ""
             req=ExtractionRequest(system_prompt=system,user_prompt=user_prompt,schema=build_schema(ext,bool(accounts)),max_output_tokens=int(getattr(settings,"DCM_RECEIPTS_MAX_OUTPUT_TOKENS",4000)),effort=effort,thinking={},image_bytes=prepared.image_bytes,image_mime_type=prepared.image_mime_type,pdf_text=prepared.pdf_text,upload_bytes=prepared.upload_bytes,upload_mime_type=prepared.upload_mime_type,upload_filename=prepared.upload_filename)
-            call_options={"provider":provider,"api_key":key,"model":model,"user_id":user.pk}
-            if source_id:
-                call_options["source_id"]=source_id
-            result=extract_document(req,**call_options)
+            result=extract_document(req,provider=provider,api_key=key,model=model,user_id=user.pk,purpose="receipts")
             payload=require_json_payload(result.raw_text,getattr(result,"raw_response",None))
     except ReceiptError:raise
-    except AICostLimitExceeded as exc:raise ReceiptError("spend_cap_reached") from exc
+    except ExtractionDenied as exc:
+        if exc.code in CLIENT_GUARD_CODES:raise ReceiptError(exc.code,exc.status_code) from exc
+        log.warning("Receipt extraction denied (%s)",exc.code)
+        raise ReceiptError("provider_unavailable") from exc
     except Exception as exc:
         log.warning("Receipt provider failed (%s)",type(exc).__name__)
         raise ReceiptError("provider_unavailable") from exc

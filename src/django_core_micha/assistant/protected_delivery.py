@@ -115,7 +115,9 @@ def display_text(turn, viewer, chat):
             if not isinstance(category, ProtectedCategory) or category.profile != receipt["profile_id"]:
                 continue
             profile = get_masking_profile(receipt["profile_id"])
-            if (profile is not None and (profile.id, profile.revision, profile.version) == (receipt["profile_id"], receipt["profile_revision"], receipt["profile_version"]) and profile.types.get("person_name") is True and release_allowed(viewer, chat, receipt["category"], receipt["release_id"], receipt["source_version"])):
+            # Stored turns carry the revision and version of the publication they were made under; the
+            # built-in profile is matched by id and its restorable person_name only.
+            if (profile is not None and profile.id == receipt["profile_id"] and profile.types.get("person_name") is True and release_allowed(viewer, chat, receipt["category"], receipt["release_id"], receipt["source_version"])):
                 replacements[token] = name
         return _TOKEN.sub(lambda m: replacements.get(m.group()) or m.group(), text)
     except Exception:

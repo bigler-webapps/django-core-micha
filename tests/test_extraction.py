@@ -572,8 +572,8 @@ def test_prefix_usage_normalization_and_single_completed_call(provider, usage, e
     client = _openai_client() if provider == "openai" else _anthropic_client()
     endpoint = client.responses if provider == "openai" else client.messages
     endpoint.response.usage = usage
-    result = extract_document(replace(_request(), cacheable_prefix=prefix), provider=provider,
-                              api_key="key", model="model", user_id=None, client=client)
+    driver = openai_driver if provider == "openai" else anthropic_driver
+    result = driver.extract(replace(_request(), cacheable_prefix=prefix), api_key="key", model="model", client=client)
     call = endpoint.calls[0]
     content = call["input"][0]["content"] if provider == "openai" else call["messages"][0]["content"]
     assert content[0]["text"] == prefix
@@ -810,174 +810,6 @@ def test_schema_is_validated_before_any_upload_call(driver, client_factory):
     assert files.delete_calls == []
 
 
-@override_settings(AI_COST_LIMIT_ENABLED=True, AI_DAILY_COST_LIMIT_CENTS=500)
-def test_normalized_call_meters_only_after_successful_response():
-    client = _openai_client()
-    result = extract_document(
-        _request(),
-        provider="openai",
-        api_key="key",
-        model="gpt-4o-mini",
-        user_id=88,
-        client=client,
-    )
-    assert result.raw_text == '{"name": "Ada"}'
-    assert current_user_spend_cents(88) == 1
-
-
-@override_settings(AI_COST_LIMIT_ENABLED=True, AI_DAILY_COST_LIMIT_CENTS=500)
-def test_failed_provider_request_is_not_charged():
-    with pytest.raises(DocumentExtractionError):
-        extract_document(
-            _request(),
-            provider="openai",
-            api_key="key",
-            model="gpt-4o-mini",
-            user_id=89,
-            client=_openai_client(error=_ProviderFailure()),
-        )
-    assert current_user_spend_cents(89) == 0
-
-
-@override_settings(AI_COST_LIMIT_ENABLED=True, AI_DAILY_COST_LIMIT_CENTS=500)
-def test_truncated_provider_response_is_charged_before_error_is_raised():
-    response = SimpleNamespace(
-        output_text="",
-        status="incomplete",
-        usage=SimpleNamespace(input_tokens=1000, output_tokens=1000),
-    )
-    client = SimpleNamespace(responses=_RecordingEndpoint(response))
-    with pytest.raises(DocumentExtractionError) as error:
-        extract_document(
-            _request(),
-            provider="openai",
-            api_key="key",
-            model="gpt-4o-mini",
-            user_id=90,
-            client=client,
-        )
-    assert error.value.code == OUTPUT_TRUNCATED
-    assert current_user_spend_cents(90) == 1
-
-
-@pytest.mark.parametrize("provider", ["openai", "anthropic"])
-@override_settings(AI_COST_LIMIT_ENABLED=True, AI_DAILY_COST_LIMIT_CENTS=1)
-def test_exhausted_budget_blocks_both_providers_before_client_call(provider):
-    charge_user(201, 1)
-    client = _openai_client() if provider == "openai" else _anthropic_client()
-    for _ in range(3):
-        with pytest.raises(AICostLimitExceeded):
-            extract_document(
-                _request(), provider=provider, api_key="key", model="gpt-4o-mini",
-                user_id=201, client=client,
-            )
-    endpoint = client.responses if provider == "openai" else client.messages
-    assert endpoint.calls == []
-
-
-@override_settings(AI_COST_LIMIT_ENABLED=True, AI_DAILY_COST_LIMIT_CENTS=1)
-def test_outstanding_reservation_blocks_provider_at_exhaustion():
-    reservation = reserve_for_extraction(user_id=202, request=_request(), model="gpt-4o-mini")
-    client = _openai_client()
-    with pytest.raises(AICostLimitExceeded):
-        extract_document(
-            _request(), provider="openai", api_key="key", model="gpt-4o-mini",
-            user_id=202, client=client,
-        )
-    assert client.responses.calls == []
-    release_reservation(reservation=reservation)
-
-
-@override_settings(AI_COST_LIMIT_ENABLED=True, AI_DAILY_COST_LIMIT_CENTS=10)
-def test_success_settles_once_and_releases_reservation(monkeypatch):
-    import django_core_micha.extraction.service as service
-
-    seen = []
-    real_driver = service.openai_driver.extract
-
-    def observing_driver(*args, **kwargs):
-        seen.append(sum(
-            _read_counter(_reservation_key(203, _today_key(), bucket))
-            for bucket in _reservation_buckets(time.time(), 30 * 60)
-        ))
-        return real_driver(*args, **kwargs)
-
-    monkeypatch.setattr(service.openai_driver, "extract", observing_driver)
-    client = _openai_client()
-    extract_document(
-        _request(), provider="openai", api_key="key", model="gpt-4o-mini",
-        user_id=203, client=client,
-    )
-    assert len(client.responses.calls) == 1
-    assert seen and seen[0] > 0  # admitted BEFORE the provider ran
-    assert current_user_spend_cents(203) == 1
-    now = time.time()
-    outstanding = sum(
-        _read_counter(_reservation_key(203, _today_key(), bucket))
-        for bucket in _reservation_buckets(now, 30 * 60)
-    )
-    assert outstanding == 0
-
-
-@override_settings(AI_COST_LIMIT_ENABLED=True, AI_DAILY_COST_LIMIT_CENTS=1)
-def test_definitively_unbilled_provider_error_releases_reservation(monkeypatch):
-    import django_core_micha.extraction.service as service
-
-    seen = []
-    real_driver = service.openai_driver.extract
-
-    def observing_driver(*args, **kwargs):
-        seen.append(sum(
-            _read_counter(_reservation_key(204, _today_key(), bucket))
-            for bucket in _reservation_buckets(time.time(), 30 * 60)
-        ))
-        return real_driver(*args, **kwargs)
-
-    monkeypatch.setattr(service.openai_driver, "extract", observing_driver)
-    error = Exception("bad request")
-    error.status_code = 400
-    with pytest.raises(DocumentExtractionError):
-        extract_document(
-            _request(), provider="openai", api_key="key", model="gpt-4o-mini",
-            user_id=204, client=_openai_client(error=error),
-        )
-    assert seen and seen[0] > 0  # reserved while the provider ran...
-    assert sum(
-        _read_counter(_reservation_key(204, _today_key(), bucket))
-        for bucket in _reservation_buckets(time.time(), 30 * 60)
-    ) == 0  # ...and released afterwards
-    assert current_user_spend_cents(204) == 0
-    client = _openai_client()
-    extract_document(
-        _request(), provider="openai", api_key="key", model="gpt-4o-mini",
-        user_id=204, client=client,
-    )
-    assert len(client.responses.calls) == 1
-
-
-@override_settings(AI_COST_LIMIT_ENABLED=True, AI_DAILY_COST_LIMIT_CENTS=1)
-def test_ambiguous_provider_error_keeps_reservation_and_blocks_retries():
-    client = _openai_client(error=_ProviderFailure())
-    with pytest.raises(DocumentExtractionError):
-        extract_document(
-            _request(), provider="openai", api_key="key", model="gpt-4o-mini",
-            user_id=205, client=client,
-        )
-    assert len(client.responses.calls) == 1
-    with pytest.raises(AICostLimitExceeded):
-        extract_document(
-            _request(), provider="openai", api_key="key", model="gpt-4o-mini",
-            user_id=205, client=_openai_client(),
-        )
-    client = _openai_client()
-    with pytest.raises(AICostLimitExceeded):
-        extract_document(
-            _request(), provider="openai", api_key="key", model="gpt-4o-mini",
-            user_id=205, client=client,
-        )
-    assert client.responses.calls == []
-
-
 @override_settings(AI_COST_LIMIT_ENABLED=True, AI_DAILY_COST_LIMIT_CENTS=10)
 def test_reservation_expiry_releases_abandoned_allowance(monkeypatch):
     import django_core_micha.extraction.cost_guard as cost_guard
@@ -1021,55 +853,6 @@ def test_budget_is_isolated_by_environment_and_existing_rollout_usage():
 
 
 @override_settings(AI_COST_LIMIT_ENABLED=True, AI_DAILY_COST_LIMIT_CENTS=3)
-def test_concurrent_admission_uses_real_atomic_cache_and_limits_provider_calls(monkeypatch):
-    import django_core_micha.extraction.service as service
-
-    workers = 6
-    ready = threading.Barrier(workers)
-    release_provider = threading.Event()
-    calls = []
-
-    def blocked_provider(*args, **kwargs):
-        calls.append(1)
-        assert release_provider.wait(5)
-        return ExtractionResult("{}", {}, SimpleNamespace(input_tokens=10, output_tokens=5))
-
-    monkeypatch.setattr(service.openai_driver, "extract", blocked_provider)
-
-    def worker():
-        ready.wait(timeout=5)
-        try:
-            service.extract_document(
-                _request(), provider="openai", api_key="key", model="gpt-4o-mini",
-                user_id=209, client=object(),
-            )
-            return "admitted"
-        except AICostLimitExceeded:
-            return "denied"
-
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        futures = [pool.submit(worker) for _ in range(workers)]
-        # Denied workers finish at once; at most 3 can ever be admitted (blocked).
-        deadline = time.monotonic() + 5
-        while time.monotonic() < deadline and sum(f.done() for f in futures) < workers - 3:
-            time.sleep(0.01)
-        # Admission is conservative under contention: concurrent requests may deny
-        # each other, but the reserved total never exceeds the cap.
-        outstanding = sum(
-            _read_counter(_reservation_key(209, _today_key(), bucket))
-            for bucket in _reservation_buckets(time.time(), 30 * 60)
-        )
-        assert outstanding <= 3
-        release_provider.set()
-        outcomes = [future.result(timeout=5) for future in futures]
-    admitted = outcomes.count("admitted")
-    assert admitted <= 3
-    assert len(calls) == admitted
-    assert outcomes.count("denied") == workers - admitted
-    assert current_user_spend_cents(209) == admitted
-
-
-@override_settings(AI_COST_LIMIT_ENABLED=True, AI_DAILY_COST_LIMIT_CENTS=3)
 def test_sequential_admission_admits_exactly_the_affordable_count():
     reservations = [
         reserve_for_extraction(user_id=211, request=_request(), model="gpt-4o-mini")
@@ -1084,15 +867,10 @@ def test_sequential_admission_admits_exactly_the_affordable_count():
 
 
 @override_settings(AI_COST_LIMIT_ENABLED=True, AI_DAILY_COST_LIMIT_CENTS=10)
-def test_cache_failure_blocks_provider_before_call(monkeypatch):
+def test_cache_failure_blocks_admission(monkeypatch):
     monkeypatch.setattr(cache, "add", lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("cache down")))
-    client = _openai_client()
     with pytest.raises(AICostAccountingUnavailable):
-        extract_document(
-            _request(), provider="openai", api_key="key", model="gpt-4o-mini",
-            user_id=210, client=client,
-        )
-    assert client.responses.calls == []
+        reserve_for_extraction(user_id=210, request=_request(), model="gpt-4o-mini")
 
 
 @override_settings(AI_COST_LIMIT_ENABLED=True, AI_DAILY_COST_LIMIT_CENTS=3)

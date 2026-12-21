@@ -1,45 +1,25 @@
-import copy
 import pytest
 from django.test import override_settings
-from django_core_micha.ai_policy.masking import apply_masking, get_masking_profile
-from django_core_micha.ai_policy.policy import PolicyError
+from django_core_micha.ai_policy.masking import get_masking_profile
 
 pytestmark = pytest.mark.django_db
 
-
-def publication(revision=1):
-    def rule():
-        return {"action": "mask", "restorable": False}
-    return {"schema": 1, "revision": revision, "environment": "test", "profiles": {
-        "baseline": {"id": "baseline", "version": 1, "includes": [], "detectors": ["deterministic"],
-                     "types": {k: rule() for k in ("birth_date", "iban", "bank_account_number", "card_number")}, "name_restoration": "none"},
-        "context": {"id": "context", "version": 2, "includes": ["baseline"], "detectors": ["deterministic", "local_context"],
-                    "types": {k: rule() for k in ("person_name", "address", "phone", "email")}, "name_restoration": "none"}}}
+BASELINE = {"birth_date": False, "iban": False, "bank_account_number": False, "card_number": False}
 
 
-@override_settings(DCM_AI_POLICY_ENABLED=True, DCM_AI_POLICY_APP_ID="app", DCM_AI_POLICY_ENVIRONMENT="test")
-def test_independent_revision_identity_and_conflicts():
-    assert apply_masking(publication(2))
-    same = publication(2)
-    same["profiles"]["context"]["detectors"].reverse()
-    assert not apply_masking(same)
-    assert not apply_masking(publication(1))
-    bad = copy.deepcopy(same)
-    bad["profiles"]["context"]["version"] = 3
-    with pytest.raises(PolicyError):
-        apply_masking(bad)
-    assert get_masking_profile("context").revision == 2
-    assert "iban" in get_masking_profile("context").types
-    with override_settings(DCM_AI_POLICY_APP_ID="other"):
-        assert get_masking_profile("baseline") is None
-
-
-@override_settings(DCM_AI_POLICY_ENABLED=True, DCM_AI_POLICY_APP_ID="app", DCM_AI_POLICY_ENVIRONMENT="test")
-def test_masking_revision_is_bounded_by_signed_64_bit():
-    maximum = (1 << 63) - 1
-    assert apply_masking(publication(maximum))
-    with pytest.raises(PolicyError):
-        apply_masking(publication(maximum + 1))
+@pytest.mark.parametrize("settings_override", [
+    {},
+    {"DCM_AI_POLICY_ENABLED": True, "DCM_AI_POLICY_APP_ID": "app", "DCM_AI_POLICY_ENVIRONMENT": "test"},
+])
+def test_builtin_profiles_do_not_depend_on_a_configured_policy(settings_override):
+    with override_settings(**settings_override):
+        baseline, context = get_masking_profile("baseline"), get_masking_profile("context")
+        assert (baseline.id, baseline.revision, baseline.version, baseline.requires_detector) == ("baseline", 1, 1, False)
+        assert baseline.types == BASELINE
+        assert (context.id, context.revision, context.version, context.requires_detector) == ("context", 1, 1, True)
+        assert context.types == {**BASELINE, "person_name": True, "address": False, "phone": False, "email": False}
+        for other in ("standard", "", None, "Context"):
+            assert get_masking_profile(other) is None
 
 
 def test_workload_capability_and_digest(settings):

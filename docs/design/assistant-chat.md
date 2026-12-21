@@ -10,7 +10,7 @@ Enrolled deployments also add `django_core_micha.ai_policy` and run its migratio
 
 Run `manage.py sync_ai_policy --watch` as a deployment-managed worker to maintain contact even when no chat is open. It fetches the app's whole AI configuration state from `GET /api/app-config/` (ETag, `304` leaves the stored copy unchanged) and keeps the last good copy during a transport outage. There are no revisions or acknowledgements. Without a received state, every model call is denied `not_served`.
 
-For the shared receipt reader, set `DCM_RECEIPTS_AI_POLICY_CATALOGUE` to the locally approved source/model rows with `driver`, `source_id`, `model` and `efforts`. `DCM_RECEIPTS_DISCLOSED_PROVIDERS` lists the providers covered by the receipt disclosure (`openai`, `anthropic`); when unset, only `DCM_RECEIPTS_PROVIDER` is eligible. The first eligible catalogue row among those providers is the route, and invalid settings or an undeclared route are refused before dispatch. `DCM_RECEIPTS_EFFORT` must be supported by the selected model. A missing or incompatible row makes recognition unavailable before any provider receives the document.
+The shared receipt reader chooses among the released models of the stored configuration state; `DCM_RECEIPTS_AI_POLICY_CATALOGUE` was removed. `DCM_RECEIPTS_DISCLOSED_PROVIDERS` lists the providers covered by the receipt disclosure (`openai`, `anthropic`); when unset, only `DCM_RECEIPTS_PROVIDER` is eligible. The state's default model is used when its family is disclosed, otherwise the first released model of a disclosed family, with the account of the state's `providers` for that family. Invalid settings or an undeclared route are refused before dispatch. `DCM_RECEIPTS_EFFORT` must be released for the selected model. A missing or unreleased model makes recognition unavailable before any provider receives the document.
 
 The revisioned policy path (`families`, `allowed`/`standard`, the group selection and its `policy: {revision}` catalogue field, `verified_execution`, Access v1/v2 and `DCM_AI_POLICY_SHARED_EXTRACTION_DEFAULT`) is removed. In a managed deployment the assistant runs its app-owned catalogue (`DCM_ASSISTANT_CATALOGUE`); a row is offered only when its provider account is configured here through `DCM_AI_POLICY_SOURCES`. The model release, tiers, efforts, provider account per family and default model of the central state are read through `ai_policy.app_config` and applied by the assistant in DCM-BILL-31.
 
@@ -20,7 +20,7 @@ Direct workloads call `django_core_micha.ai_policy.resolver.resolve_workload` im
 
 ### Managed document extraction
 
-The receipt reader takes the first eligible row of `DCM_RECEIPTS_AI_POLICY_CATALOGUE` (see above) whose driver belongs to a disclosed provider and whose efforts include `DCM_RECEIPTS_EFFORT`. If no row qualifies or the route becomes unavailable before dispatch, extraction fails without trying another source or subscription. Receipt consent, provider disclosure and cost limits still apply. This option requires neither Assistant nor Billing and grants no chat or completion access.
+The receipt reader takes a released model of a disclosed provider family whose released efforts include `DCM_RECEIPTS_EFFORT` (see above). If no model qualifies or the route becomes unavailable before dispatch, extraction fails without trying another source or subscription. Receipt consent, provider disclosure and cost limits still apply. This option requires neither Assistant nor Billing and grants no chat or completion access.
 
 ## App hooks and settings
 

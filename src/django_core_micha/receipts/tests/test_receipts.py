@@ -13,7 +13,7 @@ from PIL import Image
 
 from django_core_micha.ai_prices import price_usage
 from django_core_micha.extraction import DocumentExtractionError, ExtractionResult, TokenUsage, validate_schema
-from django_core_micha.extraction.cost_guard import AICostLimitExceeded
+from django_core_micha.extraction.errors import ExtractionDenied
 from django_core_micha.receipts import reader, views
 from django_core_micha.receipts.consent import grant, has_consent, import_consents, revoke
 from django_core_micha.receipts.errors import ReceiptError, STATUS
@@ -166,9 +166,9 @@ def test_spend_cap_count_limit_and_no_limit(monkeypatch):
         with pytest.raises(ReceiptError) as e:reader.read_receipts(u,image_bytes())
         assert e.value.code=="count_limit_reached"
     with override_settings(DCM_RECEIPTS_DAILY_LIMIT=None):reader.read_receipts(u,image_bytes())
-    monkeypatch.setattr(reader,"extract_document",lambda *a,**k:(_ for _ in ()).throw(AICostLimitExceeded(user_id=u.pk,used_cents=1,limit_cents=1)))
+    monkeypatch.setattr(reader,"extract_document",lambda *a,**k:(_ for _ in ()).throw(ExtractionDenied("monthly_cap_reached")))
     with pytest.raises(ReceiptError) as e:reader.read_receipts(u,image_bytes())
-    assert e.value.code=="spend_cap_reached"
+    assert e.value.code=="monthly_cap_reached" and e.value.status==429
 
 def test_provider_error_mapping_and_failed_attempt_consumes_count(monkeypatch):
     from django.core.cache import cache
@@ -308,8 +308,8 @@ def test_rest_error_bodies_are_stable_redacted_and_nothing_is_stored(monkeypatch
         req=rf.post("/read/",data={"file":SimpleUploadedFile("x.jpg",image_bytes(),content_type="image/jpeg")});req.user=u;return views.read_view(req)
     models=[m for m in apps.get_models() if m is not ReceiptConsent]
     before={m:m.objects.count() for m in models}
-    monkeypatch.setattr(reader,"extract_document",lambda *a,**k:(_ for _ in ()).throw(AICostLimitExceeded(user_id=u.pk,used_cents=1,limit_cents=1)))
-    resp=post();assert resp.status_code==429 and json.loads(resp.content)=={"code":"spend_cap_reached"}
+    monkeypatch.setattr(reader,"extract_document",lambda *a,**k:(_ for _ in ()).throw(ExtractionDenied("monthly_cap_reached")))
+    resp=post();assert resp.status_code==429 and json.loads(resp.content)=={"code":"monthly_cap_reached"}
     monkeypatch.setattr(reader,"extract_document",lambda *a,**k:(_ for _ in ()).throw(RuntimeError("sk-secret-detail")))
     resp=post();assert resp.status_code==503 and json.loads(resp.content)=={"code":"provider_unavailable"} and b"sk-secret" not in resp.content
     monkeypatch.setattr(reader,"extract_document",lambda *a,**k:fake_result({"receipts":[]}))

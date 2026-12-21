@@ -34,3 +34,12 @@ class DocumentExtractionError(Exception):
         self.status_code = status_code
         self.response = response
         self.provider_request_started = provider_request_started
+
+
+class ExtractionDenied(DocumentExtractionError):
+    """``ai_guard`` refused the call before any provider request; ``code`` is the guard's denial code."""
+
+    STATUS = {"monthly_cap_reached": 429, "insufficient_tokens": 429}
+
+    def __init__(self, code: str):
+        super().__init__(code, "The AI call was refused.", self.STATUS.get(code, 503))

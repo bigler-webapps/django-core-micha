@@ -5,7 +5,7 @@ from unittest.mock import patch
 import pytest
 from django.contrib.auth import get_user_model
 from django.utils import timezone
-from django_core_micha.ai_policy.masking import apply_masking, get_masking_profile
+from django_core_micha.ai_policy.masking import get_masking_profile
 from django_core_micha.billing import fx, metering, metering_audit, metering_prices, metering_settlement
 from django_core_micha.billing.tests.fx_support import seed_fx_snapshot
 from django_core_micha.billing.metering import reconcile_ai_reservations, release_ai_reservation, reserve_ai_cost
@@ -27,16 +27,6 @@ def test_metering_does_not_change_masking_or_purchase(settings):
     settings.AI_MODEL_PRICES_USD_PER_MILLION = {'cheap': {'input': '4000', 'output': '0', 'currency': 'CHF'}}
     user = get_user_model().objects.create_user(username='masking-compatibility')
     grant_tokens(user, 1, reference='grant', purpose='test')
-    settings.DCM_AI_POLICY_ENABLED = True
-    settings.DCM_AI_POLICY_APP_ID = 'example'
-    settings.DCM_AI_POLICY_ENVIRONMENT = 'test'
-    def profile(name, kinds, includes, detectors):
-        return {'id': name, 'version': 1, 'includes': includes, 'detectors': detectors,
-                'types': {kind: {'action': 'mask', 'restorable': False} for kind in kinds},
-                'name_restoration': 'none'}
-    apply_masking({'schema': 1, 'revision': 1, 'environment': 'test', 'profiles': {
-        'baseline': profile('baseline', ('birth_date', 'iban', 'bank_account_number', 'card_number'), [], ['deterministic']),
-        'context': profile('context', ('person_name', 'address', 'phone', 'email'), ['baseline'], ['deterministic', 'local_context'])}})
     before = get_masking_profile('baseline')
     assert before is not None
     def check(): assert get_masking_profile('baseline') == before

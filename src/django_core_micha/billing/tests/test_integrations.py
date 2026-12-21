@@ -23,10 +23,10 @@ def test_completion_integration(monkeypatch):
 @pytest.mark.django_db
 def test_extraction_integration(monkeypatch):
     from django_core_micha.extraction import service
+    from tests.ai_config_support import store_config
+    store_config()
     u=user()
-    monkeypatch.setattr(service,"reserve_for_extraction",lambda **k:None)
-    monkeypatch.setattr(service,"charge_user_for_response",lambda **k:None)
     monkeypatch.setattr(service.openai_driver,"extract",lambda *a,**k:ExtractionResult("ok",{},TokenUsage(4,5,9)))
     request=ExtractionRequest("sys","prompt",{},20,"medium",{})
-    service.extract_document(request,provider="openai",api_key="x",model="gpt-4o-mini",user_id=u.pk)
+    service.extract_document(request,provider="openai",api_key="x",model="m-std",user_id=u.pk)
     assert AICostRecord.objects.filter(purpose="extraction",user=u,input_tokens=4).exists()

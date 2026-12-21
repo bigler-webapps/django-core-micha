@@ -140,8 +140,8 @@ def _read_counter(key: str) -> int:
     return max(0, int(value or 0))
 
 
-def _reservation_estimate(request, model: str) -> int:
-    """Estimate prompt and bounded input bytes without reserving the whole cap."""
+def estimate_input_tokens(request) -> int:
+    """Pessimistic input-token estimate of an extraction request (prompt text and bounded input bytes)."""
     cacheable_prefix = getattr(request, "cacheable_prefix", None)
     prefix_text = f"{cacheable_prefix}\n" if cacheable_prefix else ""
     text = f"{request.system_prompt}\n{prefix_text}{request.user_prompt}\n{request.schema!r}\n{request.pdf_text or ''}"
@@ -154,6 +154,13 @@ def _reservation_estimate(request, model: str) -> int:
         # Binary/image tokenization varies by provider; use a conservative capped
         # byte heuristic so large uploads do not reserve an unbounded amount.
         input_tokens += min(40_000, (len(payload) + 2) // 3)
+    return input_tokens
+
+
+def _reservation_estimate(request, model: str) -> int:
+    """Estimate prompt and bounded input bytes without reserving the whole cap."""
+    cacheable_prefix = getattr(request, "cacheable_prefix", None)
+    input_tokens = estimate_input_tokens(request)
     output_tokens = max(1, int(request.max_output_tokens))
     # A cache breakpoint is emitted only for text-only prefix requests. Modality
     # content remains complete, uncached context on the unsupported routes.
