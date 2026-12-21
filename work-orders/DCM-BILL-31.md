@@ -42,7 +42,7 @@ WO-Format: 2
 - Tier: 3 (AI billing of every app; who may use the subscription route is an authorization decision).
 - Effort: 6/10.
 - Rollback stance: forward-only (recover with compatible code); decided by the operator 2026-12-21.
-- Precondition: DCM-BILL-27 and DCM-BILL-32 have landed on `main`. DCM-BILL-32 removes the `rows` parameter of `resolve_workload`; this WO adapts `completion.py` to it.
+- Precondition: DCM-BILL-27 and DCM-BILL-32 have landed on `main`. DCM-BILL-32 (cde0cd4) kept the `rows` keyword of `resolve_workload` and the `local_rows` path only as a transitional path for the assistant; this WO removes both and adapts every caller that still passes them: `turns.py`, `title.py`, `completion.py` and `catalogue.py` (deleted here).
 - Sensitive surface approved with Gate #1: the subscription route opens only to superusers with `operator_subscription` on.
 
 ## Risks
@@ -77,6 +77,7 @@ WO-Format: 2
 - Model choice and catalogue: `src/django_core_micha/assistant/catalogue.py` (levels, `:200` cost limit validation), `src/django_core_micha/assistant/group_chat_selection.py`, `src/django_core_micha/assistant/group_chat_completion.py`
 - Cost limit and catalogue cost hook: `src/django_core_micha/assistant/limit.py:38`, `src/django_core_micha/assistant/views.py:95` (`_catalogue_hook("COST_TO_TOKENS")`)
 - Subscription route: `src/django_core_micha/assistant/subscription_route.py`
+- `resolve_workload` `rows` / `local_rows` callers: `src/django_core_micha/assistant/turns.py`, `src/django_core_micha/assistant/title.py`, `src/django_core_micha/assistant/completion.py`, `src/django_core_micha/assistant/catalogue.py`; the keyword in `src/django_core_micha/ai_policy/resolver.py`
 - Provider credentials: `src/django_core_micha/assistant/credentials.py:2`, `src/django_core_micha/assistant/completion.py:25`, lookup `src/django_core_micha/ai_policy/resolver.py:46`, `:53` (used, not changed)
 - Turn billing (shared files, billing parts only): `src/django_core_micha/assistant/turns.py`, `src/django_core_micha/assistant/drivers/base.py`
 - Guard, groups and state: `src/django_core_micha/ai_policy/ai_guard` and `billing.groups` and the stored configuration state, all from DCM-BILL-27 (used, not changed)
