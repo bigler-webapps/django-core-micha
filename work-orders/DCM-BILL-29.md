@@ -16,6 +16,7 @@ WO-Format: 2
   - **Project binding.** The payer binds a project to the team, or unbinds it, in one step. There is no request/confirm round and no binding revision.
   - **Which tokens pay.**
     - A member working in a bound project pays from the team pool: `ai_guard.reserve(..., team=...)`.
+    - When the pool cannot cover the call, it is paid from the member's own tokens (operator decision 2026-12-21). The reservation tells the app that it fell back, so the app can show a notice. With neither enough pool nor own tokens the call is denied `insufficient_tokens`. One call is paid from one source, never split.
     - In any other project the member pays with their own tokens.
     - A non-member in a bound project pays with their own tokens.
   - **Limits.** The only per-person limit is the member's group cap from DCM-BILL-27. Per-member ceilings are gone.
@@ -57,6 +58,7 @@ WO-Format: 2
   - `max_members` is enforced, counting pending invitations.
 - Paying source:
   - member in a bound project: pool;
+  - member in a bound project with an exhausted pool: own tokens, the reservation marks the fallback; with no own tokens either: `insufficient_tokens`;
   - member elsewhere: own tokens;
   - non-member in a bound project: own tokens;
   - `privileged` member: no tokens and no pool use.
