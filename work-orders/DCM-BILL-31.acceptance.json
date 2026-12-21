@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "wo": "DCM-BILL-31",
+  "criteria": [
+    {"id": "DCM-BILL-31-T1", "type": "T", "scope": "backend"}
+  ]
+}

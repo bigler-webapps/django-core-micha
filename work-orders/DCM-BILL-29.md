@@ -99,7 +99,7 @@ Tier 3: general lenses and `sec_review`, concurrently. No frontend.
 
 ## Register + commit
 
-Register through `wo.py`; no version bump: the joint major is released once at the end (operator approves the version).
+Register through `wo.py`. No version bump, unless this is the last WO of the joint major on dcm `main`: then bump the major to the version the operator approved, as recorded under `## Gate record`.
 
 ## Gate record
 
