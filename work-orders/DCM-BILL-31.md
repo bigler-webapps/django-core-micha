@@ -8,7 +8,7 @@ WO-Format: 2
 - Ziel: the assistant chooses models only from the central release of the configuration state, pays every model call through `billing.ai_guard`, and decides the Claude subscription route from superuser status and the global `operator_subscription` switch. No app-owned model catalogue or billing hook remains.
 - Expected outcome:
   - This is on dcm `main` as part of the joint major (no version bump of its own).
-  - **Models the user can choose:** the released models of the stored configuration state (DCM-BILL-27), with its default model, the same for every group.
+  - **Models the user can choose:** the released models of the stored configuration state (DCM-BILL-27), with its default model, the same for every group. Each call uses the model's central `effort`; the user does not choose an effort.
   - **Every model call of a turn:** `ai_guard.reserve` before the provider call, then `settle` or `release`.
     - One reference per call (`chat-turn:<turn_id>:<n>`).
     - `release` only when nothing reached the provider. Otherwise `settle` with known or estimated usage (`usage_estimated=True`). There is no "uncertain" state.

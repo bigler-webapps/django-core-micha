@@ -40,15 +40,16 @@ WO-Format: 2
   - **Body fields:**
     - `app_id`, `environment`
     - `served` (bool)
-    - `models`: a list of `{id, family, tier, thinking}`, the central release, the same for every app and group
+    - `models`: a list of `{id, family, tier, effort}`, where `effort` is one of `low`, `medium`, `high`, `max`, set centrally per model (operator decision 2026-12-21); the central release, the same for every app and group
+    - `providers`: per family one provider account id, for example `{openai: <account_id>, claude: <account_id>}`, chosen globally and the same for every app (operator decision 2026-12-21). It names the account only; the app holds the credentials for it. Stored and exposed to the assistant, which uses it for its provider route (assistant expert chat's WO)
     - `default_model`
     - `operator_subscription` (bool): one global switch, stored and exposed to the assistant, which decides the Claude subscription route from it and the superuser status (DCM-BILL-31, not this one)
-    - `groups`: `{user, privileged, operator}`, each `{monthly_cap_usd}`
+    - `groups`: `{user, privileged, operator}`, each `{monthly_cap_usd}`, always a number of at least 0 (0 blocks the group; there is no unlimited value; operator decision 2026-12-21)
     - `prices`: per model id `{usd_per_million_input, usd_per_million_output, tokens_per_million_input, tokens_per_million_output}`, and for audio routes `{usd_per_audio_second, tokens_per_audio_second}`
     - `catalogue`: a list, empty here (filled by BCO-BILL-6, consumed by DCM-BILL-28)
   - **Unknown fields** are ignored.
 - Decided rules:
-  - Every app with AI is served through this state: model release, tiers, thinking and default model come only from it. The state carries no provider credentials.
+  - Every app with AI is served through this state: model release, tiers, effort, provider account per family and default model come only from it. The state carries no provider credentials.
   - An app "sells" when its received `catalogue` is non-empty. In an app that does not sell, `user` is free up to the cap like the other groups.
   - The cap counts settled plus open reservations. A reservation is admitted when the cap still covers its maximum cost.
   - BCO keeps no personal accounts: the group lives only in the app.
