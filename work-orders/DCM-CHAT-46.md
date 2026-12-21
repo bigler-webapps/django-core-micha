@@ -108,4 +108,6 @@ Register through `wo.py`; land on dcm `main` without a version bump. Tell the Bi
 
 ## Gate record
 
+Gate #1 approved by the operator 2026-12-21 (BCO Expertenchat, answer "Gate #1 freigeben" for the whole billing package; removals, schema drops, the masking id check and the write gate as named in the Envelope)
+
 ## Completion

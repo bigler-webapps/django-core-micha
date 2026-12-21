@@ -94,6 +94,8 @@ Register through `wo.py`. No version bump, unless this is the last WO of the joi
 
 ## Gate record
 
+Gate #1 approved by the operator 2026-12-21 (BCO Expertenchat, answer "Gate #1 freigeben" for the whole billing package; removals, schema drops, the masking id check and the write gate as named in the Envelope)
+
 - Operator decision 2026-12-21 (billing expert chat, question round on the review route): whole-file deletions are reviewed by path list; changed code goes through size-split parts of at most about 150K characters.
 
 ## Completion
