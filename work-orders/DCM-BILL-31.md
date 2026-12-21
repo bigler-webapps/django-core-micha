@@ -42,7 +42,7 @@ WO-Format: 2
 - Tier: 3 (AI billing of every app; who may use the subscription route is an authorization decision).
 - Effort: 6/10.
 - Rollback stance: forward-only (recover with compatible code); decided by the operator 2026-12-21.
-- Precondition: DCM-BILL-27 has landed on `main`.
+- Precondition: DCM-BILL-27 and DCM-BILL-32 have landed on `main`. DCM-BILL-32 removes the `rows` parameter of `resolve_workload`; this WO adapts `completion.py` to it.
 - Sensitive surface approved with Gate #1: the subscription route opens only to superusers with `operator_subscription` on.
 
 ## Risks
