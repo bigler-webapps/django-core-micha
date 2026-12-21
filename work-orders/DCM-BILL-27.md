@@ -42,7 +42,10 @@ WO-Format: 2
   - **Body fields:**
     - `app_id`, `environment`
     - `served` (bool)
-    - `models`: a list of `{id, family, tier, effort}`, where `effort` is one of `low`, `medium`, `high`, `max`, set centrally per model (operator decision 2026-12-21); the central release, the same for every app and group
+    - `models`: a list of `{id, family, tier, efforts, default_effort}`; the central release, the same for every app and group.
+      - `tier` is one of `spitze`, `gross`, `standard`, `schnell`.
+      - `efforts` is the non-empty list of released efforts out of `low`, `medium`, `high`, `max`. Among them the user chooses (operator decision 2026-12-21).
+      - `default_effort` is one of `efforts`.
     - `providers`: per family one provider account id, for example `{openai: <account_id>, claude: <account_id>}`, chosen globally and the same for every app (operator decision 2026-12-21). It names the account only; the app holds the credentials for it. Stored and exposed to the assistant, which uses it for its provider route (assistant expert chat's WO)
     - `default_model`
     - `operator_subscription` (bool): one global switch, stored and exposed to the assistant, which decides the Claude subscription route from it and the superuser status (DCM-BILL-31, not this one)
