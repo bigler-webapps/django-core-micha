@@ -22,6 +22,13 @@ WO-Format: 2
   - **Limits.** The only per-person limit is the member's group cap from DCM-BILL-27. Per-member ceilings are gone.
   - **Features.** While the purchase is active, the payer and every accepted member hold the features of the `team_monthly` catalogue entry (DCM-BILL-28). A member who leaves or is removed loses them.
   - **Free groups.** `privileged` and `operator` members never draw from the pool (they pay no tokens anywhere).
+  - **App API** under the core's billing URLs, the contract the ucm team components (UCM-BILL-15) consume:
+    - `GET team/` returns, for the payer, the team with pool balance, members, pending invitations, `max_members` and bound project references; for a member, the team name, the payer's name, the pool balance and the bound project references; for anyone, the invitations addressed to their verified e-mail;
+    - payer only: `POST team/invitations/` with `{email}`, `DELETE team/invitations/<id>/`, `DELETE team/members/<user_id>/`, `PUT team/bindings/<project_ref>/` and `DELETE team/bindings/<project_ref>/`;
+    - invited person only: `POST team/invitations/<id>/accept/` and `/decline/`; a withdrawn invitation answers 410;
+    - member only: `POST team/leave/`;
+    - `GET team/sources/?projects=<ref>,...` returns per reference the paying source for the signed-in user (`team_pool`, `own_tokens` or `own_account`) with its balance, so the app's project list and project screen show the same source.
+    - `team/seats/` goes.
 - Existing capabilities: `billing/models.py` (`TeamSeat`, `TeamBinding`), `billing/seat_invitations.py` (invite, withdraw, accept, decline), `billing/team_billing.py` (`reserve_team_cost`, `original_payer`), `billing/team_contracts.py` (`may_manage`).
 
 ## Scope + non-goals
@@ -63,6 +70,7 @@ WO-Format: 2
   - non-member in a bound project: own tokens;
   - `privileged` member: no tokens and no pool use.
 - Binding and unbinding take one call by the payer; anyone else gets 403.
+- App API: `team/` answers per role as above; each payer-only, invited-only and member-only route refuses the other roles (403); `team/sources/` names the same source `ai_guard` charges for each case under Paying source.
 
 ---
 
@@ -72,7 +80,7 @@ WO-Format: 2
 
 - Team models: `src/django_core_micha/billing/models.py:21` (`TeamPackage`), `:27` (`TeamSeat`), `:40` (`TeamBinding`)
 - Binding and pool: `src/django_core_micha/billing/team_billing.py:61` (`confirm_binding`, ceilings), `:87`, `:202` (`reserve_team_cost`), `:218`, `:240` (`original_payer`)
-- Invitations: `src/django_core_micha/billing/seat_invitations.py:86`, `:99`, `:135`, `:162`
+- Invitations: `src/django_core_micha/billing/seat_invitations.py:86`, `:99`, `:135`, `:162`; routes `src/django_core_micha/billing/urls.py:5`
 - Management rights: `src/django_core_micha/billing/team_contracts.py:12`, `:62`; team claims `src/django_core_micha/billing/team_terms.py:56`
 - Purchase state and guard from DCM-BILL-28 and DCM-BILL-27 (`billing.ai_guard`, `team=`)
 - Consumer reference for the app side: maana `backend/maana_billing/team_context.py`, `team_metering.py`, `team_binding.py` (read only, not edited here)

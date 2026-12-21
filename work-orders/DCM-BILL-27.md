@@ -16,7 +16,9 @@ WO-Format: 2
 - In scope:
   - **Config sync.** `sync_ai_policy` reads the new state instead of the revisioned policy. It stores the state and serves it to the AI policy, catalogue and price consumers in the core.
   - **Local state.** Without BCO (local stacks, tests, CI) the same state is read from a local JSON file named by one setting, in the endpoint's shape. With neither a received state nor a local file, every call is denied `not_served`.
-  - **Group assignment.** The assignment table, and a superuser-only read and write API for one user's group.
+  - **Group assignment.** The assignment table, and a superuser-only API under the core's billing URLs, which the ucm group column (UCM-BILL-15) consumes:
+    - `GET groups/` returns `{<user_id>: <group>}` for every user, so any app's own user list can join it by id;
+    - `PUT groups/<user_id>/` with `{group}` sets `user` or `privileged`; `operator` and a superuser target are refused (400).
   - **Cap ledger.** A per user, app and calendar month ledger in USD micros. It uses the same month definition as today's `assistant/limit.py`.
   - **`billing.ai_guard` with the agreed interface:**
     - `reserve(user, *, reference, purpose, model, max_input_tokens=None, max_output_tokens=None, max_audio_seconds=None, team=None)` returns a reservation or raises `AIUsageDenied(code)`. The codes are `not_served`, `model_not_released`, `monthly_cap_reached`, `insufficient_tokens` and `unpriced_route`.

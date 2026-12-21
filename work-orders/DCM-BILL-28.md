@@ -13,6 +13,12 @@ WO-Format: 2
   - **Trial.** It is free, needs no payment details and makes no BCO call. It is a catalogue entry of kind `trial` with `duration_days` and `tokens`. It can be activated at most once per account and app; that record survives the trial's end. While active, it gives the features listed in its catalogue entry.
   - **Features** (operator decisions 2026-12-21). The app declares its features as a list of `{key, label}` in one setting. The sync sends that list with `PUT /api/app-config/features/` when it differs from the last list sent, without revision or acknowledgement. A feature key in a catalogue entry that the app no longer declares is ignored. The plan-to-feature mapping `DCM_BILLING_PLAN_FEATURES` is replaced by the entry's `features`.
   - **Catalogue source.** The catalogue comes from the `catalogue` field of the app configuration state (DCM-BILL-27). Entries of other kinds are ignored.
+  - **App API** under the core's billing URLs, the contract the ucm subscription page (UCM-BILL-15) consumes; each acts for the signed-in user:
+    - `GET me/` returns the `usage_state`, the token balance, the user's purchases (`id`, `kind`, `status`, `period_end`, `product_id`), the trial state (`available` | `active` with its end and remaining tokens | `used`), the catalogue entries with their prices and the price card;
+    - `POST checkout/` with `product_id` and `currency` starts the checkout; `checkout/attempts/<reference>/` stays;
+    - `POST trial/` activates the trial;
+    - `POST purchases/<id>/cancel/` and `POST purchases/<id>/resume/` cancel and resume the user's own purchase; another user's purchase answers 404; a BCO `409` passes its code through.
+    - `contracts/`, `contracts/<reference>/cancel/`, `contracts/<reference>/withdraw/`, `withdrawal/` with its sub-routes and `portal/` go.
 - Existing capabilities: `billing/central_payments.py` (`CentralPaymentClient`, billing identity transport, `create_checkout`), `billing/effective.py` (`resolve_effective_billing`), token grants and debits in `billing/services.py`, trial debit precedence in `billing/services.py:95`.
 
 ## Scope + non-goals
@@ -51,6 +57,7 @@ WO-Format: 2
 ## Required evidence
 - Purchase sync: `active` grants once per period; a re-poll does not grant again; the next `period_start` grants again; `token_package` grants once; `refunded` removes the remaining tokens of that purchase and ends access; `cancel_scheduled` keeps access until `period_end`; `ended` ends access. Tested with a fake transport.
 - Cancel and resume reach the transport, store the returned state, and pass a `409` code through.
+- App API: `me/` returns the fields above for a user with a purchase, a trial and none; cancel and resume on another user's purchase answer 404; `checkout/` without a valid `currency` answers 400; the removed routes answer 404.
 - Features: an active purchase or trial gives exactly its entry's declared keys, an undeclared key is ignored, and a changed declaration is sent once.
 - Trial: activation grants tokens and its entry's features for `duration_days`; a second activation on the same account is refused, also after expiry; no BCO call happens.
 - The catalogue ignores unknown kinds.
@@ -65,7 +72,7 @@ WO-Format: 2
 - Central client: `src/django_core_micha/billing/central_payments.py:98` (checkout), `:110` (cancel), `:113` (withdraw), `:116` (pull), `:119` (acknowledge), refusal codes `:17`, `:79`
 - Delivery machinery replaced: `src/django_core_micha/billing/central_sync.py:12`, `:39`, `src/django_core_micha/billing/payment_delivery.py:281`, `:287`, `:340`, `:376`, `src/django_core_micha/billing/payment_delivery_refunds.py`
 - Central withdrawal and object checkout replaced: `src/django_core_micha/billing/central_withdrawal.py:29`, `:40`, `:72`, `:87`, `:115`, `src/django_core_micha/billing/central_object_checkout.py:17`, `src/django_core_micha/billing/central_object_delivery.py`
-- Views: `src/django_core_micha/billing/views.py:76` (trial grant), `:564` (contract_cancel), `:603` (contract_withdraw)
+- Views: `src/django_core_micha/billing/views.py:76` (trial grant), `:564` (contract_cancel), `:603` (contract_withdraw); routes `src/django_core_micha/billing/urls.py:5`-`:7`
 - Entitlement and plan features: `src/django_core_micha/billing/effective.py:121`, catalogue handling `src/django_core_micha/billing/offer_catalogue.py`
 - Token grants and debit order: `src/django_core_micha/billing/services.py:95`
 - Configuration state from DCM-BILL-27 (the stored `catalogue` field).
