@@ -5,26 +5,27 @@ from asgiref.sync import async_to_sync
 from django.contrib.auth import get_user_model
 from django.test import override_settings
 
+from django_core_micha.ai_policy.models import AIGuardReservation
 from django_core_micha.assistant.models import AssistantChat, AssistantTurn
+
+from .release_support import CLAUDE_MODEL, model_row, release, superuser  # noqa: F401
 
 pytestmark = pytest.mark.django_db
 
 @pytest.fixture(autouse=True)
-def catalogue():
-    with override_settings(DCM_ASSISTANT_CATALOGUE=[
-        {"driver":"claude_cli","model":"claude-test","name":"CLI","efforts":["low","medium","high","max"],"billing":"subscription","default":True},
-        {"driver":"openai_api","model":"model","name":"API","efforts":["low","medium","high","max"],"billing":"pay_per_use"},
-    ]): yield
+def _release(release):
+    release(models=[CLAUDE_MODEL, "model"], operator_subscription=True)
 
 @pytest.fixture
-def user(): return get_user_model().objects.create_user(username="session-user", password="secret")
+def user(): return superuser("session-user")  # the Claude subscription route is open to the operator group
 
 @pytest.fixture
-def chat(user): return AssistantChat.objects.create(owner=user,selected_driver="claude_cli",selected_model="claude-test")
+def chat(user):
+    return AssistantChat.objects.create(owner=user,selected_driver="claude_cli",selected_model=CLAUDE_MODEL,
+                                        session_source_id="subscription")
 
 def _run(monkeypatch,chat,user,driver,frames):
     from django_core_micha.assistant import turns
-    monkeypatch.setattr(turns,"resolve_credential",lambda *_:("credential","deployment"))
     monkeypatch.setattr(turns,"build_system_prompt",lambda _:"system")
     monkeypatch.setattr(turns, "tools_for_chat", lambda chat: [])
     monkeypatch.setattr(turns,"_make_driver",lambda *_:driver)
@@ -33,7 +34,7 @@ def _run(monkeypatch,chat,user,driver,frames):
     return async_to_sync(run)
 
 def _session_file(chat,tmp_path,reference="stored"):
-    chat.session_driver="claude_cli"; chat.session_reference=reference; chat.save()
+    chat.session_driver="claude_cli"; chat.session_reference=reference; chat.session_source_id="subscription"; chat.save()
     project=tmp_path/str(chat.pk)/"config"/"projects"/"project-a"; project.mkdir(parents=True)
     (project/f"{reference}.jsonl").write_text("{}\n",encoding="utf-8")
 
@@ -90,19 +91,16 @@ def _former_policy(_chat):
 
 
 @pytest.mark.parametrize("kind", ["anthropic", "openai"])
-def test_lookup_continues_with_former_policy_setting(monkeypatch, user, kind):
+def test_lookup_continues_with_former_policy_setting(monkeypatch, release, kind):
     from django_core_micha.assistant import turns
-    from django_core_micha.assistant.drivers import anthropic_api, base, openai_api
+    from django_core_micha.assistant.drivers import anthropic_api, openai_api
     from django_core_micha.assistant.drivers.base import DriverError
     from django_core_micha.assistant.hooks import ToolSpec
     from django_core_micha.assistant.tests.test_lookup_authorization import Provider
-    from django_core_micha.extraction import cost_guard
 
-    for module in (base, openai_api):
-        monkeypatch.setattr(module, "_reserve", lambda *args: None)
-        monkeypatch.setattr(module, "release_unstarted", lambda *args: None)
-    monkeypatch.setattr(cost_guard, "settle_reservation", lambda **kwargs: None)
-    monkeypatch.setattr(openai_api, "settle_reservation", lambda **kwargs: None)
+    # An ordinary user: the model runs on its provider's API route, whatever the subscription switch says.
+    user = get_user_model().objects.create_user(username="session-api-user", password="secret")
+    release(models=[model_row("model", family="claude" if kind == "anthropic" else "openai")])
     client = Provider()
     driver = anthropic_api.AnthropicDriver(client) if kind == "anthropic" else openai_api.OpenAIDriver(client)
     route = "anthropic_api" if kind == "anthropic" else "openai_api"
@@ -114,16 +112,12 @@ def test_lookup_continues_with_former_policy_setting(monkeypatch, user, kind):
             raise DriverError("access_lost")
         return f"authorized result {len(calls)}", []
     monkeypatch.setattr(turns, "tools_for_chat", lambda _: [ToolSpec("lookup", "Lookup", "Lookup", {}, lookup)])
-    monkeypatch.setattr(turns, "resolve_credential", lambda *_: ("credential", "deployment"))
     monkeypatch.setattr(turns, "build_system_prompt", lambda _: "system")
     monkeypatch.setattr(turns, "_make_driver", lambda *_: driver)
-    entry = {"driver": route, "model": "model", "name": "API", "efforts": ["medium"],
-             "billing": "pay_per_use", "default": True}
     async def emit(_): pass
     async def run():
         return await turns.run_turn(chat, user, "question", emit)
-    with override_settings(DCM_ASSISTANT_CATALOGUE=[entry],
-                           DCM_ASSISTANT_PROTECTED_TOOL_POLICY=_former_policy):
+    with override_settings(DCM_ASSISTANT_PROTECTED_TOOL_POLICY=_former_policy):
         with pytest.raises(DriverError, match="access_lost"):
             async_to_sync(run)()
     assert len(calls) == 3
@@ -131,3 +125,4 @@ def test_lookup_continues_with_former_policy_setting(monkeypatch, user, kind):
     assert "authorized result 1" in str(client.requests[1])
     assert "authorized result 1" in str(client.requests[2])
     assert "authorized result 2" in str(client.requests[2])
+    assert list(AIGuardReservation.objects.values_list("user_id", "status")) == [(user.pk, "settled")] * 3

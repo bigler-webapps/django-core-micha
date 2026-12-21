@@ -282,13 +282,3 @@ def test_settle_replay_after_a_price_card_change_keeps_the_pinned_amounts_and_on
     settle("paid", **USAGE)  # a replay makes sure the metering record exists, without charging again
     assert AICostRecord.objects.filter(reference="paid").count() == 1
     assert token_balance(user) == 94
-
-
-def test_cap_month_is_the_assistants_calendar_month():
-    from django.utils import timezone
-
-    from django_core_micha.ai_policy.cap_ledger import month_start
-    from django_core_micha.assistant.limit import period_window
-
-    now = timezone.now()
-    assert timezone.localtime(period_window("month", now)[0]).date() == month_start(now)

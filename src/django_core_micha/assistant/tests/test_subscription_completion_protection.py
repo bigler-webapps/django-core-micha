@@ -15,11 +15,13 @@ from django_core_micha.assistant.disclosure import ProtectedPayload
 from django_core_micha.assistant.drivers import claude_cli
 from django_core_micha.assistant.drivers.base import DriverError
 from django_core_micha.assistant.masking_detector import MaskingDetector
-from django_core_micha.assistant.subscription_route import SubscriptionEvidence
-from django_core_micha.assistant.tests.subscription_support import FakeCli, Grant, cli_ready, declare
+from django_core_micha.ai_policy.models import AIGuardReservation
+from django_core_micha.assistant.tests.subscription_support import FakeCli, Switch, cli_ready, declare, store_state
 from django_core_micha.assistant.tests.test_chat_field_selection import PRIVATE, selected  # noqa: F401
 from django_core_micha.assistant.tests.test_protected_input import chat_setup, protected_setup  # noqa: F401
 from django_core_micha.billing.models import AICostRecord, AIReservation, AISettlement, TokenEntry
+
+from .release_support import CLAUDE_MODEL, OPENAI_MODEL
 
 pytestmark = pytest.mark.django_db
 REFUSED = "protected_content_unavailable"
@@ -28,8 +30,8 @@ SCHEMA = {"type": "object", "properties": {"ok": {"type": "boolean"}}, "required
 
 
 class Run:
-    def __init__(self, user, fake, grant, calls, settings):
-        self.user, self.fake, self.grant, self.calls, self.settings = user, fake, grant, calls, settings
+    def __init__(self, user, fake, switch, calls, settings):
+        self.user, self.fake, self.switch, self.calls, self.settings = user, fake, switch, calls, settings
 
     def declare(self, mode="standard", **kwargs):
         declare(self.settings, {"completion": cli_ready(mode, **kwargs)})
@@ -39,7 +41,7 @@ class Run:
             prompt = ProtectedPayload("test-source", "release", "v1", {
                 "selected": PRIVATE, "date": "synthetic date", "other": f"note {PRIVATE}"})
         return async_to_sync(completion.acomplete)(
-            self.user, prompt=prompt, driver="claude_cli", model="claude-test", effort="low", **kwargs)
+            self.user, prompt=prompt, model=CLAUDE_MODEL, effort="low", **kwargs)
 
     def body(self):
         return "".join(self.fake.requests).replace("\\", "")
@@ -48,14 +50,14 @@ class Run:
 @pytest.fixture
 def run(selected, settings, monkeypatch, tmp_path):  # noqa: F811
     (user, _chat), _provider, calls = selected
-    settings.DCM_ASSISTANT_CATALOGUE = [{"driver": "claude_cli", "model": "claude-test", "efforts": ["low"],
-                                         "billing": "subscription", "default": True}]
+    store_state(settings)  # a claude and an openai model, the operator subscription switch on
+    type(user).objects.filter(pk=user.pk).update(is_superuser=True)  # the route is open to a superuser
+    user.is_superuser = True
     settings.DCM_ASSISTANT_CLI_ROOT = str(tmp_path)
     fake = FakeCli(monkeypatch)
     monkeypatch.setattr(completion, "_make_driver", lambda *_: fake.driver())
-    monkeypatch.setattr(completion, "resolve_credential", lambda *_: ("key", "deployment"))
     monkeypatch.setattr(claude_cli, "_supports_json_schema", lambda binary: False)
-    harness = Run(user, fake, Grant(settings), calls, settings)
+    harness = Run(user, fake, Switch(settings), calls, settings)
     harness.declare("standard")
     return harness
 
@@ -91,32 +93,32 @@ def test_completion_alone_runs_without_a_chat_object_and_an_undeclared_route_ref
     assert run.fake.calls == 1
 
 
-def test_a_plain_prompt_still_needs_the_evidence(run):
+def test_a_plain_prompt_still_needs_the_open_route(run):
     assert run.complete("Synthetic plain question").text == "Synthetic answer"
-    run.grant.on = False
+    run.switch.off()  # the claude model then runs on the paid route, which this declaration does not enable
     with pytest.raises(DriverError, match="protected_content_unavailable"):
         run.complete("Synthetic plain question")
     assert run.fake.calls == 1
 
 
-def test_context_completion_is_available_only_on_the_subscription_route(run, settings, monkeypatch):
+def test_context_completion_is_available_only_on_the_subscription_route(run):
     run.declare("context", routes=("openai_api", "claude_cli"))
-    settings.DCM_ASSISTANT_CATALOGUE.append({"driver": "openai_api", "model": "m", "efforts": ["low"],
-                                             "billing": "pay_per_use"})
     with pytest.raises(DriverError, match=REFUSED):
         async_to_sync(completion.acomplete)(run.user, prompt=ProtectedPayload(
-            "test-source", "release", "v1", {"selected": PRIVATE}), driver="openai_api", model="m", effort="low")
+            "test-source", "release", "v1", {"selected": PRIVATE}), model=OPENAI_MODEL, effort="low")
     assert run.complete().text == "Synthetic answer"
 
 
-# --- Unavailable capability or evidence --------------------------------------------------------------------
+# --- Unavailable capability or route -----------------------------------------------------------------------
 
-@pytest.mark.parametrize("variant", ["no_evidence", "support_missing", "route_not_declared", "not_reviewed",
-                                     "completion_off", "capability_missing"])
+@pytest.mark.parametrize("variant", ["switch_off", "not_a_superuser", "support_missing", "route_not_declared",
+                                     "not_reviewed", "completion_off", "capability_missing"])
 def test_unavailable_route_refuses_before_any_cli_call(run, variant):
     before = AICostRecord.objects.count()
-    if variant == "no_evidence":
-        run.grant.on = False
+    if variant == "switch_off":
+        run.switch.off()
+    elif variant == "not_a_superuser":
+        type(run.user).objects.filter(pk=run.user.pk).update(is_superuser=False)
     elif variant == "support_missing":
         run.declare("standard", support=0)
     elif variant == "route_not_declared":
@@ -139,30 +141,14 @@ def test_the_older_contract_still_refuses_the_subscription_route(run):
     assert run.fake.calls == 0
 
 
-def test_evidence_for_another_owner_is_refused(run):
-    other = type(run.user).objects.create_user(username="someone-else")
-    run.grant.override = lambda user, workload, chat: SubscriptionEvidence(other.pk, workload, "r1", True, other.pk, None)
-    with pytest.raises(DriverError, match=REFUSED):
-        run.complete()
-    assert run.fake.calls == 0
-
-
 # --- Lapse during the call, structured repair, retries -----------------------------------------------------
 
 def _lapse_on_first_call(run):
-    def lapse():
-        run.grant.on = False  # the grant lapses once the prompt has been sent
-    run.fake.after_prompt = lapse
+    run.fake.after_prompt = run.switch.off  # the route closes once the prompt has been sent
 
 
 def test_a_lapse_before_transmission_sends_no_prompt(run):
-    original = run.fake.factory
-
-    async def factory(*args, **kwargs):
-        process = await original(*args, **kwargs)
-        run.grant.on = False  # after the start-up steps, before the prompt is written
-        return process
-    run.fake.factory = factory
+    run.fake.on_start = run.switch.off  # after the start-up steps, before the prompt is written
     with pytest.raises(DriverError, match=REFUSED):
         run.complete()
     assert run.fake.requests == [] and no_wallet_entries()
@@ -199,7 +185,7 @@ def test_a_release_lost_after_the_call_withholds_the_answer(run, protected_setup
     assert run.fake.calls == 1
 
 
-def test_an_answer_produced_after_the_grant_lapsed_is_not_returned(run):
+def test_an_answer_produced_after_the_route_closed_is_not_returned(run):
     _lapse_on_first_call(run)
     with pytest.raises(DriverError, match=REFUSED):
         run.complete()
@@ -244,7 +230,7 @@ def test_the_cli_is_never_given_a_resumed_or_persisted_session(run):
     assert not any(os.path.exists(root) for root in run.fake.roots)
 
 
-def test_cancellation_stops_the_call_removes_the_directory_and_charges_nothing(run):
+def test_cancellation_stops_the_call_removes_the_directory_and_settles_an_estimate(run):
     original = run.fake.factory
 
     async def factory(*args, **kwargs):
@@ -258,13 +244,16 @@ def test_cancellation_stops_the_call_removes_the_directory_and_charges_nothing(r
 
     async def scenario():
         task = asyncio.create_task(completion.acomplete(
-            run.user, prompt="Synthetic plain question", driver="claude_cli", model="claude-test", effort="low"))
+            run.user, prompt="Synthetic plain question", model=CLAUDE_MODEL, effort="low"))
         await asyncio.sleep(0.5)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
     async_to_sync(scenario)()
     assert run.fake.calls == 1 and not any(os.path.exists(root) for root in run.fake.roots)
+    # The request had left the process: the guard holds an estimate, never a leaked reservation.
+    row = AIGuardReservation.objects.get(user=run.user)
+    assert row.status == "settled" and row.usage_estimated is True
     assert no_wallet_entries()
 
 
@@ -307,6 +296,8 @@ def test_quota_exhaustion_is_one_call_without_reroute_retry_or_debit(run):
 
 def test_a_subscription_completion_records_usage_but_requires_no_settlement(run):
     run.complete()
-    record = AICostRecord.objects.get(provider="claude_cli")
+    # The guard's reservation of the call is settled and the cost record is made under the model's family.
+    assert list(AIGuardReservation.objects.values_list("status", flat=True)) == ["settled"]
+    record = AICostRecord.objects.get(provider="claude")
     assert record.settlement_status == "not_required"
     assert no_wallet_entries()

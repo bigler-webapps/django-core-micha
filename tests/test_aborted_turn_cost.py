@@ -1,293 +1,283 @@
+"""What a provider request costs when its turn is interrupted, for both API drivers.
+
+Every request is reserved on the guard first. It is then settled with the usage the provider reported, settled with
+an estimate once it left the process and no usage came back, or released when nothing reached the provider.
+"""
 import asyncio
-from types import SimpleNamespace
+from types import SimpleNamespace as NS
 
 import pytest
+from anthropic.types import Message, Usage
 from asgiref.sync import async_to_sync
 from django.contrib.auth import get_user_model
-from django.core.cache import cache
 from django.test import override_settings
+from openai.types.responses import Response, ResponseCompletedEvent, ResponseTextDeltaEvent, ResponseUsage
 
+from django_core_micha.ai_policy.models import AIGuardReservation, AIUsageCapLedger
 from django_core_micha.assistant.drivers.anthropic_api import AnthropicDriver
-from django_core_micha.assistant.drivers.base import DriverError
+from django_core_micha.assistant.drivers.base import DEFAULT_MAX_OUTPUT_TOKENS, DriverError
 from django_core_micha.assistant.drivers.openai_api import OpenAIDriver
+from django_core_micha.assistant.tests.release_support import CLAUDE_MODEL, OPENAI_MODEL, release  # noqa: F401
+from django_core_micha.billing.models import AICostRecord
+from tests.ai_config_support import caps as group_caps
 
-pytestmark = pytest.mark.django_db(transaction=True)
+pytestmark = pytest.mark.django_db
+
+PROVIDERS = {"anthropic_api": (AnthropicDriver, CLAUDE_MODEL), "openai_api": (OpenAIDriver, OPENAI_MODEL)}
+BOTH = pytest.mark.parametrize("provider", list(PROVIDERS))
+MESSAGES = [{"role": "user", "content": "hello"}]
+# The price card of the release charges 2 USD micros per input token and 10 per output token.
+INPUT_MICROS, OUTPUT_MICROS = 2, 10
+REPORTED = (11, 3)
+UNKNOWN_COST = 20_000
 
 
-class _Texts:
-    def __init__(self, *, fail=None, gate=None):
-        self.fail, self.gate = fail, gate
+class Status(Exception):
+    def __init__(self, status_code):
+        super().__init__("provider failure")
+        self.status_code = status_code
 
-    def __aiter__(self):
-        async def values():
-            yield "partial"
-            if self.gate is not None:
-                await self.gate.wait()
-            if self.fail:
-                raise self.fail
-        return values()
+
+class Client:
+    """A fake SDK client of either provider: it streams ``texts``, then hangs, fails or completes with ``REPORTED``."""
+
+    def __init__(self, *, texts=("partial",), failure=None, hang=False):
+        self.texts, self.failure, self.hang = texts, failure, hang
+        self.requests = []
+        self.messages = NS(stream=self._anthropic_stream)
+        self.responses = NS(create=self._openai_create)
+
+    async def end(self):
+        if self.hang:
+            await asyncio.Event().wait()
+        if self.failure is not None:
+            raise self.failure
+
+    def _anthropic_stream(self, **kwargs):
+        self.requests.append(kwargs)
+        return _AnthropicStream(self)
+
+    async def _openai_create(self, **kwargs):
+        self.requests.append(kwargs)
+        return _OpenAIEvents(self)
 
 
 class _AnthropicStream:
-    def __init__(self, *, fail=None, gate=None):
-        self.text_stream = _Texts(fail=fail, gate=gate)
+    def __init__(self, client):
+        self.client = client
 
-    async def __aenter__(self): return self
-    async def __aexit__(self, *_args): return None
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_args):
+        return None
+
+    @property
+    def text_stream(self):
+        async def generate():
+            for text in self.client.texts:
+                yield text
+            await self.client.end()
+        return generate()
 
     async def get_final_message(self):
-        from anthropic.types import Message
-        from anthropic.types.usage import Usage
-        return Message.model_construct(id="msg_1", type="message", role="assistant", content=[],
-            model="claude-sonnet-5", stop_reason="end_turn", stop_sequence=None,
-            usage=Usage.model_construct(input_tokens=11, output_tokens=3,
-                cache_creation_input_tokens=0, cache_read_input_tokens=0))
+        return Message.model_construct(id="msg_1", type="message", role="assistant", content=[], model=CLAUDE_MODEL,
+            stop_reason="end_turn", stop_sequence=None,
+            usage=Usage.model_construct(input_tokens=REPORTED[0], output_tokens=REPORTED[1],
+                                        cache_creation_input_tokens=0, cache_read_input_tokens=0))
 
 
 class _OpenAIEvents:
-    def __init__(self, *, fail=None, gate=None): self.fail, self.gate = fail, gate
+    def __init__(self, client):
+        self.client = client
 
     def __aiter__(self):
         async def events():
-            from openai.types.responses import ResponseCompletedEvent, Response, ResponseUsage
-            # Output text event is a real SDK object too.
-            from openai.types.responses import ResponseTextDeltaEvent
-            yield ResponseTextDeltaEvent.model_construct(type="response.output_text.delta", delta="partial")
-            if self.gate is not None:
-                await self.gate.wait()
-            if self.fail:
-                raise self.fail
+            for text in self.client.texts:
+                yield ResponseTextDeltaEvent.model_construct(type="response.output_text.delta", delta=text)
+            await self.client.end()
             yield ResponseCompletedEvent.model_construct(type="response.completed",
                 response=Response.model_construct(usage=ResponseUsage.model_construct(
-                    input_tokens=11, output_tokens=3, input_tokens_details=None), output=[]))
+                    input_tokens=REPORTED[0], output_tokens=REPORTED[1], input_tokens_details=None), output=[]))
         return events()
 
 
-class _Client:
-    def __init__(self, provider, *, fail=None, gate=None):
-        self.provider, self.fail, self.gate = provider, fail, gate
-        self.kwargs = None
-        self.messages = self
-        self.responses = self
-
-    def stream(self, **kwargs):
-        self.kwargs = kwargs
-        if self.fail: raise self.fail
-        return _AnthropicStream(fail=None, gate=self.gate)
-
-    async def create(self, **kwargs):
-        self.kwargs = kwargs
-        if self.fail: raise self.fail
-        return _OpenAIEvents(fail=None, gate=self.gate)
-
-
-def _key(user_id):
-    from django_core_micha.extraction.cost_guard import _cache_key, _reservation_prefix, _reservation_buckets
-    from django_core_micha.extraction import cost_guard
-    daykey = _cache_key(user_id)
-    day = daykey.rsplit(":", 1)[-1]
-    buckets = _reservation_buckets(cost_guard.time.time(), cost_guard._reservation_ttl_seconds())
-    reserved = sum(int(cache.get(f"{_reservation_prefix(user_id, day)}:{bucket}", 0) or 0) for bucket in buckets)
-    return int(cache.get(daykey, 0) or 0), reserved
-
-
-def _driver(provider, client):
-    return AnthropicDriver(client) if provider == "anthropic_api" else OpenAIDriver(client)
+@pytest.fixture(autouse=True)
+def _release(release):
+    release(models=[OPENAI_MODEL, CLAUDE_MODEL])
 
 
 @pytest.fixture
 def user():
-    cache.clear()
     return get_user_model().objects.create_user(username="aborted-cost-user", password="secret")
 
 
-@pytest.mark.parametrize("provider", ["anthropic_api", "openai_api"])
-def test_cancel_after_delta_settles_reserved_cost_and_records_aborted_turn(provider, user):
+def _run(provider, user, client, **options):
+    driver_class, model = PROVIDERS[provider]
+    driver = driver_class(client)
+
     async def run():
-        gate = asyncio.Event()
-        driver = _driver(provider, _Client(provider, gate=gate))
-        async def consume():
-            async for _ in driver.stream(model="gpt-4o", messages=[{"role": "user", "content": "hello"}], user=user):
-                await asyncio.sleep(0)
-        task = asyncio.create_task(consume())
-        await asyncio.sleep(0.03)
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError): await task
-    with override_settings(AI_COST_LIMIT_ENABLED=True, AI_DAILY_COST_LIMIT_CENTS=1000):
-        async_to_sync(run)()
-    spent, reserved = _key(user.pk)
-    assert spent > 0 and reserved == 0
-    from django_core_micha.billing.models import AICostRecord
-    record = AICostRecord.objects.get(user=user, purpose="chat_aborted")
-    from django_core_micha.extraction.cost_guard import estimate_cost_cents
-    assert record.provider == provider and record.usage_status == "unresolved"
-    assert record.input_tokens == record.output_tokens == 0 and record.cost_usd_micros is None
-    expected_input = max(1, (len('[{"role": "user", "content": "hello"}]'.encode()) + 1) // 2)
-    assert spent == estimate_cost_cents(model="gpt-4o", input_tokens=expected_input, output_tokens=8192)
+        return [event async for event in driver.stream(model=model, messages=MESSAGES, user=user, **options)]
+    return async_to_sync(run)
 
 
-@pytest.mark.parametrize("provider", ["anthropic_api", "openai_api"])
-def test_generator_close_charges_but_pre_call_and_client_rejection_release(provider, user):
-    from django_core_micha.billing.models import AICostRecord
-    with override_settings(AI_COST_LIMIT_ENABLED=True, AI_DAILY_COST_LIMIT_CENTS=1000):
-        async def close_after_delta():
-            gen = _driver(provider, _Client(provider)).stream(model="gpt-4o", messages=[], user=user)
-            assert (await gen.__anext__())["type"] == "delta"
-            await gen.aclose()
-        async_to_sync(close_after_delta)()
-        spent, reserved = _key(user.pk)
-        assert spent > 0 and reserved == 0
-        assert AICostRecord.objects.filter(user=user, purpose="chat_aborted").count() == 1
+def _close_after_first_delta(provider, user, client):
+    driver_class, model = PROVIDERS[provider]
+    driver = driver_class(client)
 
-        cache.clear()
-        class BadStatus(Exception):
-            status_code = 400
-        async def rejected():
-            async for _ in _driver(provider, _Client(provider, fail=BadStatus())).stream(
-                    model="gpt-4o", messages=[], user=user): pass
-        with pytest.raises(DriverError) as rejected_error: async_to_sync(rejected)()
-        assert rejected_error.value.code == "provider_error" and type(rejected_error.value.__cause__) is BadStatus
-        assert _key(user.pk) == (0, 0)
-        assert AICostRecord.objects.filter(user=user, purpose="chat_aborted").count() == 1
+    async def run():
+        events = driver.stream(model=model, messages=MESSAGES, user=user)
+        assert (await events.__anext__())["type"] == "delta"
+        await events.aclose()
+    return async_to_sync(run)
 
 
-@pytest.mark.parametrize("provider", ["anthropic_api", "openai_api"])
-@pytest.mark.parametrize("status", [429, 500])
-def test_retryable_and_server_errors_charge(provider, status, user):
-    class StatusError(Exception):
-        def __init__(self, code): self.status_code = code
-    with override_settings(AI_COST_LIMIT_ENABLED=True, AI_DAILY_COST_LIMIT_CENTS=1000):
-        async def fail_midstream():
-            client = _Client(provider)
-            if provider == "anthropic_api":
-                class Messages(_Client):
-                    def stream(self, **_kwargs): return _AnthropicStream(fail=StatusError(status))
-                client.messages = Messages(provider)
-            else:
-                class Responses(_Client):
-                    async def create(self, **_kwargs): return _OpenAIEvents(fail=StatusError(status))
-                client.responses = Responses(provider)
-            async for _ in _driver(provider, client).stream(model="gpt-4o", messages=[], user=user): pass
-        with pytest.raises(DriverError) as status_error: async_to_sync(fail_midstream)()
-        assert status_error.value.code == ("quota_exceeded" if status == 429 else "provider_error") and type(status_error.value.__cause__) is StatusError
-        spent, reserved = _key(user.pk)
-        assert spent > 0 and reserved == 0
-        from django_core_micha.billing.models import AICostRecord
-        assert AICostRecord.objects.filter(user=user, purpose="chat_aborted").count() == 1
+def _assert_estimated(user):
+    """The one reservation was settled with the estimate of an unknown turn cost, and the cap ledger holds nothing."""
+    row = AIGuardReservation.objects.get()
+    assert row.status == "settled" and row.usage_estimated is True
+    # The estimate charges the configured unknown-turn cost as output tokens at the price card's rate.
+    assert row.usage["output_tokens"] == UNKNOWN_COST // OUTPUT_MICROS
+    assert row.settled_micros == row.usage["input_tokens"] * INPUT_MICROS + UNKNOWN_COST
+    ledger = AIUsageCapLedger.objects.get(user=user)
+    assert ledger.reserved_micros == 0 and ledger.settled_micros == row.settled_micros
+    return row
 
 
-@pytest.mark.parametrize("provider", ["anthropic_api", "openai_api"])
-@pytest.mark.parametrize("failure", [asyncio.TimeoutError("timed out"), ConnectionError("disconnected")])
-def test_timeout_and_connection_loss_charge_and_preserve_exception(provider, failure, user):
-    with override_settings(AI_COST_LIMIT_ENABLED=True, AI_DAILY_COST_LIMIT_CENTS=1000):
-        async def fail_midstream():
-            client = _Client(provider)
-            if provider == "anthropic_api":
-                class Messages:
-                    def stream(self, **_kwargs): return _AnthropicStream(fail=failure)
-                client.messages = Messages()
-            else:
-                class Responses:
-                    async def create(self, **_kwargs): return _OpenAIEvents(fail=failure)
-                client.responses = Responses()
-            async for _ in _driver(provider, client).stream(model="gpt-4o", messages=[], user=user): pass
-        with pytest.raises(DriverError) as caught:
-            async_to_sync(fail_midstream)()
-        assert caught.value.code == "provider_error" and caught.value.__cause__ is failure  # the original stays the cause
-        assert _key(user.pk)[0] > 0 and _key(user.pk)[1] == 0
-
-
-@pytest.mark.parametrize("provider", ["anthropic_api", "openai_api"])
-def test_quota_refusal_before_provider_call_is_free(provider, user):
-    client = _Client(provider)
-    with override_settings(AI_COST_LIMIT_ENABLED=True, AI_DAILY_COST_LIMIT_CENTS=1):
-        async def denied():
-            async for _ in _driver(provider, client).stream(model="gpt-4o", messages=[], user=user): pass
-        from django_core_micha.assistant.drivers.base import DriverError
-        with pytest.raises(DriverError) as caught: async_to_sync(denied)()
-        assert caught.value.code == "quota_exceeded"
-        assert client.kwargs is None
-        assert _key(user.pk) == (0, 0)
-        from django_core_micha.billing.models import AICostRecord
-        assert not AICostRecord.objects.filter(user=user).exists()
-
-
-@pytest.mark.parametrize("provider", ["anthropic_api", "openai_api"])
-def test_aborted_charge_without_billing_and_failed_record_keep_original(provider, monkeypatch, user):
-    from django.apps import apps
-    import django_core_micha.billing.services as billing_services
-    with override_settings(AI_COST_LIMIT_ENABLED=True, AI_DAILY_COST_LIMIT_CENTS=1000):
-        monkeypatch.setattr(apps, "is_installed", lambda _name: False)
-        async def timeout_without_billing():
-            failure = asyncio.TimeoutError("provider timeout")
-            client = _Client(provider)
-            if provider == "anthropic_api":
-                class Messages:
-                    def stream(self, **_kwargs): return _AnthropicStream(fail=failure)
-                client.messages = Messages()
-            else:
-                class Responses:
-                    async def create(self, **_kwargs): return _OpenAIEvents(fail=failure)
-                client.responses = Responses()
-            async for _ in _driver(provider, client).stream(model="gpt-4o", messages=[], user=user): pass
-        with pytest.raises(DriverError) as timeout_error: async_to_sync(timeout_without_billing)()
-        assert isinstance(timeout_error.value.__cause__, asyncio.TimeoutError)
-        assert _key(user.pk)[0] > 0 and _key(user.pk)[1] == 0
-        monkeypatch.setattr(apps, "is_installed", lambda _name: True)
-        record_attempts = []
-        def failing_record(**_kwargs):
-            record_attempts.append(1)
-            raise RuntimeError("db")
-        monkeypatch.setattr(billing_services, "record_ai_call", failing_record)
-        failure = ConnectionError("original")
-        async def record_failure():
-            client = _Client(provider)
-            if provider == "anthropic_api":
-                class Messages:
-                    def stream(self, **_kwargs): return _AnthropicStream(fail=failure)
-                client.messages = Messages()
-            else:
-                class Responses:
-                    async def create(self, **_kwargs): return _OpenAIEvents(fail=failure)
-                client.responses = Responses()
-            async for _ in _driver(provider, client).stream(model="gpt-4o", messages=[], user=user): pass
-        with pytest.raises(DriverError) as caught: async_to_sync(record_failure)()
-        assert caught.value.__cause__ is failure  # a failing record write never replaces the provider failure
-        assert record_attempts == [1] and _key(user.pk)[0] > 0  # the write was attempted, the cache charge still happened
-
-
-@pytest.mark.parametrize("provider", ["anthropic_api", "openai_api"])
-def test_aborted_turns_exhaust_daily_cap(provider, user):
-    from django_core_micha.assistant.drivers.base import DriverError
-    from django_core_micha.billing.models import AICostRecord
-    with override_settings(AI_COST_LIMIT_ENABLED=True, AI_DAILY_COST_LIMIT_CENTS=10):
-        async def stop_once():
-            gen = _driver(provider, _Client(provider)).stream(model="gpt-4o", messages=[], user=user)
-            assert (await gen.__anext__())["type"] == "delta"
-            await gen.aclose()
-        async_to_sync(stop_once)()
-        async def next_turn():
-            async for _ in _driver(provider, _Client(provider)).stream(model="gpt-4o", messages=[], user=user): pass
-        with pytest.raises(DriverError) as caught: async_to_sync(next_turn)()
-        assert caught.value.code == "quota_exceeded"
-        assert _key(user.pk)[0] >= 1 and _key(user.pk)[1] == 0
-        assert AICostRecord.objects.filter(user=user, purpose="chat_aborted").count() == 1
-
-
-@pytest.mark.parametrize("provider", ["anthropic_api", "openai_api"])
-def test_normal_completion_uses_measured_usage_and_anthropic_max_tokens(provider, user):
-    client = _Client(provider)
-    driver = _driver(provider, client)
-    with override_settings(AI_COST_LIMIT_ENABLED=True, AI_DAILY_COST_LIMIT_CENTS=1000):
-        async def finish():
-            return [event async for event in driver.stream(model="gpt-4o", messages=[], user=user,
-                **({"max_tokens": 100} if provider == "anthropic_api" else {}))]
-        events = async_to_sync(finish)()
+@BOTH
+def test_completed_request_settles_the_reported_usage(provider, user):
+    events = _run(provider, user, Client(texts=("answer",)))()
     usage = [event for event in events if event["type"] == "usage"]
-    assert len(usage) == 1 and usage[0]["usage"]["input_tokens"] == 11
-    assert client.kwargs.get("max_tokens") == 100 if provider == "anthropic_api" else "max_output_tokens" not in client.kwargs
-    from django_core_micha.billing.models import AICostRecord
-    assert not AICostRecord.objects.filter(user=user, purpose="chat_aborted").exists()
-    from django_core_micha.extraction.cost_guard import estimate_cost_cents
-    actual_cost = estimate_cost_cents(model="gpt-4o", input_tokens=11, output_tokens=3)
-    assert _key(user.pk) == (actual_cost, 0)
+    assert len(usage) == 1 and usage[0]["usage"]["input_tokens"] == REPORTED[0]
+    row = AIGuardReservation.objects.get()
+    assert row.status == "settled" and row.usage_estimated is False
+    assert (row.usage["input_tokens"], row.usage["output_tokens"]) == REPORTED
+    assert row.settled_micros == REPORTED[0] * INPUT_MICROS + REPORTED[1] * OUTPUT_MICROS
+    assert row.reference.startswith("call:") and row.reference.endswith(":1")
+    assert AICostRecord.objects.filter(user=user).count() == 1
+    ledger = AIUsageCapLedger.objects.get(user=user)
+    assert ledger.reserved_micros == 0 and ledger.settled_micros == row.settled_micros
+
+
+def test_anthropic_reservation_tracks_the_requested_maximum_output(user):
+    client = Client(texts=())
+    _run("anthropic_api", user, client, max_tokens=100)()
+    _run("anthropic_api", user, client, max_tokens=8192)()
+    small, large = AIGuardReservation.objects.order_by("reserved_micros")
+    assert [request["max_tokens"] for request in client.requests] == [100, 8192]
+    assert 100 * OUTPUT_MICROS <= small.reserved_micros < 100 * OUTPUT_MICROS + 100
+    assert large.reserved_micros >= 8192 * OUTPUT_MICROS
+    assert small.status == large.status == "settled"
+
+
+def test_openai_reserves_the_default_maximum_output(user):
+    client = Client(texts=())
+    _run("openai_api", user, client)()
+    row = AIGuardReservation.objects.get()
+    assert row.reserved_micros >= DEFAULT_MAX_OUTPUT_TOKENS * OUTPUT_MICROS
+    assert "max_output_tokens" not in client.requests[0]
+
+
+@BOTH
+def test_cancelled_after_a_delta_settles_an_estimate(provider, user):
+    driver_class, model = PROVIDERS[provider]
+    driver = driver_class(Client(hang=True))
+
+    async def run():
+        started = asyncio.Event()
+
+        async def consume():
+            async for _event in driver.stream(model=model, messages=MESSAGES, user=user):
+                started.set()
+        task = asyncio.create_task(consume())
+        await asyncio.wait_for(started.wait(), 5)
+        await asyncio.sleep(0)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    with override_settings(DCM_ASSISTANT_UNKNOWN_TURN_COST_USD_MICROS=UNKNOWN_COST):
+        async_to_sync(run)()
+    _assert_estimated(user)
+
+
+@BOTH
+def test_generator_close_after_the_request_was_sent_settles_an_estimate(provider, user):
+    with override_settings(DCM_ASSISTANT_UNKNOWN_TURN_COST_USD_MICROS=UNKNOWN_COST):
+        _close_after_first_delta(provider, user, Client())()
+    _assert_estimated(user)
+
+
+FAILURES = [
+    pytest.param(lambda: RuntimeError("stream broke"), "provider_error", id="stream-error"),
+    pytest.param(lambda: Status(500), "provider_error", id="server-error"),
+    pytest.param(lambda: Status(429), "quota_exceeded", id="rate-limit"),
+    pytest.param(lambda: asyncio.TimeoutError("timed out"), "provider_error", id="timeout"),
+    pytest.param(lambda: ConnectionError("disconnected"), "provider_error", id="connection-lost"),
+]
+
+
+@BOTH
+@pytest.mark.parametrize("make_failure,code", FAILURES)
+def test_failure_after_the_request_was_sent_settles_an_estimate_and_keeps_the_original(
+        provider, make_failure, code, user):
+    failure = make_failure()
+    with override_settings(DCM_ASSISTANT_UNKNOWN_TURN_COST_USD_MICROS=UNKNOWN_COST):
+        with pytest.raises(DriverError) as error:
+            _run(provider, user, Client(failure=failure))()
+    assert error.value.code == code and error.value.__cause__ is failure
+    _assert_estimated(user)
+
+
+@BOTH
+def test_provider_rejection_releases_the_reservation(provider, user):
+    failure = Status(400)
+    with pytest.raises(DriverError) as error:
+        _run(provider, user, Client(texts=(), failure=failure))()
+    assert error.value.code == "provider_error" and error.value.__cause__ is failure
+    row = AIGuardReservation.objects.get()
+    assert row.status == "released" and row.release_reason == "provider_rejected"
+    assert row.usage_estimated is False and row.settled_micros == 0
+    ledger = AIUsageCapLedger.objects.get(user=user)
+    assert ledger.reserved_micros == 0 and ledger.settled_micros == 0
+    assert not AICostRecord.objects.filter(user=user).exists()
+
+
+@BOTH
+def test_failure_before_the_request_is_sent_releases_the_reservation(provider, user):
+    client = Client()
+
+    async def denied():
+        return False
+    with pytest.raises(DriverError) as error:
+        _run(provider, user, client, authorize=denied)()
+    assert error.value.code == "access_lost" and client.requests == []
+    row = AIGuardReservation.objects.get()
+    assert row.status == "released" and row.release_reason == "not_sent"
+    assert not AICostRecord.objects.filter(user=user).exists()
+
+
+@BOTH
+def test_cap_refusal_before_the_provider_call_is_free(provider, user, release):
+    release(models=[OPENAI_MODEL, CLAUDE_MODEL], caps=group_caps(0, 0, 0))
+    client = Client()
+    with pytest.raises(DriverError) as error:
+        _run(provider, user, client)()
+    assert error.value.code == "monthly_cap_reached" and client.requests == []
+    assert not AIGuardReservation.objects.exists()
+    assert not AICostRecord.objects.filter(user=user).exists()
+
+
+@BOTH
+def test_an_aborted_request_counts_against_the_cap_of_the_next_call(provider, user, release):
+    # The cap covers one worst-case request (about 82,000 micros) but not a second one after an estimate of 50,000.
+    release(models=[OPENAI_MODEL, CLAUDE_MODEL], caps=group_caps(0.1, 0.1, 0.1))
+    with override_settings(DCM_ASSISTANT_UNKNOWN_TURN_COST_USD_MICROS=50_000):
+        _close_after_first_delta(provider, user, Client())()
+    next_client = Client()
+    with pytest.raises(DriverError) as error:
+        _run(provider, user, next_client)()
+    assert error.value.code == "monthly_cap_reached" and next_client.requests == []
+    row = AIGuardReservation.objects.get()
+    assert row.status == "settled" and row.usage_estimated is True and row.settled_micros >= 50_000
+    ledger = AIUsageCapLedger.objects.get(user=user)
+    assert ledger.reserved_micros == 0 and ledger.settled_micros == row.settled_micros

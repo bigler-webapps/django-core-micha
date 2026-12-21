@@ -1,11 +1,12 @@
-"""Anthropic Messages driver with native tool use and per-call cost admission."""
+"""Anthropic Messages driver with native tool use; every request passes the ai_guard."""
 import json
 import math
 import logging
 import asyncio
-from .base import (DEFAULT_MAX_OUTPUT_TOKENS, DriverError, arguments_json, call_with_budget,
+from types import SimpleNamespace
+from .base import (DEFAULT_MAX_OUTPUT_TOKENS, DriverError, arguments_json, open_call, pop_billing,
                    invoke_tool, map_effort, tool_specs, log_provider_error,
-                   release_unstarted, charge_aborted, estimate_tokens, _definitively_unbilled,
+                   estimate_tokens, _definitively_unbilled,
                    disclosure_client, prepare_disclosure)
 
 log = logging.getLogger(__name__)
@@ -170,9 +171,7 @@ class AnthropicDriver:
                      max_tokens=DEFAULT_MAX_OUTPUT_TOKENS, response_schema=None, **kwargs):
         if self.client is None:
             raise DriverError("not_configured")
-        billing_reference = str(kwargs.pop("billing_reference", "") or getattr(chat, "pk", "") or "")
-        billing_purpose = str(kwargs.pop("billing_purpose", "chat_aborted") or "chat_aborted")
-        billing_source_id = str(kwargs.pop("source_id", "") or "")
+        billing_reference, billing_purpose, billing_requests = pop_billing(kwargs)
         execution = kwargs.pop("execution", None)
         disclosure, system, rows = await prepare_disclosure(
             kwargs.pop("disclosure", None), user, chat, system, list(messages), execution, route="anthropic_api")
@@ -248,20 +247,17 @@ class AnthropicDriver:
                     if container_id:
                         options["container"] = {"id": container_id}
                     return client.messages.stream(**options)
-                reservation = None
-                from django_core_micha.extraction.cost_guard import settle_reservation
-                from .base import _reserve
                 prompt_bytes = len(json.dumps(rows, ensure_ascii=False).encode()) + len(system.encode())
-                reservation = _reserve(getattr(user, "pk", None), model, prompt_bytes, max_tokens)
-                input_estimate, output_estimate = estimate_tokens(prompt_bytes, max_tokens)
-                started = False
+                input_estimate, _ = estimate_tokens(prompt_bytes, max_tokens)
+                call = await open_call(user, model, reference=billing_reference, purpose=billing_purpose,
+                    requests=billing_requests, max_input_tokens=input_estimate, max_output_tokens=max_tokens)
                 buffered_text = []
                 reported_requests = 0
                 try:
                     execution_possible = execution is not None
                     client = await disclosure_client(self.client, disclosure, authorize, cancel_event)
-                    started = True
                     stream_context = create(client)
+                    call.sent = True
                     async with stream_context as stream:
                         async for event in _stream_events(stream, execution):
                             kind = _get(event, "type", "")
@@ -383,25 +379,19 @@ class AnthropicDriver:
                             from ..execution import redact_provider_refs
                             yield {"type": "delta", "text": redact_provider_refs("".join(buffered_text),
                                 [container_id, *provider_file_ids, *execution_records])}
-                    settle_reservation(reservation=reservation, response=msg, model=model)
+                    from django_core_micha.extraction.drivers._common import usage_from_response
+                    normalized_usage = usage_from_response(SimpleNamespace(usage=getattr(msg, "usage", None)))
+                    await call.settle({"input_tokens": normalized_usage.input_tokens,
+                        "output_tokens": normalized_usage.output_tokens,
+                        "cache_read_tokens": normalized_usage.cache_read_tokens,
+                        "cache_write_tokens": normalized_usage.cache_write_tokens}, reported=normalized_usage.reported)
                 except BaseException as exc:
-                    if not started or _definitively_unbilled(exc):
-                        release_unstarted(reservation)
-                        if _definitively_unbilled(exc):
-                            execution_possible = False
-                    else:
-                        if execution is not None:
-                            execution_possible = True
-                        await charge_aborted(reservation, user=user, provider="anthropic_api",
-                            model=model, input_tokens_estimate=input_estimate,
-                            output_tokens_estimate=output_estimate,
-                            reference=billing_reference, purpose=billing_purpose,
-                            source_id=billing_source_id, exc=exc)
+                    if _definitively_unbilled(exc):
+                        execution_possible = False
+                    elif call.sent and execution is not None:
+                        execution_possible = True
+                    await call.abort(exc)
                     raise
-                usage = getattr(msg, "usage", None)
-                from types import SimpleNamespace
-                from django_core_micha.extraction.drivers._common import usage_from_response
-                normalized_usage = usage_from_response(SimpleNamespace(usage=usage))
                 bill_execution = execution is not None and (bool(uploaded_ids) or execution_possible)
                 yield {"type": "usage", "usage": {"input_tokens": normalized_usage.input_tokens,
                     "output_tokens": normalized_usage.output_tokens,

@@ -9,20 +9,17 @@ from django_core_micha.assistant.drivers import anthropic_api, openai_api
 from django_core_micha.assistant.drivers.base import DriverError
 from django_core_micha.assistant.protected_input import verified_input
 from django_core_micha.assistant.tests.test_protected_input import (
-    PRIVATE, assert_no_usage, chat_setup, emit, protected_setup,
+    PRIVATE, assert_no_usage, chat_setup, emit, protected_setup, use_route,
 )
 from django_core_micha.assistant.tests.test_protected_provider_disclosure import CapturingProvider
 
 pytestmark = pytest.mark.django_db
 
 
-@pytest.mark.parametrize("route,driver_type", [("openai_api", openai_api.OpenAIDriver),
-                                                ("anthropic_api", anthropic_api.AnthropicDriver)])
-def test_context_hook_including_raw_input_is_masked(chat_setup, settings, monkeypatch, route, driver_type):
+@pytest.mark.parametrize("driver_type", [openai_api.OpenAIDriver, anthropic_api.AnthropicDriver])
+def test_context_hook_including_raw_input_is_masked(chat_setup, settings, monkeypatch, driver_type):
     user, chat = chat_setup
-    settings.DCM_ASSISTANT_CATALOGUE[0]["driver"] = route
-    chat.selected_driver = route
-    chat.save(update_fields=["selected_driver"])
+    use_route(chat, driver_type)
     received = []
 
     def context_hook(chat, user, message, turn):

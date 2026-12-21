@@ -5,13 +5,18 @@ import pytest
 from asgiref.sync import async_to_sync
 from django.contrib.auth import get_user_model
 
+from django_core_micha.ai_policy.models import AIGuardReservation
 from django_core_micha.assistant import disclosure, turns
 from django_core_micha.assistant.disclosure import ProtectedInputSpec, ProtectedPayload
 from django_core_micha.assistant.drivers import anthropic_api, openai_api
 from django_core_micha.assistant.drivers.base import DriverError
 from django_core_micha.assistant.hooks import AfterTurnResult, ToolSpec
 from django_core_micha.assistant.models import AssistantChat, AssistantSummary, AssistantTurn
-from django_core_micha.assistant.tests.test_protected_provider_disclosure import CapturingProvider, protected_setup
+from django_core_micha.assistant.tests.test_protected_provider_disclosure import (
+    MODEL_OF, CapturingProvider, protected_setup,
+)
+
+from .release_support import CLAUDE_MODEL, OPENAI_MODEL, install_release
 
 pytestmark = pytest.mark.django_db
 PRIVATE = "birthday: 01.02.2000"
@@ -19,29 +24,31 @@ PRIVATE = "birthday: 01.02.2000"
 
 @pytest.fixture
 def chat_setup(settings, monkeypatch, protected_setup):
-    settings.DCM_ASSISTANT_CATALOGUE = [{"driver": "openai_api", "model": "test", "efforts": ["low"],
-                                         "billing": "pay_per_use", "default": True}]
     settings.DCM_ASSISTANT_PROTECTED_INPUT = lambda *_: ProtectedInputSpec("test-source", "release", "v1")
-    monkeypatch.setattr(turns, "resolve_credential", lambda *_: ("key", "deployment"))
     monkeypatch.setattr(turns, "tools_for_chat", lambda *_: [])
     monkeypatch.setattr(turns, "build_turn_context", lambda *_, **__: None)
     user = get_user_model().objects.create_user(username="input-protection")
-    chat = AssistantChat.objects.create(owner=user, selected_driver="openai_api", selected_model="test", selected_effort="low")
+    chat = AssistantChat.objects.create(owner=user, selected_driver="openai_api", selected_model=OPENAI_MODEL,
+                                        selected_effort="low")
     return user, chat
+
+
+def use_route(chat, driver_type):
+    """Point the chat at the released model of a paid route (the turn resolves the route from the model)."""
+    route = "openai_api" if driver_type is openai_api.OpenAIDriver else "anthropic_api"
+    chat.selected_driver, chat.selected_model = route, MODEL_OF[driver_type]
+    chat.save(update_fields=["selected_driver", "selected_model"])
 
 
 async def emit(frame):
     pass
 
 
-@pytest.mark.parametrize("route,driver_type", [("openai_api", openai_api.OpenAIDriver),
-                                               ("anthropic_api", anthropic_api.AnthropicDriver)])
+@pytest.mark.parametrize("driver_type", [openai_api.OpenAIDriver, anthropic_api.AnthropicDriver])
 @pytest.mark.parametrize("with_context", [False, True])
-def test_request_repair_and_replay_mask_input(chat_setup, settings, monkeypatch, route, driver_type, with_context):
+def test_request_repair_and_replay_mask_input(chat_setup, monkeypatch, driver_type, with_context):
     user, chat = chat_setup
-    settings.DCM_ASSISTANT_CATALOGUE[0]["driver"] = route
-    chat.selected_driver = route
-    chat.save(update_fields=["selected_driver"])
+    use_route(chat, driver_type)
     client = CapturingProvider(use_tool=False)
     monkeypatch.setattr(turns, "_make_driver", lambda *_: driver_type(client))
     if with_context:
@@ -126,10 +133,14 @@ def test_bad_protection_refuses_without_dispatch(chat_setup, settings, monkeypat
 
 
 def test_unsupported_route_refuses_before_dispatch(chat_setup, settings, monkeypatch):
+    # The subscription route (open to a superuser while the state's switch is on) takes no protected input
+    # outside the modes contract.
     user, chat = chat_setup
-    settings.DCM_ASSISTANT_CATALOGUE[0]["driver"] = "claude_cli"
-    chat.selected_driver = "claude_cli"
-    chat.save(update_fields=["selected_driver"])
+    install_release(settings, models=[OPENAI_MODEL, CLAUDE_MODEL], operator_subscription=True, app_id="synthetic")
+    type(user).objects.filter(pk=user.pk).update(is_superuser=True)
+    user.is_superuser = True
+    chat.selected_driver, chat.selected_model = "claude_cli", CLAUDE_MODEL
+    chat.save(update_fields=["selected_driver", "selected_model"])
     monkeypatch.setattr(turns, "_make_driver", lambda *_: pytest.fail("provider dispatched"))
     with pytest.raises(DriverError, match="protected_content_unavailable"):
         async_to_sync(turns.run_turn)(chat, user, PRIVATE, emit)
@@ -183,10 +194,7 @@ def test_ordinary_chat_retains_input(chat_setup, settings, monkeypatch):
 @pytest.mark.parametrize("driver_type", [openai_api.OpenAIDriver, anthropic_api.AnthropicDriver])
 def test_tool_continuation_keeps_input_masked(chat_setup, settings, monkeypatch, driver_type):
     user, chat = chat_setup
-    route = "openai_api" if driver_type is openai_api.OpenAIDriver else "anthropic_api"
-    settings.DCM_ASSISTANT_CATALOGUE[0]["driver"] = route
-    chat.selected_driver = route
-    chat.save(update_fields=["selected_driver"])
+    use_route(chat, driver_type)
     client = CapturingProvider(use_tool=True)
     monkeypatch.setattr(turns, "_make_driver", lambda *_: driver_type(client))
     monkeypatch.setattr(turns, "tools_for_chat", lambda *_: [ToolSpec(
@@ -202,9 +210,11 @@ def assert_no_usage(chat):
     row = AssistantTurn.objects.filter(chat=chat).order_by("-sequence").first()
     assert not row.provider_started and not row.usage_reported
     assert all(value == 0 for value in row.usage.values())
+    # No request of this turn reached the provider: none of its guard reservations was settled.
+    assert not AIGuardReservation.objects.filter(reference__startswith=f"chat-turn:{row.pk}:", status="settled").exists()
     if apps.is_installed("django_core_micha.billing"):
         from django_core_micha.billing.models import AICostRecord
-        assert not AICostRecord.objects.filter(purpose="chat", reference=str(row.pk)).exists()
+        assert not AICostRecord.objects.filter(purpose="chat", reference__startswith=f"chat-turn:{row.pk}:").exists()
 
 
 def test_hook_disabled_after_protected_turn_refuses_history(chat_setup, settings, monkeypatch, caplog):
@@ -228,10 +238,7 @@ def test_hook_disabled_after_protected_turn_refuses_history(chat_setup, settings
 @pytest.mark.parametrize("driver_type", [openai_api.OpenAIDriver, anthropic_api.AnthropicDriver])
 def test_revocation_before_tool_continuation(chat_setup, settings, monkeypatch, protected_setup, driver_type, caplog):
     user, chat = chat_setup
-    route = "openai_api" if driver_type is openai_api.OpenAIDriver else "anthropic_api"
-    settings.DCM_ASSISTANT_CATALOGUE[0]["driver"] = route
-    chat.selected_driver = route
-    chat.save(update_fields=["selected_driver"])
+    use_route(chat, driver_type)
     client = CapturingProvider(use_tool=True)
     monkeypatch.setattr(turns, "_make_driver", lambda *_: driver_type(client))
     def revoke(*_):
@@ -258,7 +265,7 @@ def test_provenance_binding_refuses_replay(chat_setup, monkeypatch, tamper):
         target = async_to_sync(turns.run_turn)(chat, user, PRIVATE + " second", emit)
         target.protected_input, target.protected_replay = first.protected_input, first.protected_replay
     elif tamper == "other_chat":
-        other = AssistantChat.objects.create(owner=user, selected_driver="openai_api", selected_model="test", selected_effort="low")
+        other = AssistantChat.objects.create(owner=user, selected_driver="openai_api", selected_model=OPENAI_MODEL, selected_effort="low")
         target = async_to_sync(turns.run_turn)(other, user, PRIVATE + " other", emit)
         target.protected_input, target.protected_replay = first.protected_input, first.protected_replay
         chat = other
@@ -293,7 +300,6 @@ def test_protected_input_names_display_replay_and_one_shot(chat_setup, settings,
     driver = Driver()
     monkeypatch.setattr(turns, "_make_driver", lambda *_: driver)
     monkeypatch.setattr(completion, "_make_driver", lambda *_: driver)
-    monkeypatch.setattr(completion, "resolve_credential", lambda *_: ("key", "deployment"))
     row = async_to_sync(turns.run_turn)(chat, user, "Alice Example", emit)
     assert row.protected_names and row.protected_input["text"] == TOKEN
     assert turns.turn_payload(row, chat, viewer=user)["assistant_text"] == "Alice Example"
@@ -302,6 +308,6 @@ def test_protected_input_names_display_replay_and_one_shot(chat_setup, settings,
     assert following.protected_names
     assert turns.turn_payload(following, chat, viewer=user)["assistant_text"] == "Alice Example"
     result = async_to_sync(completion.acomplete)(user, prompt=ProtectedPayload("person", "release", "v1", "Alice Example"),
-        driver="openai_api", model="test", effort="low")
+        model=OPENAI_MODEL, effort="low")
     assert result.text == TOKEN
     assert "Alice Example" not in str(driver.calls[-1]["messages"])

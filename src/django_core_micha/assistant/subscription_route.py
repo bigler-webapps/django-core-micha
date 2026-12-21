@@ -1,30 +1,25 @@
-"""Per-call trusted evidence for the Claude subscription route (``claude_cli``) under the modes contract.
+"""The Claude subscription route (``claude_cli``): who may use it, and its per-call evidence under the modes contract.
 
-Technical capability (``WorkloadMasking`` naming ``claude_cli``) is not a grant. Every chat turn and every
-one-shot completion on this route needs current evidence from trusted app code that the caller is an
-authenticated Operator who owns an eligible personal workspace. A role, superuser flag, browser parameter
-or an installed CLI proves nothing. The evidence is re-read before each disclosure and must keep its revision.
+The route is open exactly to superusers (billing group ``operator``) while the global ``operator_subscription``
+switch of the configuration state is on; ``route_open`` is that one rule. Under the modes contract every chat
+turn and every one-shot completion on this route additionally needs fresh evidence at each disclosure: the
+user is re-read from the database and the rule is evaluated again, so a deactivation, a lost superuser flag or
+a switched-off route ends the call. The evidence "revision" is a constant: it can only be present or absent.
 """
-from dataclasses import dataclass
-
 from asgiref.sync import sync_to_async
-from django.conf import settings
-from django.utils.module_loading import import_string
+
+from django_core_micha.ai_policy import app_config
+from django_core_micha.ai_policy.groups import group_for
 
 from .drivers.base import DriverError
 
 DRIVER = "claude_cli"
+REVISION = "operator-subscription"
 
 
-@dataclass(frozen=True)
-class SubscriptionEvidence:
-    """What the app hook ``DCM_ASSISTANT_SUBSCRIPTION_EVIDENCE(user, workload, chat)`` must return."""
-    user_id: object
-    workload: str
-    revision: str
-    operator: bool = False
-    personal_workspace_owner_id: object = None
-    chat_id: object = None
+def route_open(user):
+    """True when the subscription route is open to this user right now."""
+    return group_for(user) == "operator" and app_config.operator_subscription()
 
 
 def applies(driver):
@@ -64,28 +59,18 @@ def check_subscription_evidence(user, workload, chat=None, *, precreation=False)
             # Ownership and scope are read fresh on every check: a transfer or a shared scope ends the grant.
             from .models import AssistantChat
             chat = AssistantChat.objects.get(pk=chat.pk)
-        hook = getattr(settings, "DCM_ASSISTANT_SUBSCRIPTION_EVIDENCE", None)
-        hook = import_string(hook) if isinstance(hook, str) else hook
-        if not callable(hook):
-            _refuse()
-        evidence = hook(user, workload, chat)
-        if (type(evidence) is not SubscriptionEvidence or evidence.workload != workload
-                or evidence.operator is not True or evidence.user_id != user.pk
-                or evidence.personal_workspace_owner_id != user.pk
-                or not isinstance(evidence.revision, str) or not evidence.revision
-                or len(evidence.revision) > 128):
+        if not route_open(user):
             _refuse()
         if workload == "chat":
             from .hooks import is_shared_scope
-            if (chat is None or evidence.chat_id != chat.pk or chat.owner_id != user.pk
-                    or is_shared_scope(chat.scope)):
+            if chat is None or chat.owner_id != user.pk or is_shared_scope(chat.scope):
                 _refuse()
         elif workload == "completion":
-            if chat is not None or evidence.chat_id is not None:
+            if chat is not None:
                 _refuse()
         else:
             _refuse()
-        return evidence.revision
+        return REVISION
     except DriverError:
         raise
     except Exception:

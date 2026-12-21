@@ -6,6 +6,8 @@ from rest_framework.test import APIRequestFactory, force_authenticate
 from django_core_micha.assistant.models import AssistantChat
 from django_core_micha.assistant.views import AvailabilityView, ChatListCreateView
 
+from .release_support import OPENAI_MODEL, release  # noqa: F401
+
 pytestmark = pytest.mark.django_db
 
 @pytest.fixture
@@ -24,13 +26,18 @@ def test_scoped_list_filters_and_forbidden_scope_is_404(user):
         response=ChatListCreateView.as_view()(request)
     assert response.status_code == 404 and response.data == {"code":"not_found","error":"not_found"}
 
-def test_status_reports_app_availability_reason(user, monkeypatch):
-    from django_core_micha.assistant import views
-    monkeypatch.setattr(views,"availability",lambda:{"status":"available","providers":{"openai_api":"available"}})
-    with override_settings(DCM_ASSISTANT_AVAILABILITY=lambda u,s:"data_not_approved",DCM_ASSISTANT_SCOPE_PERMISSION=lambda u,s:True):
-        request=APIRequestFactory().get("/assistant/status/?scope=alpha"); force_authenticate(request,user=user)
-        response=AvailabilityView.as_view()(request)
-    assert response.data == {"status":"unavailable","reason":"data_not_approved","providers":{"openai_api":"available"}}
+def test_status_reports_the_release_state_with_a_reason(user, release, settings):
+    def status():
+        with override_settings(DCM_ASSISTANT_SCOPE_PERMISSION=lambda u,s:True):
+            request=APIRequestFactory().get("/assistant/status/?scope=alpha"); force_authenticate(request,user=user)
+            return AvailabilityView.as_view()(request).data
+    release(models=[OPENAI_MODEL])
+    assert status() == {"status":"available","reason":None}
+    release(models=[OPENAI_MODEL],served=False)
+    assert status() == {"status":"unavailable","reason":"not_served"}
+    release(models=[OPENAI_MODEL])
+    settings.OPENAI_API_KEY=""  # no credential: the released model cannot run for this user
+    assert status() == {"status":"unavailable","reason":"no_model_enabled"}
 
 
 def test_status_with_a_forbidden_scope_is_404_and_a_cursor_does_not_cross_scopes(user):

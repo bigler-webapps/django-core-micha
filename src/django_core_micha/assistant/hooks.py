@@ -168,10 +168,6 @@ def process_after_turn(chat, user, turn, text):
     fn = _hook("AFTER_TURN")
     return fn(chat, user, turn, text) if fn else None
 
-def availability_reason(user, scope):
-    fn = _hook("AVAILABILITY")
-    return fn(user, scope) if fn else None
-
 def turn_is_valid(chat, user, turn):
     fn = _hook("TURN_VALIDITY")
     return bool(fn(chat, user, turn)) if fn else True

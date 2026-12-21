@@ -146,13 +146,13 @@ The Claude subscription (`claude_cli`) can carry protected chat and one-shot com
 
 **Opt in, per workload.** Name `claude_cli` in `WorkloadMasking.routes` and set `subscription_support=1`. Chat and completion are declared independently, so enabling one never enables the other. The optional `route_modes` tuple of `(route, mode)` pairs lets the subscription route differ from the workload default (for example paid API routes stay Standard while `claude_cli` runs Context); a route without an entry uses the workload mode. Context completion is available only on `claude_cli`. An unknown `subscription_support` version, a missing route or an unreviewed Context exclusion set makes the route unavailable, and `masking_capability_report(workload, "claude_cli")` reports `ready: False`; the report for `claude_cli` always carries `grant_required: True` (the report of every other route is unchanged).
 
-**Per-call evidence.** Technical capability is not a grant. Every chat turn and every completion needs current evidence from trusted app code, returned by `DCM_ASSISTANT_SUBSCRIPTION_EVIDENCE(user, workload, chat)` (a callable or dotted path) as a `SubscriptionEvidence`: the authenticated Operator (`operator=True`), a personal workspace owned by that same user, a non-empty `revision` string, and for chat the chat id (completion has no chat). A chat that is not owned by the user, uses a shared or team scope, or is delegated is refused. A role, superuser flag, request parameter, model output or the presence of the CLI proves nothing. The evidence is read again before each disclosure, around every bridge tool call, before a structured repair, and before an answer is returned; revoked evidence, a hook error or a changed revision refuses the call with `protected_content_unavailable` and no CLI call. The chat's owner and scope are read from the database at each check, so a transfer or a shared scope ends the grant mid-call. The `revision` must change whenever the Operator, the workspace or the grant scope changes, and stay stable otherwise (never a timestamp or counter): protected chat history is bound to it, so after a change the earlier protected history is refused (`protected_history_unverified`) and a fresh protected chat is needed.
+**Per-call evidence.** Technical capability is not a grant. Every chat turn and every completion needs current evidence that the subscription route is open to the caller: the user is read again from the database and must be an active, authenticated superuser (billing group `operator`) while the global `operator_subscription` switch of the configuration state is on (`subscription_route.route_open`). There is no app hook for this evidence (`DCM_ASSISTANT_SUBSCRIPTION_EVIDENCE` was removed). A chat that is not owned by the user or uses a shared or team scope is refused. A request parameter, model output or the presence of the CLI proves nothing. The evidence is evaluated again before each disclosure, around every bridge tool call, before a structured repair, and before an answer is returned; a deactivated user, a lost superuser flag, a switched-off route or a database error refuses the call with `protected_content_unavailable` and no CLI call. The chat's owner and scope are read from the database at each check, so a transfer or a shared scope ends the grant mid-call. The evidence revision is the constant `operator-subscription`: protected chat history is bound to it, so history written before this release is refused (`protected_history_unverified`) and a fresh protected chat is needed.
 
 **What reaches the CLI.** Standard and Context apply to the same prepared prompt as on the paid routes: message, context, history, system text and bridge tool results (`ToolSpec.masking`, native or serialized, and `ProtectedPayload` results). Context completion requires the whole prompt to be one `ProtectedPayload`: a plain-text prompt, or a container that mixes a payload with other strings, is refused before anything is sent, while trusted system text stays exempt. The release and profile are checked again before an answer is returned. The grant and every release are checked again immediately before the prompt is written to the CLI, so a lapse during start-up sends nothing. Protected history that was written under another mode, route set or declaration, or that is covered by a summary, is refused instead of replayed. Protected inputs are bound to the evidence revision; a turn made protected only by a tool result or context carries no such binding and is therefore not replayed to the subscription route (the follow-up is refused with `protected_history_unverified`; start a fresh chat). The CLI is never resumed (`--resume`) under `modes`: every call starts a fresh ephemeral directory that is removed afterwards, and a stored session reference is cleared. A structured repair rebuilds the prepared prompt with generic feedback and never repeats the failed answer. The CLI's stderr is logged by size only, and no diagnostic carries a protected value.
 
-**No paid fallback.** A quota or rate-limit result ends the call: there is no retry on another route, no reroute to a paid provider, no extra usage and no credit debit from DCM on this route. Usage is recorded as before; DCM's metering and your settlement hook are unchanged, and a managed subscription source records no charge.
+**No paid fallback.** A quota or rate-limit result ends the call: there is no retry on another route, no reroute to a paid provider and no extra usage on this route. Every request still passes `ai_guard` like any other model call.
 
-**Rollback.** Remove `claude_cli` from `routes` (or set `subscription_support=0`, or remove the evidence hook) to switch the route off immediately; every new call is refused. Protected history written on the subscription route is not accepted by another configuration or an earlier DCM version (`protected_history_unverified`); start a fresh protected chat.
+**Rollback.** Remove `claude_cli` from `routes` (or set `subscription_support=0`, or switch `operator_subscription` off in the configuration state) to switch the route off immediately; every new call is refused. Protected history written on the subscription route is not accepted by another configuration or an earlier DCM version (`protected_history_unverified`); start a fresh protected chat.
 
 Synthetic adoption examples (both are checked by the test suite):
 
@@ -160,22 +160,10 @@ Synthetic adoption examples (both are checked by the test suite):
 # doc-example
 from django.conf import settings
 from django_core_micha.assistant.masking_modes import MaskingCapability, WorkloadMasking, masking_capability_report
-from django_core_micha.assistant.subscription_route import SubscriptionEvidence
-
-OPERATORS = {1}  # stand-in for the app's own trusted Operator and personal-workspace records
-
-
-def subscription_evidence(user, workload, chat):
-    if user.pk not in OPERATORS:
-        return None
-    return SubscriptionEvidence(user.pk, workload, "workspace-revision-1", True, user.pk,
-                                chat.pk if workload == "chat" else None)
-
 
 settings.DCM_ASSISTANT_MASKING_CONTRACT = "modes"
 settings.DCM_AI_POLICY_APP_ID = "example-app"
 settings.DCM_AI_POLICY_ENVIRONMENT = "test"
-settings.DCM_ASSISTANT_SUBSCRIPTION_EVIDENCE = subscription_evidence
 # Chat: paid API routes stay Standard; the subscription route runs Context.
 settings.DCM_ASSISTANT_MASKING_CAPABILITY = MaskingCapability(1, "example-app", "test", {
     "chat": WorkloadMasking(ready=True, mode="standard", exclusions_reviewed=True,
@@ -196,7 +184,7 @@ from django_core_micha.assistant.masking_modes import MaskingCapability, Workloa
 settings.DCM_ASSISTANT_MASKING_CONTRACT = "modes"
 settings.DCM_AI_POLICY_APP_ID = "example-app"
 settings.DCM_AI_POLICY_ENVIRONMENT = "test"
-# Completion only, Standard mode, subscription route only; the evidence hook is configured as above.
+# Completion only, Standard mode, subscription route only.
 settings.DCM_ASSISTANT_MASKING_CAPABILITY = MaskingCapability(1, "example-app", "test", {
     "completion": WorkloadMasking(ready=True, mode="standard", exclusions_reviewed=True,
                                   routes=("claude_cli",), subscription_support=1),

@@ -17,6 +17,8 @@ from django_core_micha.assistant.tests.test_chat_field_selection import PRIVATE,
 from django_core_micha.assistant.tests.test_protected_input import chat_setup, emit, protected_setup  # noqa: F401
 from django_core_micha.assistant.tests.test_protected_provider_disclosure import CapturingProvider
 
+from .release_support import CLAUDE_MODEL, OPENAI_MODEL, install_release
+
 pytestmark = pytest.mark.django_db
 
 
@@ -85,7 +87,9 @@ def test_unavailable_capability_refuses_before_provider(selected, settings, vari
     if variant == "missing":
         settings.DCM_ASSISTANT_MASKING_CAPABILITY = None
     elif variant == "target":
+        # The app runs in another environment (its stored state names it too); the declaration targets "test".
         settings.DCM_AI_POLICY_ENVIRONMENT = "other"
+        install_release(settings, models=[OPENAI_MODEL, CLAUDE_MODEL], app_id="synthetic", environment="other")
     elif variant == "completion_only":
         use_modes(settings, "standard", workload="completion")
     with pytest.raises(DriverError, match="protected_content_unavailable"):
@@ -278,8 +282,6 @@ def completion_setup(selected, settings, monkeypatch):
     from types import SimpleNamespace
     from django_core_micha.assistant import completion
     (user, _), _, _ = selected
-    settings.DCM_ASSISTANT_CATALOGUE = [{"driver": "openai_api", "model": "m", "efforts": ["low"],
-                                        "billing": "pay_per_use", "default": True}]
     driver = SimpleNamespace(calls=[])
 
     async def stream(**kwargs):
@@ -287,7 +289,6 @@ def completion_setup(selected, settings, monkeypatch):
         yield {"type": "delta", "text": "answer"}
     driver.stream = stream
     monkeypatch.setattr(completion, "_make_driver", lambda *a: driver)
-    monkeypatch.setattr(completion, "resolve_credential", lambda *a: ("key", "deployment"))
     return completion, user, driver
 
 
@@ -295,7 +296,7 @@ def _complete(completion_setup, **extra):
     completion, user, _ = completion_setup
     return async_to_sync(completion.acomplete)(
         user, prompt=ProtectedPayload("test-source", "release", "v1", {"selected": PRIVATE}, {}),
-        driver="openai_api", model="m", effort="low", **extra)
+        model=OPENAI_MODEL, effort="low", **extra)
 
 
 def test_completion_supports_standard_only_and_rechecks(completion_setup, settings):

@@ -7,15 +7,14 @@ import uuid
 from dataclasses import dataclass
 from types import SimpleNamespace
 
+from contextlib import aclosing
+
 from asgiref.sync import async_to_sync, sync_to_async
-from .catalogue import entries, entry_by_id, entry_usable, validate
-from .credentials import resolve_credential
-from .drivers.base import DriverError
+from . import model_choice
+from .drivers.base import DriverError, RequestCounter
 from .limits import get_limit
 from .turns import _make_driver
 from .structured import check_schema, validation_error
-from django_core_micha.ai_policy.policy import policy_enabled
-from django_core_micha.ai_policy.resolver import resolve_workload
 
 
 @dataclass(frozen=True)
@@ -25,9 +24,8 @@ class CompletionResult:
     data: object = None
     usage_reported: bool = False
 
-async def acomplete(user, *, prompt, system="", entry=None, source=None, driver=None, model=None,
-                    effort=None, purpose="completion", response_schema=None,
-                    reference="", resolved=None):
+async def acomplete(user, *, prompt, system="", model=None, effort=None, purpose="completion",
+                    response_schema=None, reference="", resolved=None):
     from . import disclosure as disclosure_module
     from .disclosure import ProtectedPayload, contains_protected
     protected =contains_protected(prompt) or contains_protected(system)
@@ -35,29 +33,12 @@ async def acomplete(user, *, prompt, system="", entry=None, source=None, driver=
     if not protected and len(prompt.encode("utf-8")) + len((system or "").encode("utf-8")) > get_limit("max_prompt_bytes"):
         raise DriverError("prompt_too_long")
     if response_schema is not None and not check_schema(response_schema): raise DriverError("invalid_schema")
-    source_id = ""
-    if policy_enabled():
-        if resolved is None:
-            try:
-                resolved = await sync_to_async(resolve_workload)(user, rows=entries(), entry=entry,
-                    source=source, driver=driver, model=model,
-                    effort=effort, eligible=entry_usable)
-            except ValueError as exc:
-                raise DriverError(getattr(exc, "code", str(exc))) from exc
-        driver, model, effort = resolved.driver, resolved.model, resolved.effort
-        source_id, credential = resolved.source_id, resolved.credential
-    else:
-        if entry is not None:
-            row = entry_by_id(entry)
-            if row is None: raise DriverError("invalid_selection")
-            driver, model = row["driver"], row["model"]
-        if not driver or not model: raise DriverError("invalid_selection")
-        row = next((r for r in entries() if r.get("driver") == driver and r.get("model") == model), None)
-        if row is None: raise DriverError("invalid_selection")
-        effort = effort or (row.get("efforts") or ["medium"])[0]
-        try: validate(driver, model, effort)
-        except ValueError as exc: raise DriverError("invalid_selection") from exc
-        credential, _billing = resolve_credential(user, driver)
+    if resolved is None:
+        try:
+            resolved = await sync_to_async(model_choice.resolve)(user, model, effort)
+        except ValueError as exc:
+            raise DriverError(getattr(exc, "code", str(exc))) from exc
+    driver, model, effort, credential = resolved.driver, resolved.model, resolved.effort, resolved.credential
     if driver != "claude_cli" and not credential: raise DriverError("not_configured")
     from .masking_contract import MODES, masking_contract
     disclosure = None
@@ -92,6 +73,7 @@ async def acomplete(user, *, prompt, system="", entry=None, source=None, driver=
         if len(prompt.encode("utf-8")) + len(system.encode("utf-8")) > get_limit("max_prompt_bytes"):
             raise DriverError("prompt_too_long")
     billing_reference = str(reference or f"completion:{uuid.uuid4()}")
+    billing_requests = RequestCounter()  # every provider request, repair rounds included, is its own reference
     client = SimpleNamespace(pk=f"completion-{uuid.uuid4()}") if driver == "claude_cli" else None
     cleanup = None
     if client:
@@ -100,8 +82,6 @@ async def acomplete(user, *, prompt, system="", entry=None, source=None, driver=
     chunks, usage = [], {}
     usage_reported = False
     usage_incomplete = False
-    round_in_progress = False
-    provider_started = False
     structured_data = None
     try:
         provider = _make_driver(driver, credential)
@@ -117,8 +97,6 @@ async def acomplete(user, *, prompt, system="", entry=None, source=None, driver=
                     await disclosure.recheck()
                 if guard is not None:
                     await guard.recheck()
-                provider_started = True
-                round_in_progress = True
                 async def authorize_route():
                     try:
                         if guard is not None:
@@ -126,31 +104,31 @@ async def acomplete(user, *, prompt, system="", entry=None, source=None, driver=
                         return True
                     except Exception:
                         return False
-                async for event in provider.stream(model=model, prompt=payload, messages=current_messages,
+                async with aclosing(provider.stream(model=model, prompt=payload, messages=current_messages,
                         system=system, tools=[], user=user, chat=client, credential=credential, effort=effort,
-                        **({"source_id": source_id} if source_id else {}),
                         billing_reference=billing_reference, billing_purpose=purpose,
+                        billing_requests=billing_requests,
                         cancel_event=None, session_id=None, max_tool_calls=get_limit("max_tool_calls"),
                         response_schema=response_schema,
                         **({"disclosure": disclosure} if disclosure else {}),
-                        **({"authorize": authorize_route} if guard is not None else {})):
-                    if event.get("type")=="delta":
-                        chunks.append(event.get("text", ""))
-                        if sum(len(part.encode("utf-8")) for part in chunks)>get_limit("max_output_bytes"):
-                            raise DriverError("invalid_output")
-                    elif event.get("type")=="usage":
-                        reported = event.get("usage", {}) or {}
-                        call_usage.update(reported)
-                        if event.get("usage_reported", reported.get("reported", True)):
-                            round_reported = True
-                        else:
-                            usage_incomplete = True
-                    elif event.get("type")=="structured":
-                        structured_data = event.get("data")
-                        # a structured frame is output too: the same cap as text deltas
-                        if len(json.dumps(structured_data, ensure_ascii=False).encode("utf-8"))>get_limit("max_output_bytes"):
-                            raise DriverError("invalid_output")
-            round_in_progress = False
+                        **({"authorize": authorize_route} if guard is not None else {}))) as events:
+                    async for event in events:
+                        if event.get("type")=="delta":
+                            chunks.append(event.get("text", ""))
+                            if sum(len(part.encode("utf-8")) for part in chunks)>get_limit("max_output_bytes"):
+                                raise DriverError("invalid_output")
+                        elif event.get("type")=="usage":
+                            reported = event.get("usage", {}) or {}
+                            call_usage.update(reported)
+                            if event.get("usage_reported", reported.get("reported", True)):
+                                round_reported = True
+                            else:
+                                usage_incomplete = True
+                        elif event.get("type")=="structured":
+                            structured_data = event.get("data")
+                            # a structured frame is output too: the same cap as text deltas
+                            if len(json.dumps(structured_data, ensure_ascii=False).encode("utf-8"))>get_limit("max_output_bytes"):
+                                raise DriverError("invalid_output")
             usage_incomplete = usage_incomplete or not round_reported
             usage_reported = not usage_incomplete
             for key, value in call_usage.items():
@@ -208,25 +186,6 @@ async def acomplete(user, *, prompt, system="", entry=None, source=None, driver=
         if protected: raise DriverError("protected_content_unavailable") from None
         raise DriverError(getattr(exc,"code","provider_error")) from exc
     finally:
-        if round_in_progress:
-            usage_reported = False
-        if provider_started:
-            from django.apps import apps
-            if apps.is_installed("django_core_micha.billing"):
-                try:
-                    from django_core_micha.billing.services import record_ai_call
-                    billing_options = {"user":user, "provider":driver, "model":model,
-                        "input_tokens":int(usage.get("input_tokens",0) or 0),
-                        "output_tokens":int(usage.get("output_tokens",0) or 0),
-                        "cache_read_tokens":int(usage.get("cache_read_tokens",0) or 0),
-                        "cache_write_tokens":int(usage.get("cache_write_tokens",0) or 0),
-                        "cache_tokens":int(usage.get("cache_tokens",0) or 0),
-                        "purpose":purpose, "reference":billing_reference,
-                        "source_id":source_id, "usage_reported":usage_reported}
-                    await asyncio.shield(sync_to_async(record_ai_call, thread_sensitive=True)(**billing_options))
-                except Exception:
-                    import logging
-                    logging.getLogger(__name__).error("Completion billing cost hook failed (%s)", __import__("sys").exc_info()[0].__name__)
         if cleanup is not None: shutil.rmtree(cleanup,ignore_errors=True)
 
 def complete(user, **kwargs):

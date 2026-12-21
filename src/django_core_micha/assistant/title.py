@@ -4,49 +4,39 @@ import re
 from asgiref.sync import sync_to_async
 from django.utils import timezone
 
-from .catalogue import entries, entry_id, entry_usable, model_level
+from django_core_micha.ai_policy import app_config
+from django_core_micha.ai_policy.policy import DRIVER_PROVIDERS
+
+from . import model_choice
 from .completion import acomplete
-from .limit import over_limit
 from .models import AssistantChat
 from .operator_route import recheck_operator_turn
 from .access import can_view_chat
-from django_core_micha.ai_policy.policy import DRIVER_PROVIDERS, policy_enabled
-from django_core_micha.ai_policy.resolver import local_rows, resolve_workload
+
+TITLE_TIER = "schnell"
+
+
+def _lowest_effort(efforts):
+    return min(efforts, key=app_config.EFFORTS.index)
 
 
 def _route(chat, turn, user):
-    if over_limit(user):
-        return None
-    operator = recheck_operator_turn(turn, user) if policy_enabled() else None
+    """The title model: a released ``schnell`` model of the chat's provider family, at its lowest effort."""
+    operator = recheck_operator_turn(turn, user)
     provider = chat.selected_provider or DRIVER_PROVIDERS.get(chat.selected_driver)
-    rows = local_rows(entries(), user)
-    rows = [row for row in rows if (row.get("provider") or DRIVER_PROVIDERS.get(row.get("driver"))) == provider
-            and model_level(row) == "fast" and entry_usable(user, row)
-            and ("capabilities" not in row or "completion" in row["capabilities"])
-            and (not turn.source_id or row.get("source_id") == turn.source_id)]
-    if operator is not None:
-        # A private operator grant may not be substituted with an ordinary route.
-        if (operator.provider != provider or model_level(operator.row) != "fast"
-                or "completion" not in operator.capabilities or not entry_usable(user, operator.row)):
-            return None
-        return {"resolved": operator, "effort": operator.effort}
-    selected = next((row for row in entries() if row.get("driver") == turn.driver and row.get("model") == turn.model), None)
-    if not policy_enabled():
-        if not selected:
-            return None
-        rows = [row for row in rows if row.get("driver") == turn.driver and row.get("billing") == selected.get("billing")]
-    if not rows:
-        return None
-    row = rows[0]
-    efforts = row.get("efforts") or ["low"]
-    effort = "low" if "low" in efforts else efforts[0]
-    if policy_enabled():
-        resolved = resolve_workload(user, rows=entries(), eligible=entry_usable,
-                                    effort=effort, entry=entry_id(row))
-        if resolved.source_id != row["source_id"] or model_level(resolved.row) != "fast":
-            return None
-        return {"resolved": resolved, "effort": effort}
-    return {"entry": entry_id(row), "effort": effort}
+    for row in app_config.models():
+        if row["family"] != provider or row["tier"] != TITLE_TIER:
+            continue
+        effort = _lowest_effort(row["efforts"])
+        if operator is not None:
+            # A private operator grant may not be substituted with an ordinary route.
+            return {"resolved": operator, "effort": operator.effort} if operator.model == row["id"] else None
+        try:
+            model_choice.validate_selection(user, row["id"], effort)
+        except ValueError:
+            continue
+        return {"model": row["id"], "effort": effort}
+    return None
 
 
 async def generate_title(turn, user, fallback):

@@ -11,21 +11,22 @@ from django_core_micha.assistant.drivers.base import DriverError
 from django_core_micha.assistant.models import AssistantChat, AssistantTurn
 from django_core_micha.assistant.turns import AccessLost
 
+from .release_support import OPENAI_MODEL, release  # noqa: F401
+
 pytestmark = pytest.mark.django_db
 
 @pytest.fixture(autouse=True)
-def catalogue():
-    with override_settings(DCM_ASSISTANT_CATALOGUE=[{"driver":"openai_api","model":"test","name":"test","efforts":["low","medium"],"billing":"pay_per_use","default":True}]): yield
+def _release(release):
+    release()
 
 @pytest.fixture
 def user(): return get_user_model().objects.create_user(username="access-user", password="secret")
 
 @pytest.fixture
-def chat(user): return AssistantChat.objects.create(owner=user, scope="research", selected_driver="openai_api", selected_model="test")
+def chat(user): return AssistantChat.objects.create(owner=user, scope="research", selected_driver="openai_api", selected_model=OPENAI_MODEL)
 
 def _setup(monkeypatch, driver):
     from django_core_micha.assistant import turns
-    monkeypatch.setattr(turns,"resolve_credential",lambda *_:("key","deployment"))
     monkeypatch.setattr(turns,"build_system_prompt",lambda *_:"system")
     monkeypatch.setattr(turns, "tools_for_chat", lambda chat: [])
     monkeypatch.setattr(turns,"_make_driver",lambda *_:driver)

@@ -13,6 +13,38 @@ def test_each_removed_setting_that_is_still_set_is_an_error_naming_it_and_its_wo
     assert name in errors[0].msg and work_order in errors[0].msg
 
 
+# The assistant settings that the central model release replaced.
+ASSISTANT_RELEASE_SETTINGS = (
+    "DCM_ASSISTANT_CATALOGUE",
+    "DCM_ASSISTANT_ENTRY_ALLOWED",
+    "DCM_ASSISTANT_AVAILABILITY",
+    "DCM_ASSISTANT_DEFAULT_LEVEL",
+    "DCM_ASSISTANT_MODEL_LEVELS",
+    "DCM_ASSISTANT_COST_TO_TOKENS",
+    "DCM_ASSISTANT_COST_LIMIT",
+    "DCM_ASSISTANT_SUBSCRIPTION_EVIDENCE",
+)
+
+
+@pytest.mark.parametrize("name", ASSISTANT_RELEASE_SETTINGS)
+def test_each_replaced_assistant_setting_is_an_error_naming_it_with_the_shared_work_order(name):
+    tags = dict(REMOVED_SETTINGS)
+    assert name in tags
+    # All of them were removed together, so their messages carry the same work order tag.
+    assert len({tags[setting] for setting in ASSISTANT_RELEASE_SETTINGS}) == 1
+    with override_settings(**{name: {"anything": "still set"}}):
+        errors = removed_settings_check(None)
+    assert [error.id for error in errors] == ["dcm_ai_policy.E001"]
+    assert name in errors[0].msg and tags[name] in errors[0].msg
+
+
+def test_replaced_assistant_settings_set_together_give_one_error_each():
+    with override_settings(**{name: None for name in ASSISTANT_RELEASE_SETTINGS}):
+        errors = removed_settings_check(None)
+    assert len(errors) == len(ASSISTANT_RELEASE_SETTINGS)
+    assert all(any(name in error.msg for error in errors) for name in ASSISTANT_RELEASE_SETTINGS)
+
+
 def test_the_check_is_registered_by_the_app_and_silent_when_nothing_removed_is_set():
     assert removed_settings_check(None) == []
     assert removed_settings_check in registry.registered_checks

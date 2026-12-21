@@ -10,20 +10,19 @@ from django_core_micha.assistant import turns
 from django_core_micha.assistant.hooks import AfterTurnResult
 from django_core_micha.assistant.models import AssistantChat
 
+from .release_support import model_row, release  # noqa: F401
+
 pytestmark = pytest.mark.django_db
 
 
 @pytest.fixture
-def context(monkeypatch):
+def context(monkeypatch, release):
+    release(models=[model_row("test", efforts=["low", "medium"], default_effort="low")])
     user = get_user_model().objects.create_user(username="safeguard-user", password="test")
     chat = AssistantChat.objects.create(owner=user, scope="research", selected_driver="openai_api", selected_model="test")
-    monkeypatch.setattr(turns, "resolve_credential", lambda *_: ("key", "deployment"))
     monkeypatch.setattr(turns, "build_system_prompt", lambda *_: "system")
     monkeypatch.setattr(turns, "tools_for_chat", lambda *_: [])
-    settings = override_settings(DCM_ASSISTANT_CATALOGUE=[{"driver": "openai_api", "model": "test",
-        "name": "test", "efforts": ["low", "medium"], "billing": "pay_per_use", "default": True}])
-    with settings:
-        yield user, chat
+    return user, chat
 
 
 def test_live_access_loss_cancels_running_turn(context, monkeypatch):

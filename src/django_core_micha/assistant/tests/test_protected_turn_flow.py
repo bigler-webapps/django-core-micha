@@ -12,6 +12,8 @@ from django_core_micha.assistant.drivers.base import DriverError
 from django_core_micha.assistant.hooks import AfterTurnResult, ToolSpec
 from django_core_micha.assistant.models import AssistantChat
 
+from .release_support import OPENAI_MODEL, install_release
+
 pytestmark = pytest.mark.django_db
 RECEIPT = Release("person", "release", "v1", "context", 1, 1)
 TOKEN = "[NAME_" + "a" * 32 + "]"
@@ -51,20 +53,19 @@ class Driver:
 
 
 @pytest.fixture
-def setup(monkeypatch, settings):
+def setup(monkeypatch, settings, db):
     from django_core_micha.assistant import disclosure
-    settings.DCM_ASSISTANT_CATALOGUE = [{"driver": "openai_api", "model": "m", "efforts": ["low"],
-                                        "billing": "pay_per_use", "default": True}]
+    install_release(settings, models=[OPENAI_MODEL])
     monkeypatch.setattr(disclosure, "DisclosureSession", Session)
-    monkeypatch.setattr(turns, "resolve_credential", lambda *a: ("key", "deployment"))
     monkeypatch.setattr(turns, "build_system_prompt", lambda *a: "system")
     monkeypatch.setattr(turns, "tools_for_chat", lambda *a: [])
     user = get_user_model().objects.create_user(username="protected-flow")
-    chat = AssistantChat.objects.create(owner=user, selected_driver="openai_api", selected_model="m", selected_effort="low")
+    chat = AssistantChat.objects.create(owner=user, selected_driver="openai_api", selected_model=OPENAI_MODEL,
+                                        selected_effort="low")
     return user, chat
 
 
-@override_settings(DCM_ASSISTANT_CATALOGUE=[{"driver":"openai_api", "model":"m", "efforts":["low"], "billing":"pay_per_use", "default":True}], DCM_ASSISTANT_PROTECTED_CATEGORIES={"person": object()})
+@override_settings(DCM_ASSISTANT_PROTECTED_CATEGORIES={"person": object()})
 def test_context_repair_replay_and_revocation(setup, monkeypatch):
     user, chat = setup
     driver = Driver()
@@ -92,19 +93,16 @@ def test_context_repair_replay_and_revocation(setup, monkeypatch):
         Session.valid = True
 
 
-@override_settings(DCM_ASSISTANT_CATALOGUE=[{"driver":"openai_api", "model":"m", "efforts":["low"], "billing":"pay_per_use", "default":True}])
 def test_one_shot_masks_before_serialization(setup, monkeypatch):
     user, _ = setup
     driver = Driver()
     monkeypatch.setattr(completion, "_make_driver", lambda *a: driver)
-    monkeypatch.setattr(completion, "resolve_credential", lambda *a: ("key", "deployment"))
-    result = async_to_sync(completion.acomplete)(user, prompt=ProtectedPayload("person", "release", "v1", "Alice Example"), driver="openai_api", model="m", effort="low")
+    result = async_to_sync(completion.acomplete)(user, prompt=ProtectedPayload("person", "release", "v1", "Alice Example"), model=OPENAI_MODEL, effort="low")
     assert result.text == TOKEN
     assert "Alice Example" not in str(driver.calls[0]["messages"])
     assert driver.calls[0]["disclosure"].active
 
 
-@override_settings(DCM_ASSISTANT_CATALOGUE=[{"driver":"openai_api", "model":"m", "efforts":["low"], "billing":"pay_per_use", "default":True}])
 def test_protected_one_shot_repair_excludes_previous_answer(setup, monkeypatch):
     user, _ = setup
     calls = []
@@ -116,11 +114,10 @@ def test_protected_one_shot_repair_excludes_previous_answer(setup, monkeypatch):
             yield {"type": "delta", "text": text}
 
     monkeypatch.setattr(completion, "_make_driver", lambda *_: StructuredDriver())
-    monkeypatch.setattr(completion, "resolve_credential", lambda *a: ("key", "deployment"))
     schema = {"type": "object", "properties": {"count": {"type": "integer"}},
               "required": ["count"], "additionalProperties": False}
     result = async_to_sync(completion.acomplete)(user, prompt=ProtectedPayload("person", "release", "v1", "Alice Example"),
-        driver="openai_api", model="m", effort="low", response_schema=schema)
+        model=OPENAI_MODEL, effort="low", response_schema=schema)
     assert result.data == {"count": 2} and len(calls) == 2
     assert "fictional identifier" not in str(calls[1]["messages"])
     assert "synthetic private key" not in str(calls[1]["messages"])

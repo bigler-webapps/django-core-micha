@@ -7,19 +7,22 @@ from asgiref.sync import async_to_sync
 from django.contrib.auth import get_user_model
 from django.test import override_settings
 
+from django_core_micha.ai_policy.models import AIGuardReservation
 from django_core_micha.assistant import consumers, turns
 from django_core_micha.assistant.consumers import ChatConsumer
 from django_core_micha.assistant.drivers.base import DriverError
 from django_core_micha.assistant.models import AssistantChat, AssistantTurn
 
+from .release_support import CLAUDE_MODEL, model_row, release, superuser  # noqa: F401
+
 pytestmark = pytest.mark.django_db
 
 
 @pytest.fixture(autouse=True)
-def settings_shared():
-    rows = [{"driver": "openai_api", "model": "m", "efforts": ["low"], "billing": "pay_per_use", "default": True}]
+def settings_shared(release):
+    release(models=[model_row("m", efforts=["low"], default_effort="low"), CLAUDE_MODEL], operator_subscription=True)
     permitted = {"allowed": True}
-    with override_settings(DCM_ASSISTANT_CATALOGUE=rows, DCM_ASSISTANT_SHARED_SCOPE=lambda s: s == "shared",
+    with override_settings(DCM_ASSISTANT_SHARED_SCOPE=lambda s: s == "shared",
                            DCM_ASSISTANT_SCOPE_PERMISSION=lambda u, s: permitted["allowed"] or u.username != "editor"):
         yield permitted
 
@@ -80,23 +83,20 @@ def test_a_user_whose_scope_permission_is_revoked_stops_receiving_group_frames(c
 
 def test_shared_turn_reserves_spend_against_the_sender_not_the_creator(chat, owner, editor, monkeypatch):
     from django_core_micha.assistant.drivers import openai_api
-    reserved = []
     class Responses:
         async def create(self, **kwargs):
             async def stream():
                 yield NS(type="response.output_text.delta", delta="ok")
                 yield NS(type="response.completed", response=NS(usage=NS(input_tokens=1, output_tokens=1), output=[]))
             return stream()
-    monkeypatch.setattr(openai_api, "_reserve", lambda uid, *a: reserved.append(uid) or object())
-    monkeypatch.setattr(openai_api, "settle_reservation", lambda **kw: None)
-    monkeypatch.setattr(openai_api, "release_reservation", lambda **kw: None)
-    monkeypatch.setattr(turns, "resolve_credential", lambda u, d: ("key-of-" + u.username, "deployment"))
     monkeypatch.setattr(turns, "build_system_prompt", lambda c: "sys")
     monkeypatch.setattr(turns, "tools_for_chat", lambda c: [])
     monkeypatch.setattr(turns, "_make_driver", lambda name, credential: openai_api.OpenAIDriver(NS(responses=Responses())))
     async def go(): return await turns.run_turn(chat, editor, "question", AsyncMock())
     final = async_to_sync(go)()
-    assert reserved == [editor.pk] and owner.pk not in reserved
+    reservation = AIGuardReservation.objects.get()
+    assert reservation.user_id == editor.pk and reservation.status == "settled"
+    assert not AIGuardReservation.objects.filter(user=owner).exists()
     assert final.sender_id == editor.pk and AssistantTurn.objects.get(pk=final.pk).sender_id == editor.pk
 
 
@@ -116,10 +116,10 @@ def test_context_rejection_never_reaches_run_turn(chat, owner, monkeypatch):
 
 
 @pytest.mark.parametrize("fail", [False, True])
-def test_completion_removes_the_cli_session_directory_the_driver_created(monkeypatch, tmp_path, owner, fail):
+def test_completion_removes_the_cli_session_directory_the_driver_created(monkeypatch, tmp_path, fail):
     from django_core_micha.assistant import completion
     from django_core_micha.assistant.drivers.claude_cli import _session_dirs
-    rows = [{"driver": "claude_cli", "model": "c", "efforts": ["low"], "billing": "subscription", "default": True}]
+    operator = superuser("review-operator")
     created = []
     class Driver:
         async def stream(self, **kw):
@@ -128,13 +128,12 @@ def test_completion_removes_the_cli_session_directory_the_driver_created(monkeyp
             (root / "session.jsonl").write_text("{}", encoding="utf-8")
             if fail: raise DriverError("provider_error")
             yield {"type": "delta", "text": "ok"}
-    monkeypatch.setattr(completion, "resolve_credential", lambda u, d: ("tok", "deployment"))
     monkeypatch.setattr(completion, "_make_driver", lambda *a: Driver())
-    with override_settings(DCM_ASSISTANT_CLI_ROOT=tmp_path, DCM_ASSISTANT_CATALOGUE=rows):
+    with override_settings(DCM_ASSISTANT_CLI_ROOT=tmp_path):
         if fail:
-            with pytest.raises(DriverError): async_to_sync(completion.acomplete)(owner, prompt="p", driver="claude_cli", model="c")
+            with pytest.raises(DriverError): async_to_sync(completion.acomplete)(operator, prompt="p", model=CLAUDE_MODEL)
         else:
-            assert async_to_sync(completion.acomplete)(owner, prompt="p", driver="claude_cli", model="c").text == "ok"
+            assert async_to_sync(completion.acomplete)(operator, prompt="p", model=CLAUDE_MODEL).text == "ok"
     assert created and not created[0].exists()
 
 
@@ -174,10 +173,10 @@ def test_second_user_cannot_start_a_turn_while_another_runs(chat, owner, editor)
     assert error.value.code == "turn_active"
 
 
-def test_completion_removes_the_cli_session_directory_after_a_timeout(monkeypatch, tmp_path, owner):
+def test_completion_removes_the_cli_session_directory_after_a_timeout(monkeypatch, tmp_path):
     from django_core_micha.assistant import completion
     from django_core_micha.assistant.drivers.claude_cli import _session_dirs
-    rows = [{"driver": "claude_cli", "model": "c", "efforts": ["low"], "billing": "subscription", "default": True}]
+    operator = superuser("review-operator")
     created = []
     class Slow:
         async def stream(self, **kw):
@@ -185,11 +184,10 @@ def test_completion_removes_the_cli_session_directory_after_a_timeout(monkeypatc
             created.append(root)
             await asyncio.sleep(5)
             yield {"type": "delta", "text": "late"}
-    monkeypatch.setattr(completion, "resolve_credential", lambda u, d: ("tok", "deployment"))
     monkeypatch.setattr(completion, "_make_driver", lambda *a: Slow())
-    with override_settings(DCM_ASSISTANT_CLI_ROOT=tmp_path, DCM_ASSISTANT_CATALOGUE=rows, DCM_ASSISTANT_LIMITS={"provider_timeout": 1}):
+    with override_settings(DCM_ASSISTANT_CLI_ROOT=tmp_path, DCM_ASSISTANT_LIMITS={"provider_timeout": 1}):
         with pytest.raises(DriverError) as error:
-            async_to_sync(completion.acomplete)(owner, prompt="p", driver="claude_cli", model="c")
+            async_to_sync(completion.acomplete)(operator, prompt="p", model=CLAUDE_MODEL)
     assert error.value.code == "timeout" and created and not created[0].exists()
 
 
@@ -203,7 +201,6 @@ def test_unscoped_list_shows_only_own_chats_even_with_a_shared_chat_of_another_u
 
 
 def _patch_turns(monkeypatch, driver):
-    monkeypatch.setattr(turns, "resolve_credential", lambda u, d: ("key", "deployment"))
     monkeypatch.setattr(turns, "build_system_prompt", lambda c: "sys")
     monkeypatch.setattr(turns, "tools_for_chat", lambda c: [])
     monkeypatch.setattr(turns, "_make_driver", lambda *a: driver)
@@ -280,9 +277,8 @@ def test_completion_rejects_a_prompt_over_the_size_bound_before_any_provider_cal
         async def stream(self, **kw):
             calls.append(1)
             yield {"type": "delta", "text": "never"}
-    monkeypatch.setattr(completion, "resolve_credential", lambda u, d: ("key", "deployment"))
     monkeypatch.setattr(completion, "_make_driver", lambda *a: Driver())
     with override_settings(DCM_ASSISTANT_LIMITS={"max_prompt_bytes": 100}):
         with pytest.raises(DriverError) as error:
-            async_to_sync(completion.acomplete)(owner, prompt="x" * 200, driver="openai_api", model="m")
+            async_to_sync(completion.acomplete)(owner, prompt="x" * 200, model="m")
     assert error.value.code == "prompt_too_long" and calls == []

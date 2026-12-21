@@ -5,18 +5,20 @@ from asgiref.sync import async_to_sync
 from django.contrib.auth import get_user_model
 from django.test import override_settings
 from django_core_micha.assistant.models import AssistantChat, AssistantTurn
+from .release_support import OPENAI_MODEL, release  # noqa: F401
 pytestmark=pytest.mark.django_db
 @pytest.fixture(autouse=True)
-def catalog():
- with override_settings(DCM_ASSISTANT_SCOPE_PERMISSION=lambda u,s: True, DCM_ASSISTANT_CATALOGUE=[{"driver":"openai_api","model":"m","efforts":["low","medium"],"billing":"pay_per_use","default":True},{"driver":"anthropic_api","model":"a","efforts":["low"],"billing":"pay_per_use"},{"driver":"claude_cli","model":"c","efforts":["low"],"billing":"subscription"}]): yield
+def catalog(release):
+ release()
+ with override_settings(DCM_ASSISTANT_SCOPE_PERMISSION=lambda u,s: True): yield
 @pytest.fixture
 def user(): return get_user_model().objects.create_user(username="new-user",password="pw")
 @pytest.fixture
-def chat(user): return AssistantChat.objects.create(owner=user,scope="s",selected_driver="openai_api",selected_model="m",selected_effort="low")
+def chat(user): return AssistantChat.objects.create(owner=user,scope="s",selected_driver="openai_api",selected_model=OPENAI_MODEL,selected_effort="low")
 
 def setup(monkeypatch, driver):
  from django_core_micha.assistant import turns
- monkeypatch.setattr(turns,"resolve_credential",lambda *a:("key","deployment")); monkeypatch.setattr(turns,"build_system_prompt",lambda c:"sys"); monkeypatch.setattr(turns,"tools_for_chat",lambda c:[]); monkeypatch.setattr(turns,"_make_driver",lambda *a:driver)
+ monkeypatch.setattr(turns,"build_system_prompt",lambda c:"sys"); monkeypatch.setattr(turns,"tools_for_chat",lambda c:[]); monkeypatch.setattr(turns,"_make_driver",lambda *a:driver)
 def test_context_reaches_new_hook_and_legacy_hook_still_works(user,chat,monkeypatch):
  from django_core_micha.assistant import hooks
  seen=[]

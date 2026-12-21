@@ -8,6 +8,7 @@ from asgiref.sync import async_to_sync
 from django.contrib.auth import get_user_model
 from django.test import override_settings
 
+from django_core_micha.ai_policy.models import AIGuardReservation
 from django_core_micha.assistant.drivers.base import DriverError
 from django_core_micha.assistant.execution import (
     ANTHROPIC_RETENTION_POLICY, Dataset, ExecutionConfig, model_supports_execution, prepare_execution,
@@ -16,6 +17,22 @@ from django_core_micha.assistant.execution import (
 from django_core_micha.assistant.hooks import ToolSpec
 from django_core_micha.assistant.models import AssistantChat, AssistantTurn
 from django_core_micha.assistant.turns import _finish, turn_payload
+
+from .release_support import release  # noqa: F401
+
+
+@pytest.fixture
+def released(release):
+    """The synthetic model released and priced, so the real guard admits the driver requests of a test."""
+    release(models=["synthetic-model"])
+
+
+def _real_user(name="execution-user"):
+    return get_user_model().objects.create_user(username=name, password="x")
+
+
+def _guard_statuses():
+    return sorted(AIGuardReservation.objects.values_list("status", flat=True))
 
 
 @pytest.fixture(autouse=True)
@@ -368,14 +385,12 @@ class _OpenAIClient:
         self.files, self.containers, self.responses = Files(), Containers(), Responses()
 
 
-def test_openai_uses_explicit_disabled_network_container_captures_and_cleans_current_analysis(monkeypatch):
+def test_openai_uses_explicit_disabled_network_container_captures_and_cleans_current_analysis(monkeypatch, released):
     from django_core_micha.assistant.drivers import openai_api
     from django_core_micha.extraction import cost_guard
     client = _OpenAIClient()
     reserve_calls, settled = [], []
-    monkeypatch.setattr(openai_api, "_reserve", lambda *args: None)
-    monkeypatch.setattr(openai_api, "settle_reservation", lambda **kwargs: None)
-    monkeypatch.setattr(openai_api, "release_reservation", lambda *args, **kwargs: None)
+    user = _real_user()
     monkeypatch.setattr(cost_guard, "reserve_user_budget", lambda **kwargs: reserve_calls.append(kwargs) or object())
     monkeypatch.setattr(cost_guard, "settle_fixed_reservation", lambda **kwargs: settled.append(kwargs))
     monkeypatch.setattr(cost_guard, "release_reservation", lambda **kwargs: None)
@@ -383,7 +398,7 @@ def test_openai_uses_explicit_disabled_network_container_captures_and_cleans_cur
     async def one_analysis():
         config = _config()
         try:
-            return [event async for event in driver.stream(model="synthetic-model", messages=[], user=NS(pk=2),
+            return [event async for event in driver.stream(model="synthetic-model", messages=[], user=user,
                 chat=NS(pk=4), execution=config)]
         finally:
             await driver.finish_execution(config)
@@ -400,18 +415,20 @@ def test_openai_uses_explicit_disabled_network_container_captures_and_cleans_cur
     assert client.files_deleted == ["file-input-1", "file-input-2"]
     assert [row[1]["file_ids"] for row in client.containers_created] == [["file-input-1"], ["file-input-2"]]
     assert len(reserve_calls) == len(settled) == 2
+    assert _guard_statuses() == ["settled", "settled"]
     assert all(row["tools"][0]["type"] == "code_interpreter" for row in client.requests)
     assert all(row["tools"][0]["container"] == client.containers_created[index][0] for index, row in enumerate(client.requests))
     assert all(event["usage"].get("execution_usd_micros") == 30_000
                for events in (first, second) for event in events if event["type"] == "usage")
 
 
-def test_openai_ordinary_turn_does_not_open_execution_resources(monkeypatch):
+def test_openai_ordinary_turn_does_not_open_execution_resources(released):
     from django_core_micha.assistant.drivers import openai_api
     client = _OpenAIClient()
     driver = openai_api.OpenAIDriver(client)
+    user = _real_user()
     async def run():
-        return [event async for event in driver.stream(model="synthetic-model", messages=[], user=NS(pk=2), chat=NS(pk=4))]
+        return [event async for event in driver.stream(model="synthetic-model", messages=[], user=user, chat=NS(pk=4))]
     async_to_sync(run)()
     assert client.containers_created == [] and client.files_deleted == []
     assert client.requests[0]["tools"] is None
@@ -460,12 +477,11 @@ def test_openai_output_tracking_does_not_retain_ids_beyond_the_file_limit():
 
 
 @pytest.mark.parametrize("scenario", ["replay", "limit", "foreign_artifact"])
-def test_openai_replay_limits_and_foreign_container_fail_closed(monkeypatch, scenario):
+def test_openai_replay_limits_and_foreign_container_fail_closed(monkeypatch, released, scenario):
     from django_core_micha.assistant.drivers import openai_api
     from django_core_micha.extraction import cost_guard
     client = _OpenAIClient()
-    monkeypatch.setattr(openai_api, "_reserve", lambda *args: None)
-    monkeypatch.setattr(openai_api, "settle_reservation", lambda **kwargs: None)
+    user = _real_user()
     monkeypatch.setattr(cost_guard, "reserve_user_budget", lambda **kwargs: object())
     monkeypatch.setattr(cost_guard, "settle_fixed_reservation", lambda **kwargs: None)
     async def create(**kwargs):
@@ -485,7 +501,7 @@ def test_openai_replay_limits_and_foreign_container_fail_closed(monkeypatch, sce
     driver = openai_api.OpenAIDriver(client)
     async def run():
         try:
-            return [event async for event in driver.stream(model="synthetic-model", messages=[], user=NS(pk=2), chat=NS(pk=4), execution=config)]
+            return [event async for event in driver.stream(model="synthetic-model", messages=[], user=user, chat=NS(pk=4), execution=config)]
         finally:
             await driver.finish_execution(config)
     if scenario == "replay":
@@ -495,6 +511,7 @@ def test_openai_replay_limits_and_foreign_container_fail_closed(monkeypatch, sce
         with pytest.raises(DriverError, match="execution_limit|execution_output_invalid"):
             async_to_sync(run)()
     assert client.containers_deleted == ["container-1"]
+    assert _guard_statuses() == ["settled"]
 
 
 def test_rejected_execution_reservation_opens_no_provider_resource(monkeypatch):
@@ -523,18 +540,16 @@ def test_cleanup_failure_is_observable_without_provider_contents(monkeypatch, ca
     assert client.files_deleted == ["input"]
 
 
-def test_openai_ambiguous_provider_failure_is_not_retried_and_logs_no_code(monkeypatch, caplog):
+def test_openai_ambiguous_provider_failure_is_not_retried_and_logs_no_code(monkeypatch, caplog, released):
     from django_core_micha.assistant.drivers import openai_api
     from django_core_micha.extraction import cost_guard
     client = _OpenAIClient()
     requests, settlements = [], []
+    user = _real_user()
     async def fail(**kwargs):
         requests.append(kwargs)
         raise RuntimeError("PRIVATE DATA AND EXECUTED CODE")
     client.responses.create = fail
-    monkeypatch.setattr(openai_api, "_reserve", lambda *args: None)
-    monkeypatch.setattr(openai_api, "settle_reservation", lambda **kwargs: None)
-    monkeypatch.setattr(openai_api, "release_reservation", lambda *args, **kwargs: None)
     monkeypatch.setattr(cost_guard, "reserve_user_budget", lambda **kwargs: object())
     monkeypatch.setattr(cost_guard, "settle_fixed_reservation", lambda **kwargs: settlements.append(True))
     monkeypatch.setattr(cost_guard, "release_reservation", lambda **kwargs: None)
@@ -543,7 +558,7 @@ def test_openai_ambiguous_provider_failure_is_not_retried_and_logs_no_code(monke
     async def run():
         try:
             return [event async for event in driver.stream(
-                model="synthetic-model", messages=[], user=NS(pk=2), chat=NS(pk=4), execution=config)]
+                model="synthetic-model", messages=[], user=user, chat=NS(pk=4), execution=config)]
         finally:
             await driver.finish_execution(config)
     with pytest.raises(DriverError) as error:
@@ -552,22 +567,23 @@ def test_openai_ambiguous_provider_failure_is_not_retried_and_logs_no_code(monke
     assert len(requests) == 1 and settlements == [True]
     assert client.containers_deleted == ["container-1"]
     assert "PRIVATE DATA AND EXECUTED CODE" not in caplog.text
+    # The request left the process with an unknown outcome: the guard charges the estimate, it does not release.
+    reservation = AIGuardReservation.objects.get()
+    assert reservation.status == "settled" and reservation.usage_estimated is True
 
 
-def test_openai_timeout_cleans_container_and_settles_conservative_execution_estimate(monkeypatch):
+def test_openai_timeout_cleans_container_and_settles_conservative_execution_estimate(monkeypatch, released):
     from django_core_micha.assistant.drivers import openai_api
     from django_core_micha.extraction import cost_guard
     client = _OpenAIClient()
     settled = []
+    user = _real_user()
     async def hanging(**kwargs):
         async def events():
             await asyncio.Event().wait()
             yield NS(type="response.completed", response=NS(usage=NS(input_tokens=1, output_tokens=1), output=[]))
         return events()
     client.responses.create = hanging
-    monkeypatch.setattr(openai_api, "_reserve", lambda *args: None)
-    monkeypatch.setattr(openai_api, "settle_reservation", lambda **kwargs: None)
-    monkeypatch.setattr(openai_api, "release_reservation", lambda *args, **kwargs: None)
     monkeypatch.setattr(cost_guard, "reserve_user_budget", lambda **kwargs: object())
     monkeypatch.setattr(cost_guard, "settle_fixed_reservation", lambda **kwargs: settled.append(True))
     monkeypatch.setattr(cost_guard, "release_reservation", lambda **kwargs: None)
@@ -576,12 +592,13 @@ def test_openai_timeout_cleans_container_and_settles_conservative_execution_esti
     async def run():
         try:
             return [event async for event in driver.stream(
-                model="synthetic-model", messages=[], user=NS(pk=2), chat=NS(pk=4), execution=config)]
+                model="synthetic-model", messages=[], user=user, chat=NS(pk=4), execution=config)]
         finally:
             await driver.finish_execution(config)
-    async def timed(): return await asyncio.wait_for(run(), 0.02)
+    async def timed(): return await asyncio.wait_for(run(), 1.0)
     with pytest.raises(TimeoutError): async_to_sync(timed)()
     assert client.containers_deleted == ["container-1"] and settled == [True]
+    assert not AIGuardReservation.objects.filter(status="reserved").exists()
 
 
 class _AnthropicStream:
@@ -744,7 +761,7 @@ def _refresh_policy_rows():
 
 
 def _refresh_context(driver, scenario="allow"):
-    user = NS(pk=41)
+    user = _real_user(f"execution-refresh-{driver}-{scenario}")
     chat = NS(pk=52, owner_id=user.pk, scope="")
     turn = NS(pk=63, driver=driver, model="synthetic-model")
     entry = _entry(driver, version="code_interpreter" if driver == "openai_api" else "code_execution_20250825")
@@ -777,18 +794,9 @@ def _refresh_context(driver, scenario="allow"):
     return user, chat, turn, entry, pricing, state, observed, policy, fresh
 
 
-def _patch_provider_execution_accounting(monkeypatch, driver):
-    from django_core_micha.assistant.drivers import base, openai_api
+def _patch_fixed_execution_charge(monkeypatch):
+    """The fixed execution fee is held outside the guard; the model requests themselves run on the real guard."""
     from django_core_micha.extraction import cost_guard
-    if driver == "openai_api":
-        monkeypatch.setattr(openai_api, "_reserve", lambda *args: None)
-        monkeypatch.setattr(openai_api, "settle_reservation", lambda **kwargs: None)
-        monkeypatch.setattr(openai_api, "release_unstarted", lambda *args, **kwargs: None)
-        monkeypatch.setattr(openai_api, "charge_aborted", lambda **kwargs: asyncio.sleep(0))
-    else:
-        monkeypatch.setattr(base, "_reserve", lambda *args: None)
-        monkeypatch.setattr(cost_guard, "settle_reservation", lambda **kwargs: None)
-        monkeypatch.setattr(base, "charge_aborted", lambda **kwargs: asyncio.sleep(0))
     monkeypatch.setattr(cost_guard, "reserve_user_budget", lambda **kwargs: object())
     monkeypatch.setattr(cost_guard, "settle_fixed_reservation", lambda **kwargs: None)
     monkeypatch.setattr(cost_guard, "release_reservation", lambda **kwargs: None)
@@ -816,101 +824,12 @@ def _openai_tool_refresh_client(lookup_calls):
     return client
 
 
-@pytest.mark.django_db
 @pytest.mark.parametrize("driver", ["openai_api", "anthropic_api"])
-def test_run_turn_wires_refresh_execution_to_the_current_chat_and_user(monkeypatch, driver):
-    from django.test import override_settings
-    from django_core_micha.assistant import turns
-    from django_core_micha.assistant.drivers import anthropic_api, openai_api
-
-    user = get_user_model().objects.create_user(username=f"execution-refresh-{driver}", password="x")
-    chat = AssistantChat.objects.create(owner=user, scope="", selected_driver=driver,
-        selected_model="synthetic-model", selected_effort="low")
-    entry = _entry(driver, version=("code_interpreter" if driver == "openai_api"
-        else "code_execution_20250825"))
-    entry.update({"name": "synthetic", "efforts": ["low"], "billing": "pay_per_use", "default": True})
-    price_unit = "openai_container_20m" if driver == "openai_api" else "anthropic_execution_5m"
-    pricing = {f"{driver}:synthetic-model": {"usd_micros": 30_000, "unit": price_unit}}
-    state = {"fetched": False}
-    observed = []
-    owned = {"name": "owned.csv", "data_class": "synthetic",
-        "content": b"owned\n1\n", "media_type": "text/csv"}
-    fresh = {"name": "fresh.csv", "data_class": "synthetic",
-        "content": b"fresh\n2\n", "media_type": "text/csv"}
-    foreign = {"name": "foreign.csv", "data_class": "synthetic",
-        "content": b"foreign-private\n", "media_type": "text/csv"}
-
-    def policy(current_chat, current_user, _turn, _entry):
-        observed.append((current_chat.pk, current_user.pk))
-        rows = ([foreign] if current_chat.pk != chat.pk or current_user.pk != user.pk else
-            [owned, fresh] if state["fetched"] else [owned])
-        decision = {"enabled": True, "datasets": rows}
-        if driver == "anthropic_api":
-            decision["anthropic_retention_approval"] = {
-                "policy": ANTHROPIC_RETENTION_POLICY, "app": True,
-                "data_classes": ["synthetic"],
-            }
-        return decision
-
-    def lookup(*_):
-        state["fetched"] = True
-        return "queried authorized rows", []
-
-    tool = ToolSpec("lookup", "Lookup", "Reads authorized app data", {"type": "object"}, lookup)
-    client = _openai_tool_refresh_client(lookup_calls=1) if driver == "openai_api" else _AnthropicClient()
-    if driver == "anthropic_api":
-        client.lookup_uses = 1
-    provider = (openai_api.OpenAIDriver(client) if driver == "openai_api"
-        else anthropic_api.AnthropicDriver(client))
-    _patch_provider_execution_accounting(monkeypatch, driver)
-
-    async def no_summary(*_args, **_kwargs):
-        return None
-
-    monkeypatch.setattr(turns, "resolve_credential", lambda *_: ("synthetic-key", "deployment"))
-    monkeypatch.setattr(turns, "build_system_prompt", lambda *_: "system")
-    monkeypatch.setattr(turns, "build_turn_context", lambda *_args, **_kwargs: "")
-    monkeypatch.setattr(turns, "_summarize_if_needed", no_summary)
-    monkeypatch.setattr(turns, "latest_summary", lambda *_: None)
-    monkeypatch.setattr(turns, "build_history", lambda *_, **__: ([], [], []))
-    monkeypatch.setattr(turns, "tools_for_chat", lambda *_: [tool])
-    monkeypatch.setattr(turns, "can_view_chat", lambda *_: True)
-    monkeypatch.setattr(turns, "turn_is_valid", lambda *_: True)
-    monkeypatch.setattr(turns, "_make_driver", lambda *_: provider)
-    monkeypatch.setattr(turns, "_finish_and_hook", no_summary)
-    frames = []
-
-    async def emit(frame):
-        frames.append(frame)
-
-    async def run():
-        with override_settings(
-                DCM_AI_POLICY_ENABLED=False, DCM_AI_POLICY_BASE_URL="",
-                DCM_AI_POLICY_ENROLLMENT_CREDENTIAL="", DCM_ASSISTANT_CATALOGUE=[entry],
-                DCM_ASSISTANT_EXECUTION_POLICY=policy, DCM_ASSISTANT_EXECUTION_PRICING=pricing,
-                DCM_ASSISTANT_SHARED_SCOPE=lambda _scope: False,
-                DCM_ASSISTANT_LIMITS={"access_recheck_seconds": 3600}):
-            return await turns.run_turn(chat, user, "analyze this synthetic dataset", emit)
-
-    async_to_sync(run)()
-    assert state["fetched"] is True
-    assert observed and all(value == (chat.pk, user.pk) for value in observed)
-    assert len(client.requests) >= 2
-    if driver == "openai_api":
-        uploads = [row["file"] for row in client.files_created]
-        uploads.extend(row[1] for row in client.container_files_created)
-    else:
-        uploads = [row["file"] for row in client.uploaded]
-    assert [row[0] for row in uploads] == ["owned.csv", "fresh.csv"]
-    assert all(b"foreign-private" not in row[1] for row in uploads)
-
-
-@pytest.mark.parametrize("driver", ["openai_api", "anthropic_api"])
-def test_provider_refreshes_authorized_datasets_after_repeated_app_queries(monkeypatch, driver):
+def test_provider_refreshes_authorized_datasets_after_repeated_app_queries(monkeypatch, released, driver):
     from dataclasses import replace
     from django_core_micha.assistant.drivers import anthropic_api, openai_api
     user, chat, turn, entry, pricing, state, observed, policy, fresh = _refresh_context(driver)
-    _patch_provider_execution_accounting(monkeypatch, driver)
+    _patch_fixed_execution_charge(monkeypatch)
     client = _openai_tool_refresh_client(lookup_calls=2) if driver == "openai_api" else _AnthropicClient()
     if driver == "anthropic_api":
         client.lookup_uses = 2
@@ -969,11 +888,11 @@ async def _yes():
 
 
 @pytest.mark.parametrize("driver", ["openai_api", "anthropic_api"])
-def test_provider_rechecks_dataset_policy_before_reusing_analysis(monkeypatch, driver):
+def test_provider_rechecks_dataset_policy_before_reusing_analysis(monkeypatch, released, driver):
     from dataclasses import replace
     from django_core_micha.assistant.drivers import anthropic_api, openai_api
     user, chat, turn, entry, pricing, state, _observed, policy, _fresh = _refresh_context(driver, "deny")
-    _patch_provider_execution_accounting(monkeypatch, driver)
+    _patch_fixed_execution_charge(monkeypatch)
     client = _OpenAIClient() if driver == "openai_api" else _AnthropicClient()
     if driver == "anthropic_api":
         client.lookup_uses = 0
@@ -1010,11 +929,11 @@ def test_provider_rechecks_dataset_policy_before_reusing_analysis(monkeypatch, d
 
 @pytest.mark.parametrize("driver", ["openai_api", "anthropic_api"])
 @pytest.mark.parametrize("scenario", ["deny", "revoke", "cancel"])
-def test_provider_refresh_fails_closed_for_denial_revocation_and_cancellation(monkeypatch, driver, scenario):
+def test_provider_refresh_fails_closed_for_denial_revocation_and_cancellation(monkeypatch, released, driver, scenario):
     from dataclasses import replace
     from django_core_micha.assistant.drivers import anthropic_api, openai_api
     user, chat, turn, entry, pricing, state, observed, policy, _fresh = _refresh_context(driver, scenario)
-    _patch_provider_execution_accounting(monkeypatch, driver)
+    _patch_fixed_execution_charge(monkeypatch)
     cancel_event = asyncio.Event()
     client = _openai_tool_refresh_client(lookup_calls=1) if driver == "openai_api" else _AnthropicClient()
     handler_calls = []
@@ -1060,15 +979,12 @@ def test_provider_refresh_fails_closed_for_denial_revocation_and_cancellation(mo
         assert [row["file"][0] for row in client.uploaded] == ["prior-a.csv", "prior-b.csv"]
 
 
-def test_anthropic_reuses_container_only_inside_analysis_and_deduplicates_billing(monkeypatch):
+def test_anthropic_reuses_container_only_inside_analysis_and_deduplicates_billing(monkeypatch, released):
     from django_core_micha.assistant.drivers import anthropic_api
-    from django_core_micha.assistant.drivers import base
     from django_core_micha.extraction import cost_guard
     client = _AnthropicClient()
     fixed_reservations, settled = [], []
-    monkeypatch.setattr(base, "_reserve", lambda *args: None)
-    monkeypatch.setattr(cost_guard, "settle_reservation", lambda **kwargs: None)
-    monkeypatch.setattr(base, "charge_aborted", lambda **kwargs: asyncio.sleep(0))
+    user = _real_user()
     monkeypatch.setattr(cost_guard, "reserve_user_budget", lambda **kwargs: fixed_reservations.append(kwargs) or object())
     monkeypatch.setattr(cost_guard, "settle_fixed_reservation", lambda **kwargs: settled.append(kwargs))
     monkeypatch.setattr(cost_guard, "release_reservation", lambda **kwargs: None)
@@ -1082,7 +998,7 @@ def test_anthropic_reuses_container_only_inside_analysis_and_deduplicates_billin
     async def one_analysis():
         try:
             return [event async for event in driver.stream(model="synthetic-model", messages=[{"role":"user","content":"analyze"}],
-                tools=[tool], user=NS(pk=5), execution=config)]
+                tools=[tool], user=user, execution=config)]
         finally:
             await driver.finish_execution(config)
     events = async_to_sync(one_analysis)()
@@ -1094,6 +1010,7 @@ def test_anthropic_reuses_container_only_inside_analysis_and_deduplicates_billin
     assert sum(event.get("usage", {}).get("execution_usd_micros", 0) for event in events) == 30_000
     assert sum(event.get("usage", {}).get("execution_requests", 0) for event in events) == 1
     assert len(fixed_reservations) == len(settled) == 1
+    assert _guard_statuses() == ["settled", "settled"]  # one guarded reservation per provider request
     record = next(row["record"] for row in events if row["type"] == "execution")
     assert record["code"] == "print(1)"
     assert record["data"] == [{"name":"summary.json", "media_type":"application/json", "data":{"n":1}}]
@@ -1102,10 +1019,11 @@ def test_anthropic_reuses_container_only_inside_analysis_and_deduplicates_billin
     assert set(client.deleted) == {"anthropic-input-file", "anthropic-output-file"}
 
 
-def test_anthropic_repeat_stream_without_container_reattaches_uploaded_inputs(monkeypatch):
-    from django_core_micha.assistant.drivers import anthropic_api, base
+def test_anthropic_repeat_stream_without_container_reattaches_uploaded_inputs(monkeypatch, released):
+    from django_core_micha.assistant.drivers import anthropic_api
     from django_core_micha.extraction import cost_guard
     client = _AnthropicClient()
+    user = _real_user()
     def plain_stream(**kwargs):
         client.requests.append(copy.deepcopy(kwargs))
         message = NS(content=[NS(type="text", text="done")], container=None,
@@ -1114,8 +1032,6 @@ def test_anthropic_repeat_stream_without_container_reattaches_uploaded_inputs(mo
         return _AnthropicStream([NS(type="content_block_delta", index=0,
             delta=NS(type="text_delta", text="done"))], message)
     monkeypatch.setattr(client.messages, "stream", plain_stream)
-    monkeypatch.setattr(base, "_reserve", lambda *args: None)
-    monkeypatch.setattr(cost_guard, "settle_reservation", lambda **kwargs: None)
     monkeypatch.setattr(cost_guard, "reserve_user_budget", lambda **kwargs: object())
     monkeypatch.setattr(cost_guard, "settle_fixed_reservation", lambda **kwargs: None)
     monkeypatch.setattr(cost_guard, "release_reservation", lambda **kwargs: None)
@@ -1126,7 +1042,7 @@ def test_anthropic_repeat_stream_without_container_reattaches_uploaded_inputs(mo
         try:
             for _ in range(2):
                 [event async for event in driver.stream(model="synthetic-model",
-                    messages=[{"role": "user", "content": "analyze"}], user=NS(pk=5), execution=config)]
+                    messages=[{"role": "user", "content": "analyze"}], user=user, execution=config)]
         finally:
             await driver.finish_execution(config)
     async_to_sync(run)()
@@ -1136,10 +1052,11 @@ def test_anthropic_repeat_stream_without_container_reattaches_uploaded_inputs(mo
         assert [block["file_id"] for block in uploads] == ["anthropic-input-file"]
 
 
-def test_anthropic_resumes_paused_execution_with_same_container(monkeypatch):
-    from django_core_micha.assistant.drivers import anthropic_api, base
+def test_anthropic_resumes_paused_execution_with_same_container(monkeypatch, released):
+    from django_core_micha.assistant.drivers import anthropic_api
     from django_core_micha.extraction import cost_guard
     client = _AnthropicClient()
+    user = _real_user()
     original_stream = client.messages.stream
     def paused_stream(**kwargs):
         stream = original_stream(**kwargs)
@@ -1148,8 +1065,6 @@ def test_anthropic_resumes_paused_execution_with_same_container(monkeypatch):
             stream.message.stop_reason = "pause_turn"
         return stream
     monkeypatch.setattr(client.messages, "stream", paused_stream)
-    monkeypatch.setattr(base, "_reserve", lambda *args: None)
-    monkeypatch.setattr(cost_guard, "settle_reservation", lambda **kwargs: None)
     monkeypatch.setattr(cost_guard, "reserve_user_budget", lambda **kwargs: object())
     monkeypatch.setattr(cost_guard, "settle_fixed_reservation", lambda **kwargs: None)
     monkeypatch.setattr(cost_guard, "release_reservation", lambda **kwargs: None)
@@ -1159,7 +1074,7 @@ def test_anthropic_resumes_paused_execution_with_same_container(monkeypatch):
     async def run():
         try:
             return [event async for event in driver.stream(model="synthetic-model",
-                messages=[{"role": "user", "content": "analyze"}], user=NS(pk=5), execution=config)]
+                messages=[{"role": "user", "content": "analyze"}], user=user, execution=config)]
         finally:
             await driver.finish_execution(config)
     async_to_sync(run)()
@@ -1170,10 +1085,6 @@ def test_anthropic_resumes_paused_execution_with_same_container(monkeypatch):
 
 @pytest.mark.django_db
 def test_private_turn_persists_execution_results_and_cost_shared_payload_hides_results():
-    from datetime import timedelta
-    from django.utils import timezone
-    from django_core_micha.assistant.limit import used_usd_micros
-    from django_core_micha.billing.models import AICostRecord
     owner = get_user_model().objects.create_user(username="execution-owner", password="x")
     private = AssistantChat.objects.create(owner=owner)
     turn = AssistantTurn.objects.create(chat=private, sender=owner, sequence=1, user_text="analyze",
@@ -1183,8 +1094,6 @@ def test_private_turn_persists_execution_results_and_cost_shared_payload_hides_r
         "execution_usd_micros":30_000}, execution_results=rows)
     saved = AssistantTurn.objects.select_related("chat").get(pk=turn.pk)
     assert saved.cost_usd_micros >= 30_000
-    assert used_usd_micros(owner, timezone.now() - timedelta(days=1), timezone.now() + timedelta(days=1)) >= 30_000
-    assert AICostRecord.objects.get(reference=str(saved.pk)).cost_usd_micros >= 30_000
     assert saved.usage["execution_usd_micros"] == 30_000
     assert turn_payload(saved)["execution_results"] == rows
     shared = AssistantChat.objects.create(owner=owner, scope="team")
@@ -1192,42 +1101,3 @@ def test_private_turn_persists_execution_results_and_cost_shared_payload_hides_r
         driver="openai_api", model="synthetic-model", execution_results=rows)
     with override_settings(DCM_ASSISTANT_SHARED_SCOPE=lambda scope: scope == "team"):
         assert "execution_results" not in turn_payload(shared_turn)
-
-
-@pytest.mark.django_db
-def test_chat_access_loss_before_persist_suppresses_provider_execution_results(monkeypatch):
-    from django.test import override_settings
-    from django_core_micha.assistant import turns
-    from django_core_micha.assistant.turns import AccessLost
-    owner = get_user_model().objects.create_user(username="execution-revoked", password="x")
-    chat = AssistantChat.objects.create(owner=owner, scope="private-data", selected_driver="openai_api",
-        selected_model="synthetic-model", selected_effort="low")
-    entry = _entry()
-    entry["name"] = "synthetic"
-    entry["efforts"] = ["low"]
-    entry["billing"] = "pay_per_use"
-    entry["default"] = True
-    validity_calls = []
-    def valid(*_):
-        validity_calls.append(True)
-        return len(validity_calls) < 3
-    class Driver:
-        async def stream(self, **kwargs):
-            yield {"type":"execution", "record":{"code":"print(1)", "status":"completed", "output_text":"private", "data":[]}}
-            yield {"type":"usage", "usage":{"input_tokens":1, "output_tokens":1, "execution_usd_micros":30_000}}
-    monkeypatch.setattr(turns, "resolve_credential", lambda *_: ("synthetic-key", "deployment"))
-    monkeypatch.setattr(turns, "build_system_prompt", lambda *_: "system")
-    monkeypatch.setattr(turns, "tools_for_chat", lambda *_: [])
-    monkeypatch.setattr(turns, "_make_driver", lambda *_: Driver())
-    frames = []
-    async def emit(frame): frames.append(frame)
-    pricing = {"openai_api:synthetic-model":{"usd_micros":30_000,"unit":"openai_container_20m"}}
-    with override_settings(DCM_ASSISTANT_CATALOGUE=[entry], DCM_ASSISTANT_EXECUTION_PRICING=pricing,
-        DCM_ASSISTANT_EXECUTION_POLICY=lambda *_:{"enabled":True,"datasets":[]},
-        DCM_ASSISTANT_TURN_VALIDITY=valid, DCM_ASSISTANT_SCOPE_PERMISSION=lambda *_:True, DCM_ASSISTANT_SHARED_SCOPE=lambda _:False,
-        DCM_ASSISTANT_LIMITS={"access_recheck_seconds":60}):
-        with pytest.raises(AccessLost):
-            async_to_sync(turns.run_turn)(chat, owner, "analyze", emit)
-    saved = AssistantTurn.objects.get(chat=chat)
-    assert saved.state == "cancelled" and saved.execution_results == []
-    assert not frames or not frames[-1]["turn"]["execution_results"]

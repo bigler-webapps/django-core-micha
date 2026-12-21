@@ -1,8 +1,9 @@
-"""Synthetic support for the subscription route tests: a fake Claude CLI process, capability and evidence.
+"""Synthetic support for the subscription route tests: a fake Claude CLI process, capability and route state.
 
 No CLI binary, credential, provider or real data is involved. The fake process records exactly what the
 driver sends on stdin, performs bridge tool calls over the driver's real private endpoint and returns
-canned stream-json events.
+canned stream-json events. The route itself is the central rule: open to a superuser while the stored
+state's ``operator_subscription`` switch is on (``store_state`` stores the state, ``Switch`` flips it).
 """
 import asyncio
 import json
@@ -11,47 +12,57 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock
 
+from asgiref.sync import sync_to_async
+
 from django_core_micha.assistant.drivers.claude_cli import ClaudeCliDriver
 from django_core_micha.assistant.masking_modes import MaskingCapability, WorkloadMasking
-from django_core_micha.assistant.subscription_route import SubscriptionEvidence
+
+from .release_support import CLAUDE_MODEL, OPENAI_MODEL, install_release
 
 SYNTHETIC_NAME = "Synthetic Alice"
+APP_ID = "synthetic"
 
 
 def declare(settings, workloads, *, contract="modes"):
     """Declare capability for the synthetic app: `workloads` maps a workload to a WorkloadMasking."""
-    settings.DCM_AI_POLICY_APP_ID = "synthetic"
+    settings.DCM_AI_POLICY_APP_ID = APP_ID
     settings.DCM_AI_POLICY_ENVIRONMENT = "test"
     settings.DCM_ASSISTANT_MASKING_CONTRACT = contract
-    settings.DCM_ASSISTANT_MASKING_CAPABILITY = MaskingCapability(1, "synthetic", "test", workloads)
+    settings.DCM_ASSISTANT_MASKING_CAPABILITY = MaskingCapability(1, APP_ID, "test", workloads)
 
 
 def cli_ready(mode="standard", *, reviewed=True, route_modes=(), support=1, routes=("claude_cli",)):
     return WorkloadMasking(True, mode, reviewed, routes, route_modes, support)
 
 
-class Grant:
-    """Mutable stand-in for the app's trusted evidence hook."""
+def store_state(settings, *, switch=True):
+    """Store the release of the synthetic app: a claude and an openai model, the subscription switch as given."""
+    return install_release(settings, models=[CLAUDE_MODEL, OPENAI_MODEL], operator_subscription=switch,
+                           app_id=APP_ID)
+
+
+class Switch:
+    """The state's operator subscription switch: ``off()`` and ``on()`` store the state again (callable from a thread)."""
 
     def __init__(self, settings):
-        self.on = True
-        self.revision = "r1"
-        self.calls = []
-        self.override = None
-        settings.DCM_ASSISTANT_SUBSCRIPTION_EVIDENCE = self
+        self.settings = settings
 
-    def __call__(self, user, workload, chat):
-        self.calls.append((workload, getattr(chat, "pk", None)))
-        if not self.on:
-            return None
-        if self.override is not None:
-            return self.override(user, workload, chat)
-        return SubscriptionEvidence(user.pk, workload, self.revision, True, user.pk,
-                                    chat.pk if chat is not None else None)
+    def set(self, value):
+        store_state(self.settings, switch=value)
+
+    def off(self):
+        self.set(False)
+
+    def on(self):
+        self.set(True)
 
 
 class FakeCli:
-    """Records driver input; `tool` is (name, arguments) to call through the bridge before answering."""
+    """Records driver input; `tool` is (name, arguments) to call through the bridge before answering.
+
+    ``on_start`` runs once the fake process exists, ``after_prompt`` once the prompt has been written; both are
+    plain callables that may use the database (they run off the event loop).
+    """
 
     def __init__(self, monkeypatch, *, answer="Synthetic answer", answers=None, tool=None, stderr=b"",
                  result=None, structured=None):
@@ -63,6 +74,7 @@ class FakeCli:
         self.requests, self.argv, self.roots, self.tool_answers = [], [], [], []
         self.root_existed = []
         self.env = []
+        self.on_start = None
         self.after_prompt = None
 
     def driver(self):
@@ -85,11 +97,10 @@ class FakeCli:
         class Stdin:
             def write(self, data):
                 owner.requests.append(data.decode("utf-8"))
-                if owner.after_prompt is not None:
-                    owner.after_prompt()  # e.g. the grant lapses once the prompt has been sent
 
             async def drain(self):
-                return None
+                if owner.after_prompt is not None:
+                    await sync_to_async(owner.after_prompt)()  # e.g. the route closes once the prompt has been sent
 
             def close(self):
                 return None
@@ -132,6 +143,8 @@ class FakeCli:
                 self.returncode = 0
                 return 0
 
+        if owner.on_start is not None:
+            await sync_to_async(owner.on_start)()  # e.g. the route closes after the start-up steps
         return Proc()
 
     async def call_bridge(self, cwd, name, arguments):

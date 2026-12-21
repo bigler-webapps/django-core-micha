@@ -10,14 +10,16 @@ from django.test import override_settings
 from django_core_micha.assistant.drivers.base import DriverError
 from django_core_micha.assistant.models import AssistantChat, AssistantTurn
 
+from .release_support import model_row, release  # noqa: F401
+
 pytestmark = pytest.mark.django_db
 
 
 @pytest.fixture(autouse=True)
-def catalogue():
-    rows = [{"driver": "openai_api", "model": "gpt-test", "name": "test", "efforts": ["low", "medium"],
-             "billing": "pay_per_use", "default": True}]
-    with override_settings(DCM_ASSISTANT_CATALOGUE=rows, DCM_ASSISTANT_SCOPE_PERMISSION=lambda u, s: True):
+def _release(release):
+    """The chat model is released; the driver-level tests below also call the guard with their own model ids."""
+    release(models=[model_row("gpt-test", efforts=["low", "medium"], default_effort="low"), "claude-test", "m"])
+    with override_settings(DCM_ASSISTANT_SCOPE_PERMISSION=lambda u, s: True):
         yield
 
 
@@ -39,7 +41,6 @@ def _chat(user, scope=""):
 def _run(monkeypatch, chat, user, driver, frames):
     from django_core_micha.assistant import turns
 
-    monkeypatch.setattr(turns, "resolve_credential", lambda *_: ("key", "deployment"))
     monkeypatch.setattr(turns, "build_system_prompt", lambda *_: "system")
     monkeypatch.setattr(turns, "build_turn_context", lambda *_: None)
     monkeypatch.setattr(turns, "can_access_scope", lambda user, scope: True)
@@ -195,7 +196,7 @@ def test_tool_handler_receives_chat_scope(user):
     assert seen == [(chat, "pr:alpha", {"q": "x"}, "cloud")]
 
 
-def test_openai_refuses_tool_outside_chat_set(monkeypatch, user):
+def test_openai_refuses_tool_outside_chat_set(user):
     from django_core_micha.assistant.drivers import openai_api
 
     handler_calls = []
@@ -207,9 +208,6 @@ def test_openai_refuses_tool_outside_chat_set(monkeypatch, user):
                     NS(type="function_call", id="item", call_id="call", name="global", arguments="{}")]))
             return stream()
 
-    monkeypatch.setattr(openai_api, "_reserve", lambda *args: object())
-    monkeypatch.setattr(openai_api, "settle_reservation", lambda **kwargs: None)
-    monkeypatch.setattr(openai_api, "release_reservation", lambda **kwargs: None)
     driver = openai_api.OpenAIDriver(NS(responses=Responses()))
 
     async def run():
@@ -220,9 +218,8 @@ def test_openai_refuses_tool_outside_chat_set(monkeypatch, user):
     assert error.value.code == "security_violation" and handler_calls == []
 
 
-def test_anthropic_refuses_tool_outside_chat_set(monkeypatch, user):
-    from django_core_micha.assistant.drivers import base, anthropic_api
-    from django_core_micha.extraction import cost_guard
+def test_anthropic_refuses_tool_outside_chat_set(user):
+    from django_core_micha.assistant.drivers import anthropic_api
 
     handler_calls = []
     class Stream:
@@ -237,9 +234,6 @@ def test_anthropic_refuses_tool_outside_chat_set(monkeypatch, user):
             return NS(usage=NS(input_tokens=1, output_tokens=0), content=[NS(type="tool_use", id="id", name="other_scope", input={})])
 
     client = NS(messages=NS(stream=lambda **kwargs: Stream()))
-    monkeypatch.setattr(base, "_reserve", lambda *args: object())
-    monkeypatch.setattr(cost_guard, "settle_reservation", lambda **kwargs: None)
-    monkeypatch.setattr(cost_guard, "release_reservation", lambda **kwargs: None)
     driver = anthropic_api.AnthropicDriver(client)
 
     async def run():
@@ -277,7 +271,7 @@ def test_claude_bridge_lists_only_chat_tools_and_refuses_other_scope(monkeypatch
     assert reached == ["alpha"] and rows[2]["result"]["isError"] is False  # the offered tool still works
 
 
-def test_claude_init_event_with_extra_tool_is_refused(monkeypatch, tmp_path):
+def test_claude_init_event_with_extra_tool_is_refused(monkeypatch, tmp_path, user):
     from django_core_micha.assistant.drivers.claude_cli import ClaudeCliDriver
 
     monkeypatch.setattr("django_core_micha.assistant.drivers.claude_cli.shutil.which", lambda name: "claude")
@@ -288,7 +282,8 @@ def test_claude_init_event_with_extra_tool_is_refused(monkeypatch, tmp_path):
     offered = _tool("alpha")
 
     async def run():
-        return [event async for event in driver.stream(prompt="p", model="m", tools=[offered], credential="x", chat=NS(pk="init-extra"))]
+        return [event async for event in driver.stream(prompt="p", model="m", tools=[offered], credential="x", chat=NS(pk="init-extra"),
+                                                       user=user)]
 
     with override_settings(DCM_ASSISTANT_CLI_ROOT=tmp_path):
         with pytest.raises(DriverError) as error:

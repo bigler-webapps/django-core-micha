@@ -11,7 +11,7 @@ from django.core.exceptions import ObjectDoesNotExist
 from django.http import Http404
 from django_core_micha.auth.ws_permissions import BaseSecureConsumer, IsAuthenticatedWs, WsPermission
 
-from .hooks import availability_reason, can_access_scope, is_shared_scope, validate_client_context
+from .hooks import can_access_scope, is_shared_scope, validate_client_context
 from .access import can_view_chat
 from .limits import get_limit
 from .models import AssistantChat, AssistantTurn
@@ -85,8 +85,6 @@ class ChatConsumer(BaseSecureConsumer, AsyncJsonWebsocketConsumer):
                 await self.send_json({"type":"error","code":"invalid_frame"}); return
         if self.chat.archived_at: await self.send_json({"type":"error","code":"archived"}); return
         if self.task and not self.task.done(): await self.send_json({"type":"error","code":"turn_active"}); return
-        reason=await sync_to_async(availability_reason)(self.scope["user"],self.chat.scope)
-        if reason: await self.send_json({"type":"error","code":"unavailable","reason":reason}); return
         async def execute():
             try:
                     async def emit(frame):

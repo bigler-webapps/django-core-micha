@@ -5,18 +5,18 @@ import pytest
 from asgiref.sync import async_to_sync
 from django.contrib.auth import get_user_model
 from django.test import override_settings
-from unittest.mock import AsyncMock
 
-from django_core_micha.assistant.consumers import ChatConsumer
 from django_core_micha.assistant.drivers.base import DriverError
 from django_core_micha.assistant.hooks import AfterTurnResult
 from django_core_micha.assistant.models import AssistantChat, AssistantTurn
 
+from .release_support import CLAUDE_MODEL, model_row, release, superuser  # noqa: F401
+
 pytestmark = pytest.mark.django_db
 
 @pytest.fixture(autouse=True)
-def catalogue():
-    with override_settings(DCM_ASSISTANT_CATALOGUE=[{"driver":"openai_api","model":"gpt-test","name":"test","efforts":["low","medium"],"billing":"pay_per_use","default":True}]): yield
+def _release(release):
+    release(models=[model_row("gpt-test", efforts=["low","medium"], default_effort="low")])
 
 @pytest.fixture
 def user(): return get_user_model().objects.create_user(username="hooks-user", password="secret")
@@ -26,7 +26,6 @@ def chat(user): return AssistantChat.objects.create(owner=user, selected_driver=
 
 def _run(monkeypatch, chat, user, driver, frames):
     from django_core_micha.assistant import turns
-    monkeypatch.setattr(turns, "resolve_credential", lambda *_: ("key", "deployment"))
     monkeypatch.setattr(turns, "build_system_prompt", lambda *_: "system")
     monkeypatch.setattr(turns, "tools_for_chat", lambda chat: [])
     monkeypatch.setattr(turns, "_make_driver", lambda *_: driver)
@@ -84,21 +83,11 @@ def test_after_turn_failure_keeps_raw_completed_answer(monkeypatch, chat, user):
     row=AssistantTurn.objects.get(chat=chat)
     assert row.state == "completed" and row.assistant_text == "raw"
 
-def test_unavailable_send_returns_reason_without_creating_turn(chat, user):
-    consumer=ChatConsumer(); consumer.chat=chat; consumer.scope={"user":user}; consumer.task=None
-    consumer.send_json=AsyncMock()
-    async def deny(u,s): return "approval_required"
-    consumer._availability=deny
-    with override_settings(DCM_ASSISTANT_AVAILABILITY=lambda u,s:"approval_required"):
-        async_to_sync(consumer.receive_json)({"type":"send","message":"hello"})
-    assert consumer.send_json.await_args.args[0] == {"type":"error","code":"unavailable","reason":"approval_required"}
-    assert AssistantTurn.objects.filter(chat=chat).count() == 0
-
-
-def test_cli_turn_gets_context_in_prompt_data_and_unset_prompt_version_keeps_the_stored_one(monkeypatch, user):
+def test_cli_turn_gets_context_in_prompt_data_and_unset_prompt_version_keeps_the_stored_one(monkeypatch, release):
     import json
 
-    rows = [{"driver": "claude_cli", "model": "cli-test", "name": "cli", "efforts": ["low", "medium"], "billing": "subscription", "default": True}]
+    release(models=[CLAUDE_MODEL], operator_subscription=True)
+    user = superuser("hooks-operator")
     seen = {}
 
     class CliDriver:
@@ -108,9 +97,9 @@ def test_cli_turn_gets_context_in_prompt_data_and_unset_prompt_version_keeps_the
             yield {"type": "delta", "text": "ok"}
             yield {"type": "session", "session_id": "s-1"}
 
-    with override_settings(DCM_ASSISTANT_CATALOGUE=rows, DCM_ASSISTANT_TURN_CONTEXT=lambda c, u, m, t: "CTX-TEXT"):
-        cli_chat = AssistantChat.objects.create(owner=user, selected_driver="claude_cli", selected_model="cli-test",
-            session_prompt_version="v1")
+    with override_settings(DCM_ASSISTANT_TURN_CONTEXT=lambda c, u, m, t: "CTX-TEXT"):
+        cli_chat = AssistantChat.objects.create(owner=user, selected_driver="claude_cli", selected_model=CLAUDE_MODEL,
+            session_source_id="subscription", session_prompt_version="v1")
         _run(monkeypatch, cli_chat, user, CliDriver(), [])()
     data = json.loads(seen["prompt"])
     assert data["context"] == "CTX-TEXT" and data["message"] == "question"

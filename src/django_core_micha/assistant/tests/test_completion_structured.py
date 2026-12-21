@@ -2,8 +2,11 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from asgiref.sync import async_to_sync
-from django.test import override_settings
+from asgiref.sync import async_to_sync, sync_to_async
+
+from django_core_micha.ai_policy.models import AIGuardReservation
+
+from .release_support import CLAUDE_MODEL, OPENAI_MODEL, release, superuser  # noqa: F401
 
 pytestmark = pytest.mark.django_db
 
@@ -12,13 +15,8 @@ SCHEMA = {"type": "object", "properties": {"answer": {"type": "string"}},
 
 
 @pytest.fixture(autouse=True)
-def completion_catalog():
-    with override_settings(DCM_ASSISTANT_CATALOGUE=[
-        {"driver": "openai_api", "model": "m", "efforts": ["low"], "billing": "pay_per_use", "default": True},
-        {"driver": "anthropic_api", "model": "a", "efforts": ["low"], "billing": "pay_per_use"},
-        {"driver": "claude_cli", "model": "c", "efforts": ["low"], "billing": "subscription"},
-    ]):
-        yield
+def _release(release):
+    release(models=[OPENAI_MODEL, CLAUDE_MODEL], operator_subscription=True)
 
 
 @pytest.fixture
@@ -27,11 +25,15 @@ def completion_user(db):
     return get_user_model().objects.create_user(username="structured-user", password="pw")
 
 
-def _run(monkeypatch, user, driver, model, provider, **kwargs):
+@pytest.fixture
+def operator(db):
+    return superuser("structured-operator")
+
+
+def _run(monkeypatch, user, model, provider, **kwargs):
     from django_core_micha.assistant import completion
-    monkeypatch.setattr(completion, "resolve_credential", lambda *args: ("key", "deployment"))
     monkeypatch.setattr(completion, "_make_driver", lambda *args: provider)
-    return async_to_sync(completion.acomplete)(user, prompt="original prompt", driver=driver, model=model, **kwargs)
+    return async_to_sync(completion.acomplete)(user, prompt="original prompt", model=model, **kwargs)
 
 
 def test_structured_completion_repairs_and_sums_usage(completion_user, monkeypatch):
@@ -44,29 +46,27 @@ def test_structured_completion_repairs_and_sums_usage(completion_user, monkeypat
             yield {"type": "usage", "usage": {"input_tokens": len(self.calls), "output_tokens": 2,
                 "cache_tokens": 1, "context_tokens": len(self.calls) * 10}}
     provider = Provider()
-    result = _run(monkeypatch, completion_user, "openai_api", "m", provider, response_schema=SCHEMA)
+    result = _run(monkeypatch, completion_user, OPENAI_MODEL, provider, response_schema=SCHEMA)
     assert result.data == {"answer": "ok"}
     assert result.usage == {"input_tokens": 3, "output_tokens": 4, "cache_tokens": 2, "context_tokens": 20}
     assert "required JSON schema: $.answer: must be string." in provider.calls[1]["messages"][-1]["content"]
     assert provider.calls[1]["messages"][1] == {"role": "assistant", "content": "{\"answer\": 3}"}
 
 
-def test_catalogue_entry_selecting_the_cli_repairs_through_the_cli_prompt(completion_user, monkeypatch):
-    from django_core_micha.assistant import completion
+def test_a_model_on_the_subscription_route_repairs_through_the_cli_prompt(operator, monkeypatch):
     class Provider:
         def __init__(self): self.calls = []
         async def stream(self, **kwargs):
             self.calls.append(kwargs)
             yield {"type": "delta", "text": '{"answer": 3}' if len(self.calls) == 1 else '{"answer": "ok"}'}
     provider = Provider()
-    monkeypatch.setattr(completion, "entry_by_id", lambda entry: {"driver": "claude_cli", "model": "c"})
-    result = _run(monkeypatch, completion_user, None, None, provider, entry="cli-entry", response_schema=SCHEMA)
+    result = _run(monkeypatch, operator, CLAUDE_MODEL, provider, response_schema=SCHEMA)
     import json
     assert result.data == {"answer": "ok"}
     assert "must be string" in json.loads(provider.calls[1]["prompt"])["message"]
 
 
-def test_oversized_structured_frame_is_refused(completion_user, monkeypatch):
+def test_oversized_structured_frame_is_refused(operator, monkeypatch):
     from django_core_micha.assistant import completion
     from django_core_micha.assistant.drivers.base import DriverError
     class Provider:
@@ -76,16 +76,16 @@ def test_oversized_structured_frame_is_refused(completion_user, monkeypatch):
     real = completion.get_limit
     monkeypatch.setattr(completion, "get_limit", lambda name: limits.get(name) or real(name))
     with pytest.raises(DriverError) as error:
-        _run(monkeypatch, completion_user, "claude_cli", "c", Provider(), response_schema=SCHEMA)
+        _run(monkeypatch, operator, CLAUDE_MODEL, Provider(), response_schema=SCHEMA)
     assert error.value.code == "invalid_output"
 
 
-def test_structured_frame_without_text_is_the_answer(completion_user, monkeypatch):
+def test_structured_frame_without_text_is_the_answer(operator, monkeypatch):
     class Provider:
         async def stream(self, **kwargs):
             yield {"type": "usage", "usage": {"input_tokens": 1, "output_tokens": 1}}
             yield {"type": "structured", "data": {"answer": "from-cli"}}
-    result = _run(monkeypatch, completion_user, "claude_cli", "c", Provider(), response_schema=SCHEMA)
+    result = _run(monkeypatch, operator, CLAUDE_MODEL, Provider(), response_schema=SCHEMA)
     assert result.data == {"answer": "from-cli"} and result.text == ""
 
 
@@ -111,14 +111,13 @@ def test_nan_in_the_answer_is_not_json(completion_user, monkeypatch):
             self.calls += 1
             yield {"type": "delta", "text": '{"answer": NaN}' if self.calls == 1 else '{"answer": "ok"}'}
     provider = Provider()
-    result = _run(monkeypatch, completion_user, "openai_api", "m", provider, response_schema=SCHEMA)
+    result = _run(monkeypatch, completion_user, OPENAI_MODEL, provider, response_schema=SCHEMA)
     assert result.data == {"answer": "ok"} and provider.calls == 2
 
 
 def test_real_anthropic_driver_returns_validated_data(completion_user, monkeypatch):
     from anthropic.types import Message, TextBlock, Usage
     from django_core_micha.assistant import completion
-    from django_core_micha.assistant.drivers import anthropic_api, base
     from django_core_micha.assistant.drivers.anthropic_api import AnthropicDriver
 
     class Messages:
@@ -134,19 +133,18 @@ def test_real_anthropic_driver_returns_validated_data(completion_user, monkeypat
                 async def __aenter__(self): return self
                 async def __aexit__(self, *args): return False
                 async def get_final_message(self):
-                    return Message(id="m1", type="message", role="assistant", model="a", stop_reason="end_turn",
+                    return Message(id="m1", type="message", role="assistant", model=CLAUDE_MODEL, stop_reason="end_turn",
                         stop_sequence=None, content=[TextBlock(type="text", text='{"answer": "ok"}')],
                         usage=Usage(input_tokens=3, output_tokens=2))
             return Context()
 
-    monkeypatch.setattr(completion, "resolve_credential", lambda *args: ("key", "deployment"))
     monkeypatch.setattr(completion, "_make_driver", lambda *args: AnthropicDriver(SimpleNamespace(messages=Messages())))
-    monkeypatch.setattr(base, "_reserve", lambda *args: object())
-    monkeypatch.setattr("django_core_micha.extraction.cost_guard.settle_reservation", lambda **kwargs: None)
-    result = async_to_sync(completion.acomplete)(completion_user, prompt="p", driver="anthropic_api", model="a",
+    result = async_to_sync(completion.acomplete)(completion_user, prompt="p", model=CLAUDE_MODEL,
         response_schema=SCHEMA)
     assert result.data == {"answer": "ok"} and result.usage["input_tokens"] == 3
     assert Messages.request["output_config"]["format"] == {"type": "json_schema", "schema": SCHEMA}
+    reservation = AIGuardReservation.objects.get()
+    assert (reservation.model, reservation.status, reservation.user) == (CLAUDE_MODEL, "settled", completion_user)
 
 
 def test_structured_completion_fails_after_maximum_repairs(completion_user, monkeypatch):
@@ -158,7 +156,7 @@ def test_structured_completion_fails_after_maximum_repairs(completion_user, monk
     provider = Provider()
     from django_core_micha.assistant.drivers.base import DriverError
     with pytest.raises(DriverError) as error:
-        _run(monkeypatch, completion_user, "openai_api", "m", provider, response_schema=SCHEMA)
+        _run(monkeypatch, completion_user, OPENAI_MODEL, provider, response_schema=SCHEMA)
     assert error.value.code == "invalid_output" and provider.calls == 3
 
 
@@ -172,15 +170,15 @@ def test_structured_completion_fails_after_maximum_repairs(completion_user, monk
     {"type": "object", "properties": {"x": {"type": "string", "enum": []}}, "required": ["x"], "additionalProperties": False},
     {"type": "object", "properties": {"x": {"type": "string", "pattern": "^a"}}, "required": ["x"], "additionalProperties": False},
 ])
-def test_invalid_schema_fails_before_resolving_credentials(completion_user, monkeypatch, schema):
+def test_invalid_schema_fails_before_resolving_the_model(completion_user, monkeypatch, schema):
     from django_core_micha.assistant import completion
     from django_core_micha.assistant.drivers.base import DriverError
-    resolver = Mock(side_effect=AssertionError("credential resolver called"))
+    resolver = Mock(side_effect=AssertionError("model resolver called"))
     factory = Mock(side_effect=AssertionError("driver factory called"))
-    monkeypatch.setattr(completion, "resolve_credential", resolver)
+    monkeypatch.setattr(completion.model_choice, "resolve", resolver)
     monkeypatch.setattr(completion, "_make_driver", factory)
     with pytest.raises(DriverError) as error:
-        async_to_sync(completion.acomplete)(completion_user, prompt="p", driver="openai_api", model="m", response_schema=schema)
+        async_to_sync(completion.acomplete)(completion_user, prompt="p", model=OPENAI_MODEL, response_schema=schema)
     assert error.value.code == "invalid_schema"
     resolver.assert_not_called(); factory.assert_not_called()
 
@@ -191,14 +189,13 @@ def test_no_schema_keeps_result_shape(completion_user, monkeypatch):
             assert kwargs["response_schema"] is None
             yield {"type": "delta", "text": "ok"}
             yield {"type": "usage", "usage": {"input_tokens": 2}}
-    result = _run(monkeypatch, completion_user, "openai_api", "m", Provider())
+    result = _run(monkeypatch, completion_user, OPENAI_MODEL, Provider())
     assert result.text == "ok" and result.usage == {"input_tokens": 2} and result.data is None
 
 
-def test_api_drivers_add_native_schema_settings():
+def test_api_drivers_add_native_schema_settings(completion_user):
     from django_core_micha.assistant.drivers.openai_api import OpenAIDriver
     from django_core_micha.assistant.drivers.anthropic_api import AnthropicDriver
-    from django_core_micha.assistant.drivers import openai_api
 
     class OpenResponses:
         def __init__(self): self.request = None
@@ -227,32 +224,27 @@ def test_api_drivers_add_native_schema_settings():
                 async def __aexit__(self, *args): return False
                 async def get_final_message(self):
                     from anthropic.types import Message
-                    return Message.model_construct(type="message", role="assistant", content=[], model="a",
+                    return Message.model_construct(type="message", role="assistant", content=[], model=CLAUDE_MODEL,
                         stop_reason="end_turn", stop_sequence=None, id="id", usage=SimpleNamespace(input_tokens=1, output_tokens=1, cache_read_input_tokens=0, cache_creation_input_tokens=0))
             return Context()
 
     async def run():
         open_rows = OpenResponses()
-        monkey = pytest.MonkeyPatch()
-        monkey.setattr(openai_api, "_reserve", lambda *args: object())
-        monkey.setattr(openai_api, "settle_reservation", lambda **kwargs: None)
-        monkey.setattr(openai_api, "release_unstarted", lambda *args: None)
-        monkey.setattr(openai_api, "charge_aborted", lambda *args, **kwargs: None)
         open_driver = OpenAIDriver(SimpleNamespace(responses=open_rows))
-        async for _ in open_driver.stream(model="m", messages=[{"role": "user", "content": "p"}], response_schema=SCHEMA): pass
+        async for _ in open_driver.stream(model=OPENAI_MODEL, messages=[{"role": "user", "content": "p"}],
+                                          response_schema=SCHEMA, user=completion_user): pass
         assert open_rows.request["text"]["format"] == {"type": "json_schema", "name": "completion", "strict": True, "schema": SCHEMA}
         anth_rows = AnthropicMessages()
         anth_driver = AnthropicDriver(SimpleNamespace(messages=anth_rows))
-        async for _ in anth_driver.stream(model="a", messages=[{"role": "user", "content": "p"}], response_schema=SCHEMA): pass
+        async for _ in anth_driver.stream(model=CLAUDE_MODEL, messages=[{"role": "user", "content": "p"}],
+                                          response_schema=SCHEMA, user=completion_user): pass
         assert anth_rows.request["output_config"]["format"] == {"type": "json_schema", "schema": SCHEMA}
-        monkey.undo()
     async_to_sync(run)()
 
 
 @pytest.mark.parametrize("deny_repair", [False, True])
-def test_real_api_driver_guards_each_repair_call(completion_user, monkeypatch, deny_repair):
+def test_real_api_driver_guards_each_repair_call(completion_user, monkeypatch, release, deny_repair):
     from django_core_micha.assistant import completion
-    from django_core_micha.assistant.drivers import openai_api
     from django_core_micha.assistant.drivers.openai_api import OpenAIDriver
     from django_core_micha.assistant.drivers.base import DriverError
 
@@ -262,6 +254,9 @@ def test_real_api_driver_guards_each_repair_call(completion_user, monkeypatch, d
         async def create(self, **kwargs):
             self.calls += 1
             self.formats.append(kwargs.get("text", {}).get("format"))
+            if deny_repair and self.calls == 1:
+                # The release is withdrawn while the first call runs: the repair call is refused by the guard.
+                await sync_to_async(release)(models=[OPENAI_MODEL, CLAUDE_MODEL], served=False)
             answer = '{"answer":3}' if self.calls == 1 else '{"answer":"ok"}'
             async def events():
                 from openai.types.responses import ResponseTextDeltaEvent
@@ -273,32 +268,25 @@ def test_real_api_driver_guards_each_repair_call(completion_user, monkeypatch, d
             return events()
 
     responses = Responses()
-    reserved, settled = [], []
-    def reserve(*args):
-        reserved.append(args)
-        if deny_repair and len(reserved) == 2:
-            raise DriverError("quota_exceeded")
-        return object()
-    monkeypatch.setattr(completion, "resolve_credential", lambda *args: ("key", "deployment"))
     monkeypatch.setattr(completion, "_make_driver", lambda *args: OpenAIDriver(SimpleNamespace(responses=responses)))
-    monkeypatch.setattr(openai_api, "_reserve", reserve)
-    monkeypatch.setattr(openai_api, "settle_reservation", lambda **kwargs: settled.append(kwargs))
-    monkeypatch.setattr(openai_api, "release_unstarted", lambda *args: None)
-    monkeypatch.setattr(openai_api, "charge_aborted", lambda *args, **kwargs: None)
     if deny_repair:
         with pytest.raises(DriverError) as error:
-            async_to_sync(completion.acomplete)(completion_user, prompt="p", driver="openai_api", model="m", response_schema=SCHEMA)
-        assert error.value.code == "quota_exceeded"
-        assert len(reserved) == 2 and len(settled) == 1
+            async_to_sync(completion.acomplete)(completion_user, prompt="p", model=OPENAI_MODEL, response_schema=SCHEMA)
+        assert error.value.code == "not_served"
+        assert responses.calls == 1
+        assert list(AIGuardReservation.objects.values_list("status", flat=True)) == ["settled"]
     else:
-        result = async_to_sync(completion.acomplete)(completion_user, prompt="p", driver="openai_api", model="m", response_schema=SCHEMA)
+        result = async_to_sync(completion.acomplete)(completion_user, prompt="p", model=OPENAI_MODEL, response_schema=SCHEMA)
         assert result.data == {"answer": "ok"}
-        assert len(reserved) == len(settled) == 2
+        rows = list(AIGuardReservation.objects.order_by("reference"))
+        assert [row.status for row in rows] == ["settled", "settled"]
+        assert [row.reference.rsplit(":", 1)[1] for row in rows] == ["1", "2"]  # every repair request is its own call
         native = {"type": "json_schema", "name": "completion", "strict": True, "schema": SCHEMA}
         assert responses.formats == [native, native]  # the repair call keeps the native schema
 
 
-def test_cli_native_structured_output_and_init_tool_security(monkeypatch, tmp_path):
+def test_cli_native_structured_output_and_init_tool_security(monkeypatch, tmp_path, completion_user):
+    import json
     from django_core_micha.assistant.drivers import claude_cli
     from django_core_micha.assistant.drivers.claude_cli import ClaudeCliDriver
 
@@ -337,11 +325,10 @@ def test_cli_native_structured_output_and_init_tool_security(monkeypatch, tmp_pa
         monkeypatch.setattr(claude_cli, "_supports_json_schema", lambda binary: supported)
         monkeypatch.setattr(claude_cli, "_session_dirs", lambda chat_id, create=False: (tmp_path, tmp_path, tmp_path))
         driver = ClaudeCliDriver(process_factory=factory, kill_tree=lambda proc: None)
-        frames = [frame async for frame in driver.stream(prompt='{"system":"","message":"p"}', model="c",
-            credential="oauth", chat=SimpleNamespace(pk="chat"), response_schema=schema)]
+        frames = [frame async for frame in driver.stream(prompt='{"system":"","message":"p"}', model=CLAUDE_MODEL,
+            credential="oauth", chat=SimpleNamespace(pk="chat"), response_schema=schema, user=completion_user)]
         return captured, frames
 
-    import json
     captured, frames = async_to_sync(run)(["StructuredOutput"])
     argv = list(captured["argv"])
     assert json.loads(argv[argv.index("--json-schema") + 1]) == SCHEMA

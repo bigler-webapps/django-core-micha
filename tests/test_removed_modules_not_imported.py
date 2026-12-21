@@ -10,6 +10,9 @@ REMOVED_MODULES = {
     "django_core_micha.ai_policy.group_selection",
     "django_core_micha.assistant.group_chat_selection",
     "django_core_micha.assistant.group_chat_completion",
+    "django_core_micha.assistant.catalogue",
+    "django_core_micha.assistant.availability",
+    "django_core_micha.assistant.limit",
     "django_core_micha.billing.central_token_prices",
     "django_core_micha.billing.management.commands.sync_ai_prices",
 }
@@ -50,6 +53,12 @@ def test_no_module_imports_a_removed_module():
         if hits:
             offenders[str(path.name)] = sorted(hits)
     assert offenders == {}
+
+
+def test_the_removed_assistant_modules_no_longer_exist():
+    for name in ("catalogue", "availability", "limit"):
+        assert not (PACKAGE / "assistant" / f"{name}.py").exists()
+        assert not (PACKAGE / "assistant" / name).exists()
 
 
 def _plain_imports(path):

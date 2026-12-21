@@ -9,13 +9,16 @@ from django.test import override_settings
 from django_core_micha.assistant import turns
 from django_core_micha.assistant.models import AssistantChat, AssistantTurn
 
+from .release_support import OPENAI_MODEL, release  # noqa: F401
+
 
 @pytest.mark.django_db
-def test_stop_while_turn_is_starting_finalizes_created_row(monkeypatch):
+def test_stop_while_turn_is_starting_finalizes_created_row(monkeypatch, release):
+    release()
     user = get_user_model().objects.create_user(username="starting-user")
-    chat = AssistantChat.objects.create(owner=user, scope="research", selected_driver="openai_api", selected_model="test")
+    chat = AssistantChat.objects.create(owner=user, scope="research", selected_driver="openai_api", selected_model=OPENAI_MODEL)
     original_start = turns._start
-    release = threading.Event()
+    gate = threading.Event()
 
     async def run():
         created = asyncio.Event()
@@ -24,7 +27,7 @@ def test_stop_while_turn_is_starting_finalizes_created_row(monkeypatch):
         def delayed_start(*args):
             turn = original_start(*args)
             loop.call_soon_threadsafe(created.set)
-            if not release.wait(5):
+            if not gate.wait(5):
                 raise RuntimeError("turn start was not released")
             return turn
 
@@ -38,14 +41,14 @@ def test_stop_while_turn_is_starting_finalizes_created_row(monkeypatch):
                 pytest.fail("turn finished before its start was paused")
             assert created_wait in done, "turn start did not create a row"
             task.cancel()
-            release.set()
+            gate.set()
             with pytest.raises(asyncio.CancelledError):
                 await task
         finally:
-            release.set()
+            gate.set()
             created_wait.cancel()
 
-    with override_settings(DCM_ASSISTANT_SCOPE_PERMISSION=lambda user, scope: True, DCM_ASSISTANT_CATALOGUE=[{"driver": "openai_api", "model": "test", "name": "test", "efforts": ["low", "medium"], "billing": "pay_per_use", "default": True}]):
+    with override_settings(DCM_ASSISTANT_SCOPE_PERMISSION=lambda user, scope: True):
         async_to_sync(run)()
     turn = AssistantTurn.objects.get(chat=chat)
     assert turn.state == "cancelled"

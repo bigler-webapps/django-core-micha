@@ -5,32 +5,32 @@ from unittest.mock import AsyncMock
 
 import pytest
 from asgiref.sync import async_to_sync
-from django.contrib.auth import get_user_model
 from django.test import override_settings
 
 from django_core_micha.assistant.drivers.base import DriverError
 from django_core_micha.assistant.drivers.claude_cli import ClaudeCliDriver
 from django_core_micha.assistant.models import AssistantChat, AssistantTurn
 
+from .release_support import CLAUDE_MODEL, release, superuser  # noqa: F401
+
 pytestmark = pytest.mark.django_db
 
 
 @pytest.fixture(autouse=True)
-def catalogue_settings():
-    with override_settings(DCM_ASSISTANT_CATALOGUE=[{"driver": "claude_cli", "model": "claude-test", "name": "CLI",
-            "efforts": ["low", "medium", "high", "max"], "billing": "subscription", "default": True}]):
-        yield
+def _release(release):
+    # The subscription route (driver claude_cli) is open to a superuser while the state's switch is on.
+    release(models=[CLAUDE_MODEL], operator_subscription=True)
 
 
 @pytest.fixture
 def user():
-    return get_user_model().objects.create_user(username="cli-user", password="secret")
+    return superuser("cli-user")
 
 
 @pytest.fixture
 def chat(user):
-    return AssistantChat.objects.create(owner=user, selected_driver="claude_cli", selected_model="claude-test",
-        selected_effort="medium")
+    return AssistantChat.objects.create(owner=user, selected_driver="claude_cli", selected_model=CLAUDE_MODEL,
+        selected_effort="medium", session_source_id="subscription")
 
 
 def _cli_proc(rows):
@@ -86,7 +86,7 @@ def _driver(monkeypatch, rows):
     return ClaudeCliDriver(process_factory=factory, kill_tree=lambda proc: None)
 
 
-def test_pre_init_system_event_is_ignored_and_turn_completes(monkeypatch, tmp_path):
+def test_pre_init_system_event_is_ignored_and_turn_completes(monkeypatch, tmp_path, user):
     driver = _driver(monkeypatch, [
         {"type": "system", "subtype": "ui_invalidate"},
         _init(),
@@ -95,7 +95,8 @@ def test_pre_init_system_event_is_ignored_and_turn_completes(monkeypatch, tmp_pa
     ])
 
     async def run():
-        return [event async for event in driver.stream(prompt="p", model="m", tools=[], credential="x", chat=NS(pk="preinit"))]
+        return [event async for event in driver.stream(prompt="p", model=CLAUDE_MODEL, tools=[], credential="x",
+            chat=NS(pk="preinit"), user=user)]
 
     with override_settings(DCM_ASSISTANT_CLI_ROOT=tmp_path):
         events = async_to_sync(run)()
@@ -107,11 +108,12 @@ def test_pre_init_system_event_is_ignored_and_turn_completes(monkeypatch, tmp_pa
     [{"type": "assistant", "content": "early"}, _init()],
     [{"type": "system", "subtype": "ui_invalidate"}, _init(["unexpected-tool"])],
 ])
-def test_non_system_before_init_and_wrong_init_still_fail_closed(monkeypatch, tmp_path, rows):
+def test_non_system_before_init_and_wrong_init_still_fail_closed(monkeypatch, tmp_path, rows, user):
     driver = _driver(monkeypatch, rows)
 
     async def run():
-        return [event async for event in driver.stream(prompt="p", model="m", tools=[], credential="x", chat=NS(pk="bad-init"))]
+        return [event async for event in driver.stream(prompt="p", model=CLAUDE_MODEL, tools=[], credential="x",
+            chat=NS(pk="bad-init"), user=user)]
 
     with override_settings(DCM_ASSISTANT_CLI_ROOT=tmp_path):
         with pytest.raises(DriverError) as error:
@@ -121,7 +123,6 @@ def test_non_system_before_init_and_wrong_init_still_fail_closed(monkeypatch, tm
 
 
 def _run_turn(turns, monkeypatch, driver, chat, user, frames):
-    monkeypatch.setattr(turns, "resolve_credential", lambda current_user, name: ("credential", "deployment"))
     monkeypatch.setattr(turns, "build_system_prompt", lambda current_chat: "system")
     monkeypatch.setattr(turns, "tools_for_chat", lambda chat: [])
     monkeypatch.setattr(turns, "_make_driver", lambda *args: driver)

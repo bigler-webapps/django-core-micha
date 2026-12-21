@@ -4,16 +4,23 @@ from types import SimpleNamespace as NS
 
 import pytest
 from asgiref.sync import async_to_sync
+from django.contrib.auth import get_user_model
 from django.test import override_settings
 
+from django_core_micha.ai_policy.models import AIGuardReservation
 from django_core_micha.assistant.drivers import claude_cli
 from django_core_micha.assistant.hooks import ToolResult, ToolSpec
 from django_core_micha.assistant.tests.test_cli_pre_init import _cli_proc
 from django_core_micha.assistant.tool_validity import NOTICE
 
+from .release_support import CLAUDE_MODEL, release  # noqa: F401
 
+
+@pytest.mark.django_db
 @pytest.mark.parametrize('mode', ['valid', 'revoked', 'raises', 'unreferenced'])
-def test_cli_bridge_checks_result_before_delivery(monkeypatch, tmp_path, mode):
+def test_cli_bridge_checks_result_before_delivery(monkeypatch, tmp_path, release, mode):
+    release(models=[CLAUDE_MODEL])
+    user = get_user_model().objects.create_user(username='bridge-user')
     monkeypatch.setattr(claude_cli.shutil, 'which', lambda _: 'claude')
     checks, answers, references = [], [], []
     def check(chat, user, refs):
@@ -37,11 +44,12 @@ def test_cli_bridge_checks_result_before_delivery(monkeypatch, tmp_path, mode):
         return _cli_proc([(json.dumps(row) + '\n').encode() for row in rows])
     driver = claude_cli.ClaudeCliDriver(process_factory=factory, kill_tree=lambda _: None)
     async def run():
-        return [event async for event in driver.stream(prompt='p', tools=[tool], credential='token',
-                chat=NS(pk='chat'), user=NS(pk=1), validity_references=references)]
+        return [event async for event in driver.stream(prompt='p', model=CLAUDE_MODEL, tools=[tool], credential='token',
+                chat=NS(pk='chat'), user=user, validity_references=references)]
     with override_settings(DCM_ASSISTANT_CLI_ROOT=tmp_path, DCM_ASSISTANT_TOOL_RESULT_VALIDITY=check):
         async_to_sync(run)()
     assert answers == [{'status': 'ok', 'content': NOTICE if mode in ('revoked', 'raises') else 'synthetic text'}]
     assert 'private-ref' not in json.dumps(answers)
     assert references == ([] if mode == 'unreferenced' else ['private-ref'])
     assert checks == ([] if mode == 'unreferenced' else [['private-ref']])
+    assert list(AIGuardReservation.objects.values_list('status', flat=True)) == ['settled']

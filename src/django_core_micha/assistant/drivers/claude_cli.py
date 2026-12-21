@@ -8,11 +8,12 @@ import shutil
 import signal
 import tempfile
 import uuid
+from contextlib import aclosing
 from functools import lru_cache
 from pathlib import Path
 
 from django.conf import settings
-from .base import DriverError, map_effort
+from .base import DEFAULT_MAX_OUTPUT_TOKENS, DriverError, estimate_tokens, map_effort, open_call, pop_billing
 from ..limits import get_limit
 
 log = logging.getLogger(__name__)
@@ -77,6 +78,7 @@ class ClaudeCliDriver:
                      session_id=None, response_schema=None, **kwargs):
         from ..disclosure import contains_protected
 
+        billing = pop_billing(kwargs)
         disclosure = kwargs.get("disclosure")
         authorize = kwargs.get("authorize")
         # Under the modes contract the caller hands in a resolved session whose mode, releases and
@@ -97,21 +99,43 @@ class ClaudeCliDriver:
                     raise DriverError("access_lost")
                 if cancel_event is not None and cancel_event.is_set():
                     raise DriverError("cancelled")
-                async for frame in self._run(prompt=prompt, model=model, tools=tools, credential=credential,
-                        effort=effort, chat=chat, cancel_event=cancel_event, session_id=None,
-                        response_schema=response_schema, dir_id=dir_id, modes=True, **kwargs):
-                    if frame.get("type") != "session":
-                        yield frame
+                async with aclosing(self._guarded_run(billing=billing, prompt=prompt, model=model, tools=tools,
+                        credential=credential, effort=effort, chat=chat, cancel_event=cancel_event, session_id=None,
+                        response_schema=response_schema, dir_id=dir_id, modes=True, **kwargs)) as frames:
+                    async for frame in frames:
+                        if frame.get("type") != "session":
+                            yield frame
             finally:
                 shutil.rmtree(_session_dirs(dir_id)[0], ignore_errors=True)
             return
-        async for frame in self._run(prompt=prompt, model=model, tools=tools, credential=credential, effort=effort,
-                chat=chat, cancel_event=cancel_event, session_id=session_id, response_schema=response_schema,
-                dir_id=getattr(chat, "pk", "adhoc"), modes=False, **kwargs):
-            yield frame
+        # Closed deterministically: an early close of this stream must settle or release the request at once.
+        async with aclosing(self._guarded_run(billing=billing, prompt=prompt, model=model, tools=tools,
+                credential=credential, effort=effort, chat=chat, cancel_event=cancel_event, session_id=session_id,
+                response_schema=response_schema, dir_id=getattr(chat, "pk", "adhoc"), modes=False, **kwargs)) as frames:
+            async for frame in frames:
+                yield frame
+
+    async def _guarded_run(self, *, billing, prompt, model, **run):
+        """One CLI run is one provider request: reserved before the process starts, settled when it ends."""
+        reference, purpose, requests = billing
+        input_estimate, _ = estimate_tokens(len(str(prompt).encode("utf-8")), DEFAULT_MAX_OUTPUT_TOKENS)
+        call = await open_call(run.get("user"), model, reference=reference, purpose=purpose, requests=requests,
+                               max_input_tokens=input_estimate, max_output_tokens=DEFAULT_MAX_OUTPUT_TOKENS)
+        usage_frame = None
+        try:
+            async with aclosing(self._run(prompt=prompt, model=model, call=call, **run)) as frames:
+                async for frame in frames:
+                    if frame.get("type") == "usage":
+                        usage_frame = frame
+                    yield frame
+            await call.settle((usage_frame or {}).get("usage"),
+                              reported=bool(usage_frame) and usage_frame.get("usage_reported", True))
+        except BaseException as exc:
+            await call.abort(exc)
+            raise
 
     async def _run(self, *, prompt, model, tools, credential, effort, chat, cancel_event, session_id,
-                   response_schema, dir_id, modes, **kwargs):
+                   response_schema, dir_id, modes, call, **kwargs):
         binary = shutil.which("claude")
         if not binary or (not credential and not modes):
             raise DriverError("not_configured")
@@ -220,6 +244,7 @@ class ClaudeCliDriver:
                     raise DriverError("access_lost")
                 if cancel_event is not None and cancel_event.is_set():
                     raise DriverError("cancelled")
+            call.sent = True
             proc.stdin.write(prompt.encode("utf-8"))
             await asyncio.wait_for(proc.stdin.drain(), get_limit("idle_timeout")); proc.stdin.close()
             await asyncio.wait_for(proc.stdin.wait_closed(), get_limit("idle_timeout"))

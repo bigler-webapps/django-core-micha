@@ -4,13 +4,28 @@ from types import SimpleNamespace as NS
 
 import pytest
 from asgiref.sync import async_to_sync
+from django.contrib.auth import get_user_model
 from django.test import override_settings
 
-from django_core_micha.assistant.drivers import anthropic_api, base, openai_api, claude_cli
+from django_core_micha.ai_policy.models import AIGuardReservation
+from django_core_micha.assistant.drivers import anthropic_api, openai_api, claude_cli
 from django_core_micha.assistant.drivers.base import DriverError
 from django_core_micha.assistant.hooks import ToolSpec
 from django_core_micha.assistant.tests.test_cli_pre_init import _cli_proc
-from django_core_micha.extraction import cost_guard
+
+from .release_support import release  # noqa: F401
+
+pytestmark = pytest.mark.django_db
+
+
+@pytest.fixture(autouse=True)
+def _release(release):
+    release(models=["test", "selected-model"])
+
+
+@pytest.fixture
+def user():
+    return get_user_model().objects.create_user(username="lookup-user", password="secret")
 
 
 class AnthropicStream:
@@ -46,13 +61,12 @@ class Provider:
         return events()
 
 
+def _guard_rows():
+    return list(AIGuardReservation.objects.order_by("reference").values_list("status", flat=True))
+
+
 @pytest.mark.parametrize("kind", ["anthropic", "openai"])
-def test_lookup_rechecks_access_but_continuation_can_use_prior_result(monkeypatch, kind):
-    for module in (base, openai_api):
-        monkeypatch.setattr(module, "_reserve", lambda *args: None)
-        monkeypatch.setattr(module, "release_unstarted", lambda *args: None)
-    monkeypatch.setattr(cost_guard, "settle_reservation", lambda **kwargs: None)
-    monkeypatch.setattr(openai_api, "settle_reservation", lambda **kwargs: None)
+def test_lookup_rechecks_access_but_continuation_can_use_prior_result(user, kind):
     client = Provider()
     driver = anthropic_api.AnthropicDriver(client) if kind == "anthropic" else openai_api.OpenAIDriver(client)
     checks = []
@@ -63,17 +77,18 @@ def test_lookup_rechecks_access_but_continuation_can_use_prior_result(monkeypatc
     tool = ToolSpec("lookup", "Lookup", "Lookup", {}, lookup)
     async def collect():
         return [event async for event in driver.stream(model="test", messages=[], tools=[tool],
-                                                       user=NS(pk=1), chat=NS(pk=2))]
+                                                       user=user, chat=NS(pk=2))]
     with pytest.raises(DriverError, match="access_lost"):
         async_to_sync(collect)()
     assert len(checks) == 3 and len(client.requests) == 3
+    assert _guard_rows() == ["settled", "settled", "settled"]  # every provider request was reserved and charged
     assert "previously authorized text 1" in str(client.requests[1])
     assert "previously authorized text 1" in str(client.requests[2])
     assert "previously authorized text 2" in str(client.requests[2])
     assert "previously authorized text" not in str(client.requests[0])
 
 
-def test_cli_offers_tool_and_resumes_session(monkeypatch, tmp_path):
+def test_cli_offers_tool_and_resumes_session(monkeypatch, tmp_path, user):
     monkeypatch.setattr(claude_cli.shutil, "which", lambda _: "claude")
     project = tmp_path / "chat" / "config" / "projects" / "project"
     project.mkdir(parents=True)
@@ -101,7 +116,7 @@ def test_cli_offers_tool_and_resumes_session(monkeypatch, tmp_path):
     driver = claude_cli.ClaudeCliDriver(process_factory=factory, kill_tree=lambda _: None)
     async def collect():
         return [event async for event in driver.stream(prompt="p", model="selected-model", tools=[tool],
-            credential="token", chat=NS(pk="chat"), session_id="session")]
+            credential="token", chat=NS(pk="chat"), session_id="session", user=user)]
     with override_settings(DCM_ASSISTANT_CLI_ROOT=tmp_path):
         async_to_sync(collect)()
     assert calls == [True]
@@ -111,11 +126,8 @@ def test_cli_offers_tool_and_resumes_session(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize("kind", ["anthropic", "openai"])
-def test_hosted_continuation_rechecks_access_before_provider_request(monkeypatch, kind):
+def test_hosted_continuation_rechecks_access_before_provider_request(monkeypatch, user, kind):
     from django_core_micha.assistant.execution import ExecutionSession
-    for module in (base, openai_api):
-        monkeypatch.setattr(module, "_reserve", lambda *args: None)
-        monkeypatch.setattr(module, "release_unstarted", lambda *args: None)
     client = Provider()
     driver = anthropic_api.AnthropicDriver(client) if kind == "anthropic" else openai_api.OpenAIDriver(client)
     session = ExecutionSession()
@@ -132,15 +144,15 @@ def test_hosted_continuation_rechecks_access_before_provider_request(monkeypatch
     async def refreshed(*args): pass
     monkeypatch.setattr(module, "_upload_execution_inputs", uploaded)
     if kind == "openai": monkeypatch.setattr(module, "_upload_refreshed_execution_inputs", refreshed)
-    monkeypatch.setattr(cost_guard, "settle_reservation", lambda **kwargs: None)
-    monkeypatch.setattr(openai_api, "settle_reservation", lambda **kwargs: None)
     calls = []
     tool = ToolSpec("lookup", "Lookup", "Lookup", {}, lambda *_: (calls.append(True) or "allowed", []))
     async def collect():
-        return [event async for event in driver.stream(model="test", messages=[], tools=[tool], user=NS(pk=1),
+        return [event async for event in driver.stream(model="test", messages=[], tools=[tool], user=user,
             chat=NS(pk=2), execution=execution, authorize=authorize)]
     with pytest.raises(DriverError, match="access_lost"):
         async_to_sync(collect)()
     assert calls == [True]
     assert len(checks) == 2
     assert len(client.requests) == 1
+    # The second request was reserved, then refused at the access check before it was sent: released, not charged.
+    assert _guard_rows() == ["settled", "released"]

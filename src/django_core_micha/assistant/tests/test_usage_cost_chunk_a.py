@@ -8,11 +8,14 @@ from asgiref.sync import async_to_sync
 from django.contrib.auth import get_user_model
 from django.test import override_settings
 
+from django_core_micha.ai_policy.models import AIGuardReservation
 from django_core_micha.ai_prices import price_usage
 from django_core_micha.assistant.drivers.anthropic_api import AnthropicDriver
 from django_core_micha.assistant.drivers.openai_api import OpenAIDriver
 from django_core_micha.assistant.drivers.claude_cli import ClaudeCliDriver
 from django_core_micha.assistant.models import AssistantChat, AssistantTurn
+
+from .release_support import CLAUDE_MODEL, model_row, release  # noqa: F401
 
 pytestmark = pytest.mark.django_db
 
@@ -69,22 +72,32 @@ class _AnthropicStream:
                            cache_creation_input_tokens=2), content=[])
 
 
-def test_openai_driver_splits_cached_input_tokens():
+def test_openai_driver_splits_cached_input_tokens(release, user):
+    release(models=[model_row("gpt-6-astra")])
     class Responses:
         async def create(self, **kwargs): return _OpenAIStream()
     driver = OpenAIDriver(NS(responses=Responses()))
-    async def run(): return [event async for event in driver.stream(model="gpt-6-astra", messages=[])]
+    async def run(): return [event async for event in driver.stream(model="gpt-6-astra", messages=[], user=user)]
     usage = next(event["usage"] for event in async_to_sync(run)() if event["type"] == "usage")
     assert usage == {"input_tokens": 90, "output_tokens": 7, "cache_read_tokens": 30, "cache_write_tokens": 0}
+    # The guard settles the same split; cache tokens are priced as input tokens: (90 + 30) * 2 + 7 * 10 micros.
+    row = AIGuardReservation.objects.get()
+    assert row.status == "settled" and row.usage_estimated is False
+    assert (row.usage["input_tokens"], row.usage["cache_read_tokens"]) == (90, 30) and row.settled_micros == 310
 
 
-def test_anthropic_driver_maps_cache_fields():
+def test_anthropic_driver_maps_cache_fields(release, user):
+    release(models=[CLAUDE_MODEL])
     class Messages:
         def stream(self, **kwargs): return _AnthropicStream()
     driver = AnthropicDriver(NS(messages=Messages()))
-    async def run(): return [event async for event in driver.stream(model="claude-sonnet-5-5", messages=[])]
+    async def run(): return [event async for event in driver.stream(model=CLAUDE_MODEL, messages=[], user=user)]
     usage = next(event["usage"] for event in async_to_sync(run)() if event["type"] == "usage")
     assert usage == {"input_tokens": 11, "output_tokens": 3, "cache_read_tokens": 5, "cache_write_tokens": 2}
+    row = AIGuardReservation.objects.get()
+    assert row.status == "settled" and row.usage_estimated is False
+    assert (row.usage["cache_read_tokens"], row.usage["cache_write_tokens"]) == (5, 2)
+    assert row.settled_micros == (11 + 5 + 2) * 2 + 3 * 10
 
 
 def _cli_driver(monkeypatch, rows):
@@ -110,15 +123,19 @@ def _cli_driver(monkeypatch, rows):
     return ClaudeCliDriver(process_factory=factory, kill_tree=lambda _proc: None)
 
 
-@pytest.mark.parametrize(("assistant_usage", "result_usage", "expected"), [
+@pytest.mark.parametrize(("assistant_usage", "result_usage", "expected", "estimated"), [
     ({"input_tokens": 8, "output_tokens": 2, "cache_creation_input_tokens": 3, "cache_read_input_tokens": 4},
      {"input_tokens": 99, "output_tokens": 99},
-     {"input_tokens": 8, "output_tokens": 2, "cache_read_tokens": 4, "cache_write_tokens": 3, "context_tokens": 15}),
+     {"input_tokens": 8, "output_tokens": 2, "cache_read_tokens": 4, "cache_write_tokens": 3, "context_tokens": 15},
+     False),
     (None, {"input_tokens": 8, "output_tokens": 2, "cache_creation_input_tokens": 3, "cache_read_input_tokens": 4},
-     {"input_tokens": 8, "output_tokens": 2, "cache_read_tokens": 4, "cache_write_tokens": 3}),
-    (None, None, {"input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "cache_write_tokens": 0}),
+     {"input_tokens": 8, "output_tokens": 2, "cache_read_tokens": 4, "cache_write_tokens": 3}, False),
+    # No usage reported: the frame records zero and the guard is settled with an estimate instead.
+    (None, None, {"input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "cache_write_tokens": 0}, True),
 ])
-def test_claude_cli_maps_result_usage_or_records_zero(monkeypatch, tmp_path, assistant_usage, result_usage, expected):
+def test_claude_cli_maps_result_usage_or_records_zero(monkeypatch, tmp_path, release, user, assistant_usage,
+                                                      result_usage, expected, estimated):
+    release(models=["claude-fable-5-1"])
     rows = [{"type": "system", "subtype": "init", "tools": [], "mcp_servers": []}]
     if assistant_usage is not None:
         rows.append({"type": "assistant", "message": {"usage": assistant_usage, "content": []}})
@@ -127,10 +144,12 @@ def test_claude_cli_maps_result_usage_or_records_zero(monkeypatch, tmp_path, ass
     rows.append(result)
     driver = _cli_driver(monkeypatch, rows)
     async def run(): return [event async for event in driver.stream(prompt="p", model="claude-fable-5-1", tools=[],
-        credential="token", chat=NS(pk="cli-usage"))]
+        credential="token", chat=NS(pk="cli-usage"), user=user)]
     with override_settings(DCM_ASSISTANT_CLI_ROOT=tmp_path):
         events = async_to_sync(run)()
     assert next(event["usage"] for event in events if event["type"] == "usage") == expected
+    row = AIGuardReservation.objects.get()
+    assert row.status == "settled" and row.usage_estimated is estimated
 
 
 @pytest.fixture
@@ -138,17 +157,19 @@ def user(): return get_user_model().objects.create_user(username="usage-cost-use
 
 
 @pytest.fixture
-def chat(user):
-    with override_settings(DCM_ASSISTANT_CATALOGUE=[{"driver": "openai_api", "model": "priced-test", "name": "Test",
-            "efforts": ["low", "medium"], "billing": "pay_per_use", "default": True}]):
-        yield AssistantChat.objects.create(owner=user, selected_driver="openai_api", selected_model="priced-test")
+def chat(user, release):
+    # The stored state prices the turn's model; the settings table is consulted only for unreleased models.
+    release(models=[model_row("priced-test", efforts=["low", "medium"], default_effort="low")],
+            prices={"priced-test": {"usd_per_million_input": 2, "usd_per_million_output": 3,
+                                    "tokens_per_million_input": 1000, "tokens_per_million_output": 5000}})
+    return AssistantChat.objects.create(owner=user, selected_driver="openai_api", selected_model="priced-test",
+                                        selected_effort="low")
 
 
 def test_turn_prices_all_rounds_and_saves_payload(monkeypatch, chat, user):
     from django_core_micha.assistant import turns
     from django_core_micha.assistant.hooks import AfterTurnResult
     from django_core_micha.assistant.turns import turn_payload
-    monkeypatch.setattr(turns, "resolve_credential", lambda *_: ("key", "deployment"))
     monkeypatch.setattr(turns, "build_system_prompt", lambda *_: "system")
     monkeypatch.setattr(turns, "tools_for_chat", lambda *_: [])
     calls = []
@@ -167,16 +188,17 @@ def test_turn_prices_all_rounds_and_saves_payload(monkeypatch, chat, user):
     frames = []
     async def emit(frame): frames.append(frame)
     async def run(): return await turns.run_turn(chat, user, "question", emit)
-    with override_settings(DCM_ASSISTANT_AFTER_TURN=repair,
-                           AI_MODEL_PRICES_USD_PER_MILLION={"priced-test": {"input": 2, "output": 3,
-                               "cache_read": 1, "cache_write": 4}}):
+    with override_settings(DCM_ASSISTANT_AFTER_TURN=repair):
         async_to_sync(run)()
     turn = AssistantTurn.objects.get(chat=chat)
+    # Three rounds in total; the card prices cache reads and writes as input tokens: (30 + 15 + 3) * 2 + 6 * 3.
     expected = {"input_tokens": 30, "output_tokens": 6, "cache_read_tokens": 15, "cache_write_tokens": 3,
-                "cost_usd_micros": 105, "context_tokens": 16}
-    assert turn.usage == expected and turn.cost_usd_micros == 105 and turn.context_tokens == 16
-    assert turn_payload(turn)["usage"] == expected
-    assert frames[-1]["type"] == "turn" and frames[-1]["turn"]["usage"] == expected
+                "cost_usd_micros": 114, "context_tokens": 16}
+    assert turn.usage == expected and turn.cost_usd_micros == 114 and turn.context_tokens == 16
+    # A user is shown tokens and the context size, never a cost.
+    public = {key: value for key, value in expected.items() if key != "cost_usd_micros"}
+    assert turn_payload(turn)["usage"] == public
+    assert frames[-1]["type"] == "turn" and frames[-1]["turn"]["usage"] == public
 
 
 def test_billing_record_ai_call_uses_new_price_and_legacy_cache_argument(user):

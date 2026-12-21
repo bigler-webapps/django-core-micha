@@ -7,14 +7,15 @@ from asgiref.sync import async_to_sync
 from django.contrib.auth import get_user_model
 
 from django_core_micha.ai_policy.masking import MaskingProfile
+from django_core_micha.ai_policy.models import AIGuardReservation
 from django_core_micha.assistant import disclosure, masking, turns
 from django_core_micha.assistant.disclosure import DisclosureSession, ProtectedCategory, ProtectedPayload
-from django_core_micha.assistant.drivers import anthropic_api, base, claude_cli, openai_api
+from django_core_micha.assistant.drivers import anthropic_api, claude_cli, openai_api
 from django_core_micha.assistant.drivers.base import DriverError
 from django_core_micha.assistant.hooks import AfterTurnResult, ToolSpec
 from django_core_micha.assistant.models import AssistantChat
-from django_core_micha.extraction import cost_guard
 
+from .release_support import CLAUDE_MODEL, OPENAI_MODEL, install_release
 
 SYNTHETIC_BIRTH_DATE = "31 April, fictional year 9999"
 SYNTHETIC_ACCOUNT = "fictional account number Z9"
@@ -76,30 +77,30 @@ class CapturingProvider:
         return events()
 
 
+MODEL_OF = {openai_api.OpenAIDriver: OPENAI_MODEL, anthropic_api.AnthropicDriver: CLAUDE_MODEL}
+
+
 @pytest.fixture
-def protected_setup(settings, monkeypatch):
+def protected_setup(settings, monkeypatch, db):
+    """Stored release (both models priced, generous caps) plus the protected-category hooks; the drivers use the
+    real guard, so a test of a real driver sees real reservation rows for the users it creates."""
     state = {"revision": 5, "release_allowed": True}
-    settings.DCM_AI_POLICY_APP_ID = "synthetic-app"
+    install_release(settings, models=[OPENAI_MODEL, CLAUDE_MODEL], app_id="synthetic")
+    settings.DCM_AI_POLICY_APP_ID = "synthetic"
     settings.DCM_AI_POLICY_ENVIRONMENT = "test"
     category = ProtectedCategory("baseline", {("date",): "birth_date"})
     settings.DCM_ASSISTANT_PROTECTED_CATEGORIES = {"test-source": category}
     settings.DCM_ASSISTANT_PROTECTED_RELEASE_CHECK = lambda *_: state["release_allowed"]
     monkeypatch.setattr(disclosure, "_profile", lambda _: (category, MaskingProfile(
         "baseline", state["revision"], 1, {"birth_date": False, "bank_account_number": False}, False)))
-    monkeypatch.setattr(base, "_reserve", lambda *_: None)
-    monkeypatch.setattr(openai_api, "_reserve", lambda *_: None)
-    monkeypatch.setattr(openai_api, "release_unstarted", lambda *_: None)
-    monkeypatch.setattr(anthropic_api, "release_unstarted", lambda *_: None)
-    monkeypatch.setattr(cost_guard, "settle_reservation", lambda **_: None)
-    monkeypatch.setattr(openai_api, "settle_reservation", lambda **_: None)
     return state
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("driver_type", [openai_api.OpenAIDriver, anthropic_api.AnthropicDriver])
 @pytest.mark.parametrize("change", [None, "revoked", "revised", "tool_only"])
-async def test_protects_initial_native_body_and_tool_continuation(driver_type, change, protected_setup):
-    user, chat = Namespace(pk=101), Namespace(pk=202)
+def test_protects_initial_native_body_and_tool_continuation(driver_type, change, protected_setup):
+    user = get_user_model().objects.create_user(username="protected-native")
+    chat = Namespace(pk=202)
     session = DisclosureSession(user, chat)
     original = ProtectedPayload("test-source", "seed-release", "seed-version", {"date": SYNTHETIC_BIRTH_DATE})
 
@@ -116,16 +117,17 @@ async def test_protects_initial_native_body_and_tool_continuation(driver_type, c
 
     async def consume():
         prompt = "ordinary question" if change == "tool_only" else original
-        return [event async for event in driver_type(client).stream(model="test", user=user, chat=chat,
+        return [event async for event in driver_type(client).stream(model=MODEL_OF[driver_type], user=user, chat=chat,
             disclosure=session, messages=[{"role": "user", "content": prompt}], tools=[tool])]
 
     if change in {"revoked", "revised"}:
         with pytest.raises(DriverError, match="protected_content_unavailable"):
-            await consume()
+            async_to_sync(consume)()
         assert len(client.requests) == 1
     else:
-        events = await consume()
+        events = async_to_sync(consume)()
         assert len(client.requests) == 2
+        assert list(AIGuardReservation.objects.values_list("status", flat=True)) == ["settled", "settled"]
         assert any(event["type"] == "usage" for event in events)
         assert SYNTHETIC_ACCOUNT not in str(events)
         continuation = client.requests[-1]
@@ -147,20 +149,26 @@ async def test_protects_initial_native_body_and_tool_continuation(driver_type, c
         assert unknown_to_provider not in bodies
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("driver_type", [openai_api.OpenAIDriver, anthropic_api.AnthropicDriver])
-async def test_protected_provider_error_never_logs_body(driver_type, protected_setup, caplog):
+def test_protected_provider_error_never_logs_body(driver_type, protected_setup, caplog):
     class ProviderFailure(Exception):
         status_code = 400
         body = {"message": SYNTHETIC_ACCOUNT}
 
+    user = get_user_model().objects.create_user(username="protected-error")
     client = CapturingProvider(ProviderFailure(SYNTHETIC_ACCOUNT))
     protected = ProtectedPayload("test-source", "release", 1, {"bank_account_number": SYNTHETIC_ACCOUNT})
-    with pytest.raises(DriverError, match="provider_error") as failure:
-        async for _ in driver_type(client).stream(model="test", user=Namespace(pk=1),
+
+    async def consume():
+        async for _ in driver_type(client).stream(model=MODEL_OF[driver_type], user=user,
                 messages=[{"role": "user", "content": protected}]):
             pass
+
+    with pytest.raises(DriverError, match="provider_error") as failure:
+        async_to_sync(consume)()
     assert failure.value.__cause__ is None
+    # A definitive provider rejection releases the reservation: nothing is charged.
+    assert list(AIGuardReservation.objects.values_list("status", flat=True)) == ["released"]
     assert SYNTHETIC_ACCOUNT not in caplog.text
     assert SYNTHETIC_ACCOUNT not in str(client.requests)
 
@@ -184,14 +192,11 @@ async def test_cli_refuses_wrapped_prompt_before_launch(monkeypatch):
 @pytest.mark.parametrize("followup", ["allowed", "revoked", "revised", "worker_down", "worker_malformed"])
 def test_chat_bodies_are_protected_on_repair_and_replay(driver_name, driver_type, followup,
         protected_setup, settings, monkeypatch):
-    settings.DCM_ASSISTANT_CATALOGUE = [{"driver": driver_name, "model": "test", "efforts": ["low"],
-                                        "billing": "pay_per_use", "default": True}]
     user = get_user_model().objects.create_user(username="protected-capture")
     chat = AssistantChat.objects.create(owner=user, selected_driver=driver_name,
-                                       selected_model="test", selected_effort="low")
+                                       selected_model=MODEL_OF[driver_type], selected_effort="low")
     client = CapturingProvider(use_tool=False)
     monkeypatch.setattr(turns, "_make_driver", lambda *_: driver_type(client))
-    monkeypatch.setattr(turns, "resolve_credential", lambda *_: ("synthetic", "deployment"))
     monkeypatch.setattr(turns, "tools_for_chat", lambda *_: [])
     source = ProtectedPayload("test-source", "seed-release", "seed-version", {"date": SYNTHETIC_BIRTH_DATE})
     monkeypatch.setattr(turns, "build_turn_context", lambda *_, **__: source)

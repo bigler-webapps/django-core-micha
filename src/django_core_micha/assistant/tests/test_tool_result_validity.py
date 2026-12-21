@@ -5,20 +5,24 @@ from types import SimpleNamespace as NS
 
 import pytest
 from asgiref.sync import async_to_sync
+from django.contrib.auth import get_user_model
 from django.test import override_settings
 
+from django_core_micha.ai_policy.models import AIGuardReservation
 from django_core_micha.assistant.hooks import ToolResult, ToolSpec
 from django_core_micha.assistant.tool_validity import NOTICE, valid_references
 from django_core_micha.assistant.drivers import anthropic_api, openai_api
-from django_core_micha.assistant.tests.test_provider_execution import (
-    _AnthropicStream, _openai_tool_refresh_client, _patch_provider_execution_accounting,
+from django_core_micha.assistant.tests.test_provider_execution import (  # noqa: F401
+    _AnthropicStream, released,
 )
+
+from .release_support import CLAUDE_MODEL, release, superuser  # noqa: F401
 
 
 @pytest.mark.parametrize("route", ["openai", "anthropic"])
 @pytest.mark.parametrize("mode", ["revoke", "valid", "raises"])
-def test_provider_rechecks_each_continuation(monkeypatch, route, mode):
-    _patch_provider_execution_accounting(monkeypatch, route + "_api")
+def test_provider_rechecks_each_continuation(released, route, mode):
+    user = get_user_model().objects.create_user(username="validity-provider")
     calls = []
     def handler(*_):
         calls.append(1)
@@ -62,7 +66,7 @@ def test_provider_rechecks_each_continuation(monkeypatch, route, mode):
         provider = anthropic_api.AnthropicDriver(client)
     async def run():
         with override_settings(DCM_ASSISTANT_TOOL_RESULT_VALIDITY=check):
-            return [e async for e in provider.stream(model="test", messages=[{"role":"user", "content":"hello"}], tools=[tool], user=NS(pk=1), chat=NS(pk=1))]
+            return [e async for e in provider.stream(model="synthetic-model", messages=[{"role":"user", "content":"hello"}], tools=[tool], user=user, chat=NS(pk=1))]
     async_to_sync(run)()
     assert len(client.requests) == 3
     third = json.dumps(client.requests[2])
@@ -71,6 +75,8 @@ def test_provider_rechecks_each_continuation(monkeypatch, route, mode):
     assert (NOTICE in third) == (mode != "valid")
     second = json.dumps(client.requests[1])
     assert ("synthetic secret" in second) == (mode != "raises")
+    # Every provider request of the continuation chain was reserved on the guard and settled with its usage.
+    assert list(AIGuardReservation.objects.values_list("status", flat=True)) == ["settled"] * 3
 
 
 @pytest.mark.parametrize("answer", [None, [], [1], [True, False], "yes"])
@@ -81,14 +87,15 @@ def test_invalid_hook_answers_fail_closed(answer):
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("valid", [True, False])
-def test_cli_resume_or_rebuild_rechecks_stored_references(monkeypatch, tmp_path, valid):
-    from django.contrib.auth import get_user_model
+def test_cli_resume_or_rebuild_rechecks_stored_references(monkeypatch, tmp_path, release, valid):
     from django_core_micha.assistant import turns
     from django_core_micha.assistant.models import AssistantChat, AssistantTurn
     from django_core_micha.assistant.tests.test_cli_pre_init import _run_turn
-    user = get_user_model().objects.create_user(username="reference-user")
-    chat = AssistantChat.objects.create(owner=user, selected_driver="claude_cli", selected_model="claude-test",
-        selected_effort="medium", session_driver="claude_cli", session_reference="old-session")
+    release(models=[CLAUDE_MODEL], operator_subscription=True)
+    user = superuser("reference-user")
+    chat = AssistantChat.objects.create(owner=user, selected_driver="claude_cli", selected_model=CLAUDE_MODEL,
+        selected_effort="medium", session_driver="claude_cli", session_reference="old-session",
+        session_source_id="subscription")
     prior = AssistantTurn.objects.create(chat=chat, sequence=1, user_text="earlier", assistant_text="answer",
         state="completed", driver="claude_cli", tool_trace=[{"name": "lookup", "content": "synthetic secret"}], tool_validity_references=["ref"])
     project = tmp_path / str(chat.pk) / "config" / "projects" / "project"
@@ -101,8 +108,7 @@ def test_cli_resume_or_rebuild_rechecks_stored_references(monkeypatch, tmp_path,
             kwargs["validity_references"].append("new-ref")
             yield {"type": "delta", "text": "done"}
             yield {"type": "session", "session_id": "new-session"}
-    catalogue = [{"driver":"claude_cli", "model":"claude-test", "name":"CLI", "efforts":["medium"], "billing":"subscription", "default":True}]
-    with override_settings(DCM_ASSISTANT_CLI_ROOT=tmp_path, DCM_ASSISTANT_CATALOGUE=catalogue,
+    with override_settings(DCM_ASSISTANT_CLI_ROOT=tmp_path,
             DCM_ASSISTANT_TOOL_RESULT_VALIDITY=lambda c, u, refs: [valid if ref == "ref" else True for ref in refs]):
         async_to_sync(_run_turn(turns, monkeypatch, Driver(), chat, user, []))()
     assert bool(seen[0]["session_id"]) == valid
@@ -115,20 +121,20 @@ def test_cli_resume_or_rebuild_rechecks_stored_references(monkeypatch, tmp_path,
 
 
 @pytest.mark.django_db
-def test_cli_running_reference_revocation_cancels(monkeypatch):
-    from django.contrib.auth import get_user_model
+def test_cli_running_reference_revocation_cancels(monkeypatch, release):
     from django_core_micha.assistant import turns
     from django_core_micha.assistant.models import AssistantChat, AssistantTurn
     from django_core_micha.assistant.tests.test_cli_pre_init import _run_turn
-    user = get_user_model().objects.create_user(username="revoked-reference")
-    chat = AssistantChat.objects.create(owner=user, selected_driver="claude_cli", selected_model="claude-test", selected_effort="medium")
+    release(models=[CLAUDE_MODEL], operator_subscription=True)
+    user = superuser("revoked-reference")
+    chat = AssistantChat.objects.create(owner=user, selected_driver="claude_cli", selected_model=CLAUDE_MODEL,
+        selected_effort="medium", session_source_id="subscription")
     class Driver:
         async def stream(self, **kwargs):
             kwargs["validity_references"].append("ref")
             yield {"type":"init"}
             await asyncio.Event().wait()
-    catalogue = [{"driver":"claude_cli", "model":"claude-test", "name":"CLI", "efforts":["medium"], "billing":"subscription", "default":True}]
-    with override_settings(DCM_ASSISTANT_CATALOGUE=catalogue, DCM_ASSISTANT_LIMITS={"access_recheck_seconds":1},
+    with override_settings(DCM_ASSISTANT_LIMITS={"access_recheck_seconds":1},
             DCM_ASSISTANT_TOOL_RESULT_VALIDITY=lambda c, u, refs: [False for _ in refs]):
         with pytest.raises(turns.AccessLost):
             async_to_sync(_run_turn(turns, monkeypatch, Driver(), chat, user, []))()

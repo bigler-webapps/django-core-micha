@@ -1,10 +1,10 @@
-"""Shared provider errors, effort mapping, tool execution and spend accounting."""
+"""Shared provider errors, effort mapping, tool execution and the ai_guard bracket of every provider request."""
 import asyncio
 import inspect
 import json
 import logging
 import re
-from dataclasses import dataclass
+import uuid
 
 from asgiref.sync import sync_to_async
 
@@ -48,12 +48,6 @@ class DriverError(Exception):
         super().__init__(message or code)
 
 
-@dataclass
-class Usage:
-    input_tokens: int = 0
-    output_tokens: int = 0
-
-
 def map_effort(driver, effort):
     if effort not in {"low", "medium", "high", "max"}:
         raise DriverError("invalid_selection")
@@ -68,74 +62,116 @@ def estimate_tokens(prompt_bytes, output_tokens=2048):
     return max(1, (prompt_bytes + 1) // 2), int(output_tokens)
 
 
-def _reserve(user_id, model, prompt_bytes, output_tokens=2048):
-    from django_core_micha.extraction.cost_guard import AICostLimitExceeded, estimate_cost_cents, reserve_user_budget
-    input_tokens, output_tokens = estimate_tokens(prompt_bytes, output_tokens)
-    try:
-        return reserve_user_budget(user_id=user_id,
-            cents=estimate_cost_cents(model=model, input_tokens=input_tokens, output_tokens=output_tokens))
-    except AICostLimitExceeded as exc:
-        raise DriverError("quota_exceeded") from exc
-
-
-def release_unstarted(reservation):
-    """Release a reservation for a provider call that was never started."""
-    from django_core_micha.extraction.cost_guard import release_reservation
-    release_reservation(reservation=reservation)
-
-
 def _definitively_unbilled(exc):
     status = getattr(exc, "status_code", None)
     return isinstance(status, int) and 400 <= status < 500 and status not in {408, 409, 429}
 
 
-async def charge_aborted(reservation, *, user, provider, model, input_tokens_estimate,
-                         output_tokens_estimate, reference, exc, source_id="", purpose="chat_aborted"):
-    """Settle the local budget reservation and mark unreported provider usage unresolved."""
-    from django_core_micha.extraction.cost_guard import settle_reservation
-    try:
-        settle_reservation(reservation=reservation, response=type("R", (), {"usage": Usage(
-            int(input_tokens_estimate), int(output_tokens_estimate))})(), model=model)
-    except Exception as settle_exc:
-        # The provider failure being handled must stay the one that escapes.
-        log.warning("Could not settle aborted AI call (%s)", type(settle_exc).__name__)
-    try:
-        from django.apps import apps
-        if not apps.is_installed("django_core_micha.billing"):
+USAGE_KEYS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")
+
+
+class RequestCounter:
+    """Counts the provider requests of one turn or completion, across tool-use rounds and driver re-runs."""
+
+    def __init__(self):
+        self.count = 0
+
+    def next(self):
+        self.count += 1
+        return self.count
+
+
+def pop_billing(kwargs):
+    """Take the accounting arguments out of a ``stream`` call: ``(reference, purpose, request counter)``."""
+    reference = str(kwargs.pop("billing_reference", "") or f"call:{uuid.uuid4()}")
+    purpose = str(kwargs.pop("billing_purpose", "") or "chat")
+    requests = kwargs.pop("billing_requests", None)
+    return reference, purpose, requests if requests is not None else RequestCounter()
+
+
+async def _off_loop(function, *args, **kwargs):
+    # Shielded: an accounting step that has begun completes even if the task is cancelled meanwhile.
+    return await asyncio.shield(sync_to_async(function)(*args, **kwargs))
+
+
+def _settle_now(call, usage):
+    from django_core_micha.ai_policy import ai_guard
+    from ..usage_estimate import estimated_usage
+    estimated = usage is None
+    if estimated:
+        usage = estimated_usage(call.model, input_tokens=call.max_input_tokens,
+                                max_output_tokens=call.max_output_tokens)
+    ai_guard.settle(call.reference, usage_estimated=estimated, **usage)
+
+
+class ModelCall:
+    """One guarded provider request: reserved before it is sent, then settled or released exactly once.
+
+    ``open_call`` reserves it. The driver sets ``sent`` right before the request leaves the process and settles
+    it with the usage the provider reported. ``abort`` is the one exit for every failure: it releases a request
+    that never reached the provider (or that the provider rejected without billing) and settles an estimate for
+    any other.
+    """
+
+    def __init__(self, user, model, reference, max_input_tokens, max_output_tokens):
+        self.user, self.model, self.reference = user, model, reference
+        self.max_input_tokens, self.max_output_tokens = max_input_tokens, max_output_tokens
+        self.sent = False
+        self.done = False
+
+    async def settle(self, usage=None, *, reported=True):
+        """Charge the reported usage; without a report the estimate is charged."""
+        if self.done:
             return
-        from django_core_micha.billing.services import record_ai_call
-        from asgiref.sync import sync_to_async
-        await asyncio.shield(sync_to_async(record_ai_call, thread_sensitive=True)(
-            user=user, provider=provider, model=model,
-            input_tokens=0, output_tokens=0, source_id=source_id,
-            usage_reported=False, purpose=purpose, reference=reference,
-        ))
-    except BaseException as record_exc:
-        # Keep the provider exception (including cancellation) as the one that escapes.
-        log.warning("Could not record aborted AI call (%s)", type(record_exc).__name__)
+        values = ({key: max(0, int(usage.get(key, 0) or 0)) for key in USAGE_KEYS}
+                  if usage is not None and reported else None)
+        try:
+            await _off_loop(_settle_now, self, values)
+        except Exception as exc:
+            log.error("AI call could not be settled (%s)", type(exc).__name__)
+            raise DriverError("accounting_unavailable") from exc
+        self.done = True
+
+    async def release(self, reason):
+        if self.done:
+            return
+        from django_core_micha.ai_policy import ai_guard
+        await _off_loop(ai_guard.release, self.reference, reason=reason)
+        self.done = True
+
+    async def abort(self, exc):
+        """Close the request after a failure; the failure being handled stays the one that escapes."""
+        if self.done:
+            return
+        try:
+            if self.sent and not _definitively_unbilled(exc):
+                await _off_loop(_settle_now, self, None)
+                self.done = True
+            else:
+                await self.release("provider_rejected" if self.sent else "not_sent")
+        except Exception as accounting_exc:
+            log.error("AI call could not be closed (%s)", type(accounting_exc).__name__)
 
 
-def _settle(reservation, model, usage):
-    from django_core_micha.extraction.cost_guard import settle_reservation
-    settle_reservation(reservation=reservation, response=type("R", (), {"usage": Usage(
-        int(getattr(usage, "input_tokens", 0) or 0), int(getattr(usage, "output_tokens", 0) or 0))})(), model=model)
-
-
-async def call_with_budget(*, user_id, model, prompt_bytes, operation):
-    """Reserve before every SDK call; settle only on a final response, release on failure."""
-    from django_core_micha.extraction.cost_guard import release_reservation
-    reservation = _reserve(user_id, model, prompt_bytes)
+async def open_call(user, model, *, reference, purpose, requests, max_input_tokens, max_output_tokens):
+    """Reserve the next request of ``reference``; a refusal reaches the user as ``DriverError(<code>)``."""
+    from django_core_micha.ai_policy import ai_guard
+    call = ModelCall(user, model, f"{reference}:{requests.next()}", max_input_tokens, max_output_tokens)
     try:
-        response = await operation()
-        usage = getattr(response, "usage", None)
-        if usage is None and hasattr(response, "get_final_message"):
-            response = await response.get_final_message()
-            usage = getattr(response, "usage", None)
-        _settle(reservation, model, usage)
-        return response
-    except BaseException:
-        release_reservation(reservation=reservation)
+        held = await _off_loop(ai_guard.reserve, user, reference=call.reference, purpose=purpose, model=model,
+                               max_input_tokens=max_input_tokens, max_output_tokens=max_output_tokens)
+        if getattr(held, "status", "reserved") != "reserved":
+            # The guard returns the row of a reference it already knows: a second provider call under it would go unbilled.
+            raise ValueError("ai_guard_reference_reused")
+    except ai_guard.AIUsageDenied as exc:
+        raise DriverError(exc.code) from None
+    except asyncio.CancelledError as exc:
+        await call.abort(exc)  # the reservation may have been made while the task was cancelled
         raise
+    except Exception as exc:
+        log.error("AI call could not be reserved (%s)", type(exc).__name__)
+        raise DriverError("accounting_unavailable") from exc
+    return call
 
 
 async def invoke_tool(tool, user, chat, arguments, trust_class, *, disclosure=None,

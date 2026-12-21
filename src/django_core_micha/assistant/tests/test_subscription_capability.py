@@ -8,9 +8,10 @@ from django.contrib.auth import get_user_model
 from django_core_micha.assistant.drivers.base import DriverError
 from django_core_micha.assistant.masking_modes import WorkloadMasking, masking_capability_report
 from django_core_micha.assistant.models import AssistantChat
-from django_core_micha.assistant.subscription_route import (SubscriptionEvidence, SubscriptionGuard,
-                                                            check_subscription_evidence)
-from django_core_micha.assistant.tests.subscription_support import Grant, cli_ready, declare
+from django_core_micha.assistant.subscription_route import REVISION, SubscriptionGuard, check_subscription_evidence
+from django_core_micha.assistant.tests.subscription_support import Switch, cli_ready, declare, store_state
+
+from .release_support import superuser
 
 pytestmark = pytest.mark.django_db
 API = ("openai_api", "anthropic_api")
@@ -113,23 +114,15 @@ def test_mcp_declarations_are_unchanged(settings):
     assert report("mcp", "claude_cli")["reason"] == "route_unsupported"
 
 
-# ---- trusted per-call evidence --------------------------------------------------------------------------------------
+# ---- per-call evidence: a fresh re-read of the account, the chat and the route rule ---------------------------------
 
 @pytest.fixture
 def actor(settings):
-    user = get_user_model().objects.create_user(username="operator-a", password="pw")
+    store_state(settings)  # the operator subscription switch is on
+    user = superuser("operator-a")
     other = get_user_model().objects.create_user(username="operator-b", password="pw")
     chat = AssistantChat.objects.create(owner=user)
-    return NS(user=user, other=other, chat=chat, grant=Grant(settings))
-
-
-def evidence(**changes):
-    def make(user, workload, chat):
-        values = dict(user_id=user.pk, workload=workload, revision="r1", operator=True,
-                      personal_workspace_owner_id=user.pk, chat_id=chat.pk if chat is not None else None)
-        values.update({key: value(user, chat) if callable(value) else value for key, value in changes.items()})
-        return SubscriptionEvidence(**values)
-    return make
+    return NS(user=user, other=other, chat=chat, switch=Switch(settings))
 
 
 def refuses(user, workload, chat=None):
@@ -137,30 +130,12 @@ def refuses(user, workload, chat=None):
         check_subscription_evidence(user, workload, chat)
 
 
-def test_valid_evidence_is_accepted_for_chat_and_completion(actor):
-    assert check_subscription_evidence(actor.user, "chat", actor.chat) == "r1"
-    assert check_subscription_evidence(actor.user, "completion") == "r1"
+def test_evidence_is_accepted_for_chat_and_completion(actor):
+    assert check_subscription_evidence(actor.user, "chat", actor.chat) == REVISION
+    assert check_subscription_evidence(actor.user, "completion") == REVISION
 
 
-@pytest.mark.parametrize("workload", ["chat", "completion"])
-@pytest.mark.parametrize("forged", [
-    {"user_id": lambda u, c: u.pk + 100}, {"operator": False}, {"personal_workspace_owner_id": 999999},
-    {"personal_workspace_owner_id": None}, {"workload": "mcp"}, {"revision": ""}, {"revision": 1},
-    {"revision": "x" * 129}])
-def test_forged_or_incomplete_evidence_is_refused(actor, workload, forged):
-    actor.grant.override = evidence(**forged)
-    refuses(actor.user, workload, actor.chat if workload == "chat" else None)
-
-
-def test_evidence_must_name_the_exact_chat_or_no_chat(actor):
-    actor.grant.override = evidence(chat_id="another-chat")
-    refuses(actor.user, "chat", actor.chat)
-    actor.grant.override = evidence(chat_id=lambda u, c: c.pk)
-    assert check_subscription_evidence(actor.user, "chat", actor.chat) == "r1"
-    # A completion has no chat object; evidence naming one is not evidence for it.
-    actor.grant.override = evidence(chat_id="a-chat")
-    refuses(actor.user, "completion")
-    actor.grant.override = None
+def test_a_chat_needs_its_object_and_a_completion_has_none(actor):
     refuses(actor.user, "chat", None)
     refuses(actor.user, "completion", actor.chat)
     refuses(actor.user, "unknown")
@@ -168,54 +143,37 @@ def test_evidence_must_name_the_exact_chat_or_no_chat(actor):
 
 def test_team_shared_and_foreign_chats_are_refused(actor, settings):
     foreign = AssistantChat.objects.create(owner=actor.other)
-    actor.grant.override = evidence(chat_id=lambda u, c: c.pk)
     refuses(actor.user, "chat", foreign)
     shared = AssistantChat.objects.create(owner=actor.user, scope="team-room")
     settings.DCM_ASSISTANT_SHARED_SCOPE = lambda scope: scope == "team-room"
     refuses(actor.user, "chat", shared)
     plain = AssistantChat.objects.create(owner=actor.user, scope="private-room")
-    assert check_subscription_evidence(actor.user, "chat", plain) == "r1"
+    assert check_subscription_evidence(actor.user, "chat", plain) == REVISION
 
 
-def test_revoked_missing_and_failing_hooks_refuse(actor, settings):
-    actor.grant.on = False
-    refuses(actor.user, "completion")
-    del settings.DCM_ASSISTANT_SUBSCRIPTION_EVIDENCE
-    refuses(actor.user, "completion")
-    settings.DCM_ASSISTANT_SUBSCRIPTION_EVIDENCE = lambda *_: (_ for _ in ()).throw(RuntimeError("synthetic"))
-    refuses(actor.user, "completion")
-    settings.DCM_ASSISTANT_SUBSCRIPTION_EVIDENCE = lambda user, workload, chat: {"user_id": user.pk}
-    refuses(actor.user, "completion")
-    settings.DCM_ASSISTANT_SUBSCRIPTION_EVIDENCE = "not.a.module.hook"
-    refuses(actor.user, "completion")
-
-
-def test_roles_flags_and_unauthenticated_callers_grant_nothing(actor, settings):
-    actor.user.is_superuser = actor.user.is_staff = True
-    actor.grant.on = False
-    refuses(actor.user, "completion")
+def test_staff_flag_and_unauthenticated_callers_grant_nothing(actor):
+    type(actor.other).objects.filter(pk=actor.other.pk).update(is_staff=True)
+    actor.other.refresh_from_db()
+    refuses(actor.other, "completion")
     refuses(None, "completion")
     refuses(NS(pk=None), "completion")
-    actor.grant.on = True
+    refuses(NS(pk=actor.user.pk, is_authenticated=False), "completion")
     type(actor.user).objects.filter(pk=actor.user.pk).update(is_active=False)
     refuses(actor.user, "completion")
-    refuses(NS(pk=actor.user.pk, is_authenticated=False), "completion")
 
 
 def test_a_caller_without_authentication_state_is_not_authenticated(actor):
-    # The hook would accept these; an object that merely carries the right attributes proves nothing.
+    # An object that merely carries the right attributes proves nothing.
     refuses(NS(pk=actor.user.pk), "completion")
     refuses(NS(pk=actor.user.pk, is_active=True), "completion")
     refuses(NS(pk=actor.user.pk, is_authenticated=True), "completion")
-    refuses(NS(pk=actor.user.pk, is_active=True, is_authenticated=True), "completion")
-    assert check_subscription_evidence(actor.user, "completion") == "r1"
+    refuses(NS(pk=actor.user.pk, is_active=True, is_authenticated=True, is_superuser=True), "completion")
+    assert check_subscription_evidence(actor.user, "completion") == REVISION
 
 
 def test_a_transfer_or_shared_scope_during_the_call_ends_the_grant(actor, settings):
-    actor.grant.override = evidence(chat_id=lambda u, c: c.pk)
     guard = SubscriptionGuard(actor.user, "chat", actor.chat, check_subscription_evidence(actor.user, "chat", actor.chat))
     assert async_to_sync(guard.ok)() is True
-    # The hook keeps answering with the same revision; only the stored chat changes.
     settings.DCM_ASSISTANT_SHARED_SCOPE = lambda scope: scope == "team-room"
     AssistantChat.objects.filter(pk=actor.chat.pk).update(scope="team-room")
     assert async_to_sync(guard.ok)() is False
@@ -225,22 +183,26 @@ def test_a_transfer_or_shared_scope_during_the_call_ends_the_grant(actor, settin
     assert async_to_sync(guard.ok)() is False
 
 
-def test_a_deactivation_during_the_call_ends_the_grant(actor):
-    guard = SubscriptionGuard(actor.user, "completion", None, check_subscription_evidence(actor.user, "completion"))
-    assert async_to_sync(guard.ok)() is True
-    type(actor.user).objects.filter(pk=actor.user.pk).update(is_active=False)  # the in-memory user is stale
-    assert actor.user.is_active is True
-    assert async_to_sync(guard.ok)() is False
-
-
-def test_guard_rejects_a_changed_revision_or_a_revocation(actor):
+@pytest.mark.parametrize("change", ["deactivated", "superuser_flag_lost", "switch_off"])
+def test_a_change_during_the_call_ends_the_grant(actor, change):
     guard = SubscriptionGuard(actor.user, "completion", None, check_subscription_evidence(actor.user, "completion"))
     async_to_sync(guard.recheck)()
     assert async_to_sync(guard.ok)() is True
-    actor.grant.revision = "r2"
+    if change == "deactivated":
+        type(actor.user).objects.filter(pk=actor.user.pk).update(is_active=False)
+    elif change == "superuser_flag_lost":
+        type(actor.user).objects.filter(pk=actor.user.pk).update(is_superuser=False)
+    else:
+        actor.switch.off()
+    assert actor.user.is_active is True and actor.user.is_superuser is True  # the in-memory user is stale
     with pytest.raises(DriverError, match="protected_content_unavailable"):
         async_to_sync(guard.recheck)()
     assert async_to_sync(guard.ok)() is False
-    actor.grant.revision = "r1"
-    actor.grant.on = False
+
+
+def test_the_guard_is_open_again_once_the_switch_is_back_on(actor):
+    guard = SubscriptionGuard(actor.user, "completion", None, check_subscription_evidence(actor.user, "completion"))
+    actor.switch.off()
     assert async_to_sync(guard.ok)() is False
+    actor.switch.on()
+    assert async_to_sync(guard.ok)() is True

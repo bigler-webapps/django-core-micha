@@ -1,24 +1,24 @@
 import pytest
+from asgiref.sync import async_to_sync
 from django.contrib.auth import get_user_model
 from django_core_micha.billing.services import record_ai_call
 from django_core_micha.billing.models import AICostRecord
 from django_core_micha.extraction.types import ExtractionRequest, ExtractionResult, TokenUsage
+from django_core_micha.assistant.tests.release_support import OPENAI_MODEL, release  # noqa: F401
 
 def user(): return get_user_model().objects.create_user(username="integrate",email="integrate@example.com")
 
-@pytest.mark.django_db(transaction=True)
-def test_completion_integration(monkeypatch):
+@pytest.mark.django_db
+def test_completion_integration(monkeypatch, release):
     from django_core_micha.assistant import completion
-    class Driver:
-        async def stream(self,**kwargs):
-            yield {"type":"usage","usage":{"input_tokens":2,"output_tokens":3}}
-    monkeypatch.setattr(completion,"entries",lambda:[{"driver":"openai_api","model":"gpt-4o-mini","efforts":["medium"]}])
-    monkeypatch.setattr(completion,"validate",lambda *a:None)
-    monkeypatch.setattr(completion,"resolve_credential",lambda *a:("key",None))
-    monkeypatch.setattr(completion,"_make_driver",lambda *a:Driver())
-    import asyncio
-    asyncio.run(completion.acomplete(user(),prompt="hi",driver="openai_api",model="gpt-4o-mini"))
-    assert AICostRecord.objects.filter(purpose="completion").count()==1
+    from django_core_micha.assistant.drivers.openai_api import OpenAIDriver
+    from django_core_micha.assistant.tests.test_turn_guard_bracketing import Client
+    release(models=[OPENAI_MODEL])
+    client = Client()
+    monkeypatch.setattr(completion, "_make_driver", lambda *_: OpenAIDriver(client))
+    async_to_sync(completion.acomplete)(user(), prompt="hi", model=OPENAI_MODEL)
+    assert len(client.requests) == 1
+    assert AICostRecord.objects.filter(purpose="completion").count() == 1
 
 @pytest.mark.django_db
 def test_extraction_integration(monkeypatch):

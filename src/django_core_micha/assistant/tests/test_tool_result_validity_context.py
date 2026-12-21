@@ -4,17 +4,20 @@ from types import SimpleNamespace as NS
 
 import pytest
 from asgiref.sync import async_to_sync
+from django.contrib.auth import get_user_model
 
 from django_core_micha.assistant import turns
 from django_core_micha.assistant.drivers import claude_cli
 from django_core_micha.assistant.hooks import ToolResult, ToolSpec
 from django_core_micha.assistant.models import AssistantTurn
 from django_core_micha.assistant.tests.test_cli_pre_init import _cli_proc, _run_turn
-from django_core_micha.assistant.tests.test_provider_execution import _patch_provider_execution_accounting
+from django_core_micha.assistant.tests.test_provider_execution import released  # noqa: F401
 from django_core_micha.assistant.tests.test_tool_result_validity_regressions import (
-    CLI_CATALOGUE, cli_chat, outputs, provider_with_two_continuations,
+    MODEL, cli_chat, outputs, provider_with_two_continuations, provider_user,
 )
 from django_core_micha.assistant.tool_validity import NOTICE
+
+from .release_support import CLAUDE_MODEL, release  # noqa: F401
 
 
 def configure_hook(settings, mode, chat, user, checks):
@@ -33,10 +36,9 @@ def configure_hook(settings, mode, chat, user, checks):
 
 @pytest.mark.parametrize('route', ['openai', 'anthropic'])
 @pytest.mark.parametrize('mode', ['context', 'missing'])
-def test_provider_continuation_context_and_missing_hook(monkeypatch, settings, route, mode):
-    _patch_provider_execution_accounting(monkeypatch, route + '_api')
+def test_provider_continuation_context_and_missing_hook(released, settings, route, mode):
     client, provider = provider_with_two_continuations(route)
-    chat, user = NS(pk=202), NS(pk=101)
+    chat, user = NS(pk=202), provider_user('context-user')
     checks = []
     configure_hook(settings, mode, chat, user, checks)
     results = iter([ToolResult('synthetic secret', [], 'ref'), ('public', [])])
@@ -44,7 +46,7 @@ def test_provider_continuation_context_and_missing_hook(monkeypatch, settings, r
 
     async def run():
         return [event async for event in provider.stream(
-            model='test', messages=[{'role': 'user', 'content': 'hello'}],
+            model=MODEL, messages=[{'role': 'user', 'content': 'hello'}],
             tools=[tool], user=user, chat=chat)]
     async_to_sync(run)()
     assert outputs(client.requests[1], route) == [NOTICE if mode == 'missing' else 'synthetic secret']
@@ -55,8 +57,8 @@ def test_provider_continuation_context_and_missing_hook(monkeypatch, settings, r
 
 @pytest.mark.django_db
 @pytest.mark.parametrize('mode', ['context_valid', 'context_revoked', 'missing'])
-def test_cli_resume_context_and_missing_hook(monkeypatch, tmp_path, settings, mode):
-    user, chat = cli_chat('resume-context')
+def test_cli_resume_context_and_missing_hook(monkeypatch, tmp_path, settings, release, mode):
+    user, chat = cli_chat(release, 'resume-context')
     chat.session_driver, chat.session_reference = 'claude_cli', 'old-session'
     chat.save()
     AssistantTurn.objects.create(chat=chat, sequence=1, user_text='earlier', assistant_text='answer',
@@ -72,7 +74,6 @@ def test_cli_resume_context_and_missing_hook(monkeypatch, tmp_path, settings, mo
             return [actual_chat == chat and actual_user == user and mode == 'context_valid' for _ in refs]
         settings.DCM_ASSISTANT_TOOL_RESULT_VALIDITY = check
     settings.DCM_ASSISTANT_CLI_ROOT = tmp_path
-    settings.DCM_ASSISTANT_CATALOGUE = CLI_CATALOGUE
 
     class Driver:
         async def stream(self, **kwargs):
@@ -86,10 +87,12 @@ def test_cli_resume_context_and_missing_hook(monkeypatch, tmp_path, settings, mo
         assert checks and all(call == (chat, user, ['ref']) for call in checks)
 
 
+@pytest.mark.django_db
 @pytest.mark.parametrize('mode', ['context_valid', 'context_revoked', 'missing'])
-def test_cli_bridge_context_and_missing_hook(monkeypatch, tmp_path, settings, mode):
+def test_cli_bridge_context_and_missing_hook(monkeypatch, tmp_path, settings, release, mode):
+    release(models=[CLAUDE_MODEL])
     monkeypatch.setattr(claude_cli.shutil, 'which', lambda _: 'claude')
-    chat, user = NS(pk='chat'), NS(pk=1)
+    chat, user = NS(pk='chat'), get_user_model().objects.create_user(username='bridge-context-user')
     checks, answers, references = [], [], []
     configure_hook(settings, mode, chat, user, checks)
     if mode.startswith('context'):
@@ -115,7 +118,7 @@ def test_cli_bridge_context_and_missing_hook(monkeypatch, tmp_path, settings, mo
 
     driver = claude_cli.ClaudeCliDriver(process_factory=factory, kill_tree=lambda _: None)
     async def run():
-        return [event async for event in driver.stream(prompt='p', tools=[tool], credential='token',
+        return [event async for event in driver.stream(prompt='p', model=CLAUDE_MODEL, tools=[tool], credential='token',
                 chat=chat, user=user, validity_references=references)]
     async_to_sync(run)()
     assert answers == [{'status': 'ok', 'content': 'synthetic secret' if mode == 'context_valid' else NOTICE}]

@@ -5,8 +5,8 @@ from types import SimpleNamespace as NS
 import pytest
 from asgiref.sync import async_to_sync
 from django.contrib.auth import get_user_model
-from django.test import override_settings
 
+from django_core_micha.ai_policy.models import AIGuardReservation
 from django_core_micha.assistant import turns
 from django_core_micha.assistant.disclosure import DisclosureSession, ProtectedPayload
 from django_core_micha.assistant.drivers import anthropic_api, base, openai_api
@@ -14,12 +14,14 @@ from django_core_micha.assistant.hooks import AfterTurnResult, ToolResult, ToolS
 from django_core_micha.assistant.models import AssistantChat, AssistantTurn
 from django_core_micha.assistant.tool_validity import NOTICE
 from django_core_micha.assistant.tests.test_cli_pre_init import _run_turn
-from django_core_micha.assistant.tests.test_provider_execution import (
-    _AnthropicStream, _patch_provider_execution_accounting,
-)
-from django_core_micha.assistant.tests.test_protected_provider_disclosure import (
+from django_core_micha.assistant.tests.test_provider_execution import _AnthropicStream, released  # noqa: F401
+from django_core_micha.assistant.tests.test_protected_provider_disclosure import (  # noqa: F401
     CapturingProvider, SYNTHETIC_ACCOUNT, SYNTHETIC_BIRTH_DATE, protected_setup,
 )
+
+from .release_support import CLAUDE_MODEL, OPENAI_MODEL, model_row, release, superuser  # noqa: F401
+
+MODEL = 'synthetic-model'  # the model the ``released`` fixture releases and prices
 
 
 @pytest.fixture
@@ -30,6 +32,10 @@ def no_validity_calls(settings):
         raise AssertionError('validity hook called without references')
     settings.DCM_ASSISTANT_TOOL_RESULT_VALIDITY = forbidden
     return calls
+
+
+def provider_user(username='provider-user'):
+    return get_user_model().objects.create_user(username=username)
 
 
 def provider_with_two_continuations(route):
@@ -73,15 +79,15 @@ def outputs(request, route):
 
 def run_provider(provider, handler):
     tool = ToolSpec('lookup', 'Lookup', '', {'type': 'object'}, handler)
+    user = provider_user()
     async def run():
-        return [event async for event in provider.stream(model='test', messages=[{'role': 'user', 'content': 'hello'}],
-                tools=[tool], user=NS(pk=1), chat=NS(pk=1))]
+        return [event async for event in provider.stream(model=MODEL, messages=[{'role': 'user', 'content': 'hello'}],
+                tools=[tool], user=user, chat=NS(pk=1))]
     return async_to_sync(run)()
 
 
 @pytest.mark.parametrize('route', ['openai', 'anthropic'])
-def test_unreferenced_results_survive_every_continuation(monkeypatch, no_validity_calls, route):
-    _patch_provider_execution_accounting(monkeypatch, route + '_api')
+def test_unreferenced_results_survive_every_continuation(released, no_validity_calls, route):
     client, provider = provider_with_two_continuations(route)
     results = iter(['first public result', 'second public result'])
     run_provider(provider, lambda *_: (next(results), []))
@@ -91,8 +97,7 @@ def test_unreferenced_results_survive_every_continuation(monkeypatch, no_validit
     assert no_validity_calls == []
 
 
-def test_mixed_referenced_and_plain_results_only_revokes_referenced(monkeypatch, settings):
-    _patch_provider_execution_accounting(monkeypatch, 'openai_api')
+def test_mixed_referenced_and_plain_results_only_revokes_referenced(released, settings):
     client, provider = provider_with_two_continuations('openai')
     results = iter([ToolResult('revoked synthetic', [], 'ref-1'), ('public synthetic', [])])
     checks = []
@@ -106,26 +111,23 @@ def test_mixed_referenced_and_plain_results_only_revokes_referenced(monkeypatch,
     assert checks == [['ref-1'], ['ref-1']]
 
 
-CLI_CATALOGUE = [{'driver': 'claude_cli', 'model': 'claude-test', 'name': 'CLI',
-                  'efforts': ['medium'], 'billing': 'subscription', 'default': True}]
-
-
-def cli_chat(username):
-    user = get_user_model().objects.create_user(username=username)
-    chat = AssistantChat.objects.create(owner=user, selected_driver='claude_cli', selected_model='claude-test',
-                                       selected_effort='medium')
+def cli_chat(release, username):
+    """A chat of a superuser on the subscription route (``claude_cli``), the route being open in the release."""
+    release(models=[CLAUDE_MODEL], operator_subscription=True)
+    user = superuser(username)
+    chat = AssistantChat.objects.create(owner=user, selected_driver='claude_cli', selected_model=CLAUDE_MODEL,
+                                       selected_effort='medium', session_source_id='subscription')
     return user, chat
 
 
 @pytest.mark.django_db
-def test_cli_stores_reference_without_tool_text(monkeypatch, settings):
-    user, chat = cli_chat('stored-tool-reference')
+def test_cli_stores_reference_without_tool_text(monkeypatch, settings, release):
+    user, chat = cli_chat(release, 'stored-tool-reference')
     tool = ToolSpec('lookup', 'Lookup', '', {}, lambda *_: ToolResult('synthetic secret text', [], 'ref-1'))
     class Driver:
         async def stream(self, **kwargs):
             await base.invoke_tool(tool, user, chat, {}, None, validity_references=kwargs['validity_references'])
             yield {'type': 'delta', 'text': 'done'}
-    settings.DCM_ASSISTANT_CATALOGUE = CLI_CATALOGUE
     settings.DCM_ASSISTANT_TOOL_RESULT_VALIDITY = lambda c, u, refs: [True for _ in refs]
     row = async_to_sync(_run_turn(turns, monkeypatch, Driver(), chat, user, []))()
     row.refresh_from_db()
@@ -136,8 +138,8 @@ def test_cli_stores_reference_without_tool_text(monkeypatch, settings):
 
 
 @pytest.mark.django_db
-def test_cli_resumes_without_references_or_hook(monkeypatch, tmp_path, settings, no_validity_calls):
-    user, chat = cli_chat('empty-tool-references')
+def test_cli_resumes_without_references_or_hook(monkeypatch, tmp_path, settings, release, no_validity_calls):
+    user, chat = cli_chat(release, 'empty-tool-references')
     chat.session_driver = 'claude_cli'
     chat.session_reference = 'old-session'
     chat.save()
@@ -152,7 +154,6 @@ def test_cli_resumes_without_references_or_hook(monkeypatch, tmp_path, settings,
             seen.append(kwargs)
             yield {'type': 'delta', 'text': 'done'}
     settings.DCM_ASSISTANT_CLI_ROOT = tmp_path
-    settings.DCM_ASSISTANT_CATALOGUE = CLI_CATALOGUE
     async_to_sync(_run_turn(turns, monkeypatch, Driver(), chat, user, []))()
     assert seen[0]['session_id'] == 'old-session'
     assert no_validity_calls == []
@@ -160,19 +161,19 @@ def test_cli_resumes_without_references_or_hook(monkeypatch, tmp_path, settings,
 
 @pytest.mark.parametrize('driver_type', [openai_api.OpenAIDriver, anthropic_api.AnthropicDriver])
 def test_protected_continuation_retains_masked_content(protected_setup, no_validity_calls, driver_type):
-    user, chat = NS(pk=101), NS(pk=202)
+    user, chat = provider_user('protected-continuation'), NS(pk=202)
     session = DisclosureSession(user, chat)
     prompt = ProtectedPayload('test-source', 'seed-release', 'seed-version', {'date': SYNTHETIC_BIRTH_DATE})
     tool = ToolSpec('lookup', 'Read records', '', {}, lambda *_: (
         ProtectedPayload('test-source', 'seed-release', 'seed-version',
                          {'bank_account_number': SYNTHETIC_ACCOUNT, 'amount': 25}), []))
     client = CapturingProvider()
+    route = 'openai' if driver_type is openai_api.OpenAIDriver else 'anthropic'
     async def run():
-        return [event async for event in driver_type(client).stream(model='test', user=user, chat=chat,
-                disclosure=session, messages=[{'role': 'user', 'content': prompt}], tools=[tool])]
+        return [event async for event in driver_type(client).stream(model=OPENAI_MODEL if route == 'openai' else CLAUDE_MODEL,
+                user=user, chat=chat, disclosure=session, messages=[{'role': 'user', 'content': prompt}], tools=[tool])]
     async_to_sync(run)()
     assert len(client.requests) == 2
-    route = 'openai' if driver_type is openai_api.OpenAIDriver else 'anthropic'
     first = client.requests[0]['input' if route == 'openai' else 'messages']
     assert json.loads(first[0]['content']) == {'date': '[MASKED]'}
     assert json.loads(outputs(client.requests[1], route)[0]) == {'bank_account_number': '[MASKED]', 'amount': 25}
@@ -182,11 +183,11 @@ def test_protected_continuation_retains_masked_content(protected_setup, no_valid
 
 
 @pytest.mark.django_db
-def test_structured_repair_preserves_provider_request(monkeypatch, settings, no_validity_calls):
+def test_structured_repair_preserves_provider_request(monkeypatch, settings, release, no_validity_calls):
+    release(models=[model_row('m', efforts=['low'], default_effort='low')])
     user = get_user_model().objects.create_user(username='repair-no-references')
     chat = AssistantChat.objects.create(owner=user, scope='s', selected_driver='openai_api', selected_model='m', selected_effort='low')
     settings.DCM_ASSISTANT_SCOPE_PERMISSION = lambda u, s: True
-    settings.DCM_ASSISTANT_CATALOGUE = [{'driver': 'openai_api', 'model': 'm', 'efforts': ['low'], 'billing': 'pay_per_use', 'default': True}]
     requests = []
     class Responses:
         async def create(self, **kwargs):
@@ -195,8 +196,6 @@ def test_structured_repair_preserves_provider_request(monkeypatch, settings, no_
                 yield NS(type='response.output_text.delta', delta='draft' if len(requests) == 1 else 'valid')
                 yield NS(type='response.completed', response=NS(usage=NS(input_tokens=2, output_tokens=1), output=[]))
             return events()
-    _patch_provider_execution_accounting(monkeypatch, 'openai_api')
-    monkeypatch.setattr(turns, 'resolve_credential', lambda *args: ('key', 'deployment'))
     monkeypatch.setattr(turns, 'build_system_prompt', lambda chat: 'system')
     monkeypatch.setattr(turns, 'tools_for_chat', lambda chat: [])
     monkeypatch.setattr(turns, '_make_driver', lambda *args: openai_api.OpenAIDriver(NS(responses=Responses())))
@@ -214,11 +213,13 @@ def test_structured_repair_preserves_provider_request(monkeypatch, settings, no_
     assert requests[1]['input'][-2:] == [{'role': 'assistant', 'content': 'draft'}, {'role': 'user', 'content': 'Return valid JSON'}]
     assert row.assistant_text == 'valid'
     assert no_validity_calls == []
+    # The turn and its repair are two provider requests, each settled under the turn's reference.
+    assert list(AIGuardReservation.objects.order_by('reference').values_list('reference', 'status')) == [
+        (f'chat-turn:{row.pk}:1', 'settled'), (f'chat-turn:{row.pk}:2', 'settled')]
 
 @pytest.mark.parametrize('route', ['openai', 'anthropic'])
 @pytest.mark.parametrize('raises', [False, True])
-def test_two_references_are_checked_in_order(monkeypatch, settings, route, raises):
-    _patch_provider_execution_accounting(monkeypatch, route + '_api')
+def test_two_references_are_checked_in_order(released, settings, route, raises):
     client, provider = provider_with_two_continuations(route)
     results = iter([ToolResult('first synthetic', [], 'ref-1'), ToolResult('second synthetic', [], 'ref-2')])
     checks = []
@@ -235,9 +236,9 @@ def test_two_references_are_checked_in_order(monkeypatch, settings, route, raise
 
 @pytest.mark.django_db
 @pytest.mark.parametrize('failure', [False, True])
-def test_revoked_running_session_is_cleared(monkeypatch, tmp_path, settings, failure):
+def test_revoked_running_session_is_cleared(monkeypatch, tmp_path, settings, release, failure):
     from django_core_micha.assistant.drivers.base import DriverError
-    user, chat = cli_chat('revoked-existing-session')
+    user, chat = cli_chat(release, 'revoked-existing-session')
     chat.session_driver, chat.session_reference = 'claude_cli', 'old-session'
     chat.save()
     project = tmp_path / str(chat.pk) / 'config' / 'projects' / 'project'
@@ -252,7 +253,6 @@ def test_revoked_running_session_is_cleared(monkeypatch, tmp_path, settings, fai
                 raise DriverError('provider_error')
             await __import__('asyncio').Event().wait()
     settings.DCM_ASSISTANT_CLI_ROOT = tmp_path
-    settings.DCM_ASSISTANT_CATALOGUE = CLI_CATALOGUE
     settings.DCM_ASSISTANT_LIMITS = {'access_recheck_seconds': 1}
     settings.DCM_ASSISTANT_TOOL_RESULT_VALIDITY = lambda c, u, refs: [False for _ in refs]
     with pytest.raises((turns.AccessLost, DriverError)):
@@ -262,11 +262,11 @@ def test_revoked_running_session_is_cleared(monkeypatch, tmp_path, settings, fai
     assert chat.session_reference == ''
 
 @pytest.mark.django_db
-def test_structured_repair_does_not_replay_referenced_tool_result(monkeypatch, settings):
+def test_structured_repair_does_not_replay_referenced_tool_result(monkeypatch, settings, release):
+    release(models=[model_row('m', efforts=['low'], default_effort='low')])
     user = get_user_model().objects.create_user(username='repair-with-reference')
     chat = AssistantChat.objects.create(owner=user, scope='s', selected_driver='openai_api', selected_model='m', selected_effort='low')
     settings.DCM_ASSISTANT_SCOPE_PERMISSION = lambda u, s: True
-    settings.DCM_ASSISTANT_CATALOGUE = [{'driver': 'openai_api', 'model': 'm', 'efforts': ['low'], 'billing': 'pay_per_use', 'default': True}]
     checks, requests = [], []
     def check(c, u, refs):
         checks.append(list(refs))
@@ -286,8 +286,6 @@ def test_structured_repair_does_not_replay_referenced_tool_result(monkeypatch, s
                     yield NS(type='response.output_text.delta', delta='draft' if n == 2 else 'valid')
                 yield NS(type='response.completed', response=NS(usage=NS(input_tokens=2, output_tokens=1), output=output))
             return events()
-    _patch_provider_execution_accounting(monkeypatch, 'openai_api')
-    monkeypatch.setattr(turns, 'resolve_credential', lambda *args: ('key', 'deployment'))
     monkeypatch.setattr(turns, 'build_system_prompt', lambda chat: 'system')
     tool = ToolSpec('lookup', 'Lookup', '', {'type': 'object'}, lambda *_: ToolResult('earlier synthetic result', [], 'repair-ref'))
     monkeypatch.setattr(turns, 'tools_for_chat', lambda chat: [tool])

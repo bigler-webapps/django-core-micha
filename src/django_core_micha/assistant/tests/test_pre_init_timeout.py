@@ -2,37 +2,36 @@ import asyncio
 
 import pytest
 from asgiref.sync import async_to_sync
-from django.contrib.auth import get_user_model
 from django.test import override_settings
 
 from django_core_micha.assistant.drivers.base import DriverError
 from django_core_micha.assistant.models import AssistantChat, AssistantTurn
 
+from .release_support import CLAUDE_MODEL, release, superuser  # noqa: F401
+
 pytestmark = pytest.mark.django_db
 
 
 @pytest.fixture(autouse=True)
-def catalogue_settings():
-    with override_settings(DCM_ASSISTANT_CATALOGUE=[{"driver": "claude_cli", "model": "claude-test", "name": "CLI",
-            "efforts": ["low", "medium", "high", "max"], "billing": "subscription", "default": True}]):
-        yield
+def _release(release):
+    # The subscription route (driver claude_cli) is open to a superuser while the state's switch is on.
+    release(models=[CLAUDE_MODEL], operator_subscription=True)
 
 
 @pytest.fixture
 def user():
-    return get_user_model().objects.create_user(username="timeout-user", password="secret")
+    return superuser("timeout-user")
 
 
 @pytest.fixture
 def chat(user):
-    return AssistantChat.objects.create(owner=user, selected_driver="claude_cli", selected_model="claude-test",
-        selected_effort="medium")
+    return AssistantChat.objects.create(owner=user, selected_driver="claude_cli", selected_model=CLAUDE_MODEL,
+        selected_effort="medium", session_source_id="subscription")
 
 
 def _run_turn(monkeypatch, driver, chat, user, frames):
     from django_core_micha.assistant import turns
 
-    monkeypatch.setattr(turns, "resolve_credential", lambda current_user, name: ("credential", "deployment"))
     monkeypatch.setattr(turns, "build_system_prompt", lambda current_chat: "system")
     monkeypatch.setattr(turns, "tools_for_chat", lambda chat: [])
     monkeypatch.setattr(turns, "_make_driver", lambda *args: driver)

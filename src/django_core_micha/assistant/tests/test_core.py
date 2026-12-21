@@ -6,27 +6,27 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from asgiref.sync import async_to_sync
 from django.contrib.auth import get_user_model
-from django.core.checks import Error
 from django.db import IntegrityError, transaction
 from django.test import override_settings
 from django.utils import timezone
 from rest_framework.test import APIRequestFactory, force_authenticate
 
-from django_core_micha.assistant.catalogue import catalogue_check, validate
+from django_core_micha.ai_policy.models import AIGuardReservation
+from django_core_micha.assistant import model_choice
 from django_core_micha.assistant.consumers import ChatConsumer
-from django_core_micha.assistant.credentials import resolve_credential
 from django_core_micha.assistant.drivers.base import DriverError
 from django_core_micha.assistant.drivers.claude_cli import ClaudeCliDriver, safe_environment
 from django_core_micha.assistant.models import AssistantChat, AssistantTurn
 from django_core_micha.assistant.turns import _finish, reconcile_interrupted
+from tests.ai_config_support import caps as group_caps
+
+from .release_support import CLAUDE_MODEL, CREDENTIALS, OPENAI_MODEL, model_row, release, superuser  # noqa: F401
 
 pytestmark = pytest.mark.django_db
 
 @pytest.fixture(autouse=True)
-def catalogue_settings():
-    with override_settings(DCM_ASSISTANT_CATALOGUE=[{"driver":"openai_api","model":"gpt-4o-mini","name":"Mini",
-        "efforts":["low","medium","high","max"],"billing":"subscription","default":True}],OPENAI_API_KEY="sk-test-provider-configured"):
-        yield
+def _release(release):
+    release(models=[OPENAI_MODEL, CLAUDE_MODEL])
 
 @pytest.fixture
 def user(): return get_user_model().objects.create_user(username="assistant-user", password="secret")
@@ -64,7 +64,6 @@ def test_history_rebuild_uses_database_after_driver_switch(chat):
     assert build_history(chat)==[{"role":"user","content":"question"},{"role":"assistant","content":"answer"}]
 
 def _run_turn_with_driver(turns, monkeypatch, driver, chat, user, frames):
-    monkeypatch.setattr(turns,"resolve_credential",lambda u,d:("credential","deployment"))
     monkeypatch.setattr(turns,"build_system_prompt",lambda c:"system")
     monkeypatch.setattr(turns, "tools_for_chat", lambda chat: [])
     monkeypatch.setattr(turns,"_make_driver",lambda *a:driver)
@@ -109,18 +108,26 @@ def test_concurrent_start_over_the_user_limit_is_rejected_after_commit(user):
     with override_settings(DCM_ASSISTANT_LIMITS={"max_turns_per_user":1}):
         assert _over_limit(a,user.pk) is False and _over_limit(b,user.pk) is True
 
-def test_catalogue_selection_effort_and_rate_table():
-    rows=[{"driver":"openai_api","model":"gpt-4o-mini","name":"Mini","efforts":["low"],"billing":"pay_per_use","default":True}]
-    with override_settings(DCM_ASSISTANT_CATALOGUE=rows,AI_MODEL_COST_TABLE_CENTS_PER_1K={}):
-        with pytest.raises(ValueError): validate("openai_api","other","low")
-        with pytest.raises(ValueError): validate("openai_api","gpt-4o-mini","high")
-        errors=catalogue_check(None)
-        assert errors and isinstance(errors[0],Error) and errors[0].id=="dcm_assistant.E001"
+def test_model_and_effort_selection_follow_the_release(user, release):
+    release(models=[model_row(OPENAI_MODEL, efforts=["low"], default_effort="low")])
+    with pytest.raises(ValueError, match="model_not_released"): model_choice.validate_selection(user, "other", "low")
+    with pytest.raises(ValueError, match="invalid_selection"): model_choice.validate_selection(user, OPENAI_MODEL, "high")
+    assert model_choice.validate_selection(user, OPENAI_MODEL, "low").effort == "low"
 
-def test_credential_resolution_deployment_billing(user):
-    with override_settings(OPENAI_API_KEY="sk-deploy",CLAUDE_CODE_OAUTH_TOKEN="oauth-deploy"):
-        assert resolve_credential(user,"openai_api")==("sk-deploy","deployment")
-        assert resolve_credential(user,"claude_cli")==("oauth-deploy","deployment")
+def test_credential_resolution_by_route(user, release, settings):
+    release(models=[OPENAI_MODEL, CLAUDE_MODEL], operator_subscription=True)
+    managed = model_choice.resolve(user, OPENAI_MODEL)
+    assert (managed.driver, managed.credential, managed.billing_source) == (
+        "openai_api", CREDENTIALS["OPENAI_API_KEY"], "managed")
+    operator = superuser()
+    subscription = model_choice.resolve(operator, CLAUDE_MODEL)
+    assert (subscription.driver, subscription.credential, subscription.billing_source) == (
+        "claude_cli", CREDENTIALS["CLAUDE_CODE_OAUTH_TOKEN"], "subscription")
+    settings.ANTHROPIC_API_KEY = ""  # the subscription route needs no API credential of the provider account
+    assert model_choice.resolve(operator, CLAUDE_MODEL).driver == "claude_cli"
+    with pytest.raises(ValueError, match="invalid_selection"): model_choice.resolve(user, CLAUDE_MODEL)
+    settings.CLAUDE_CODE_OAUTH_TOKEN = ""  # without a token the API route applies again, here without a key
+    with pytest.raises(ValueError, match="invalid_selection"): model_choice.resolve(operator, CLAUDE_MODEL)
 
 def test_tool_handler_receives_cloud_trust_and_turn_sources_are_stored(user, chat, monkeypatch):
     from django_core_micha.assistant import turns
@@ -131,7 +138,6 @@ def test_tool_handler_receives_cloud_trust_and_turn_sources_are_stored(user, cha
             yield {"type":"tool","phase":"end","name":"search","label":"Search","sources":[{"label":"Doc","reference":"ref-1"}]}
             yield {"type":"delta","text":"answer"}
             yield {"type":"usage","usage":{"input_tokens":2,"output_tokens":1}}
-    resolver=Mock(return_value=("credential","deployment")); monkeypatch.setattr(turns,"resolve_credential",resolver)
     monkeypatch.setattr(turns,"build_system_prompt",lambda c:"system")
     monkeypatch.setattr(turns, "tools_for_chat", lambda chat: [])
     monkeypatch.setattr(turns,"_make_driver",lambda *a:FakeDriver())
@@ -140,7 +146,7 @@ def test_tool_handler_receives_cloud_trust_and_turn_sources_are_stored(user, cha
     async def unused(): pass
     async def collect(frames,frame): frames.append(frame)
     result=async_to_sync(run)()
-    assert resolver.call_count==1 and result.billing_source=="deployment"
+    assert result.billing_source=="managed" and result.driver=="openai_api"
     assert frames[-1]["type"]=="turn" and frames[-1]["turn"]["sources"]==[{"label":"Doc","reference":"ref-1"}]
 
 def test_registered_tool_handler_gets_trust_class(user,chat):
@@ -167,39 +173,32 @@ def test_openai_stream_and_tool_round_trip_reserves_each_call(monkeypatch, user)
                     yield NS(type="response.output_text.delta",delta="hello")
                     yield NS(type="response.completed",response=NS(usage=NS(input_tokens=4,output_tokens=2),output=[]))
             return stream()
-    accounting=[]
-    monkeypatch.setattr(openai_api,"_reserve",lambda *a:accounting.append("reserve") or object())
-    monkeypatch.setattr(openai_api,"settle_reservation",lambda **kw:accounting.append("settle"))
-    monkeypatch.setattr(openai_api,"release_reservation",lambda **kw:None)
     driver=openai_api.OpenAIDriver(NS(responses=Responses()))
-    async def run(): return [e async for e in driver.stream(model="gpt-4o-mini",messages=[],tools=[tool],user=user,chat=None)]
+    async def run(): return [e async for e in driver.stream(model=OPENAI_MODEL,messages=[],tools=[tool],user=user,chat=None,
+        billing_reference="turn-x")]
     events=async_to_sync(run)()
     assert trust==["cloud"]
     assert any(r.get("type")=="function_call_output" and r["output"]=="found:a" for r in calls[1]["input"])
     assert len(calls)==2 and any(e.get("text")=="hello" for e in events)
     assert any(e.get("phase")=="end" and e["sources"][0]["reference"]=="x" for e in events)
-    assert accounting==["reserve","settle","reserve","settle"]
+    assert list(AIGuardReservation.objects.order_by("reference").values_list("reference","status"))==[
+        ("turn-x:1","settled"),("turn-x:2","settled")]
 
-def test_openai_cost_limit_blocks_before_provider_call(monkeypatch):
+def test_openai_monthly_cap_blocks_before_provider_call(user, release):
     from django_core_micha.assistant.drivers.openai_api import OpenAIDriver
-    from django_core_micha.assistant.drivers import base
-    from django_core_micha.assistant.drivers import openai_api
-    monkeypatch.setattr(openai_api,"_reserve",Mock(side_effect=DriverError("quota_exceeded")))
+    release(caps=group_caps(0,0,0))
     client=NS(responses=NS(create=AsyncMock()))
-    async def run(): return [e async for e in OpenAIDriver(client).stream(model="m",messages=[])]
-    with pytest.raises(DriverError,match="quota_exceeded"): async_to_sync(run)()
+    async def run(): return [e async for e in OpenAIDriver(client).stream(model=OPENAI_MODEL,messages=[],user=user)]
+    with pytest.raises(DriverError,match="monthly_cap_reached"): async_to_sync(run)()
     client.responses.create.assert_not_called()
+    assert not AIGuardReservation.objects.exists()
 
-def test_anthropic_native_tool_round_trip_and_cost_per_provider_call(monkeypatch,user):
-    from django_core_micha.assistant.drivers import base, anthropic_api
-    from django_core_micha.extraction import cost_guard
+def test_anthropic_native_tool_round_trip_and_cost_per_provider_call(release,user):
+    from django_core_micha.assistant.drivers import anthropic_api
+    release(models=[CLAUDE_MODEL])
     trust=[]
     tool=NS(name="lookup",description="lookup",input_schema={},label="Lookup",
         handler=lambda u,c,a,t:(trust.append(t) or "answer",[{"label":"Source","reference":"s"}]))
-    count=[]
-    monkeypatch.setattr(base,"_reserve",lambda *a:count.append("reserve") or object())
-    monkeypatch.setattr(cost_guard,"settle_reservation",lambda **k:count.append("settle"))
-    monkeypatch.setattr(cost_guard,"release_reservation",lambda **k:None)
     class Stream:
         @property
         def text_stream(self):
@@ -214,16 +213,16 @@ def test_anthropic_native_tool_round_trip_and_cost_per_provider_call(monkeypatch
     calls=[]
     def create(**kwargs): calls.append(kwargs); return Stream(len(calls)==1)
     client=NS(messages=NS(stream=create))
-    async def run(): return [e async for e in anthropic_api.AnthropicDriver(client).stream(model="claude-sonnet-5",messages=[],tools=[tool],user=user)]
+    async def run(): return [e async for e in anthropic_api.AnthropicDriver(client).stream(model=CLAUDE_MODEL,messages=[],tools=[tool],user=user)]
     events=async_to_sync(run)()
     assert trust==["cloud"]
     assert any(isinstance(r["content"],list) and r["content"][0].get("type")=="tool_result" and r["content"][0]["content"]=="answer"
         for r in calls[1]["messages"])
-    assert len(calls)==2 and count==["reserve","settle","reserve","settle"]
+    assert len(calls)==2 and list(AIGuardReservation.objects.values_list("status",flat=True))==["settled","settled"]
     assert [e["text"] for e in events if e.get("type")=="delta"]==["final answer"]
     assert any(e.get("type")=="tool" and e.get("phase")=="end" for e in events)
 
-def test_cli_environment_and_stdin_prompt_and_init_fail_closed(monkeypatch,tmp_path):
+def test_cli_environment_and_stdin_prompt_and_init_fail_closed(monkeypatch,tmp_path,user):
     import django_core_micha.assistant.drivers.claude_cli as cli
     monkeypatch.setattr(cli.shutil,"which",lambda name:"claude")
     monkeypatch.setenv("ANTHROPIC_API_KEY","must-not-pass"); monkeypatch.setenv("UNRELATED_SECRET","no")
@@ -251,12 +250,13 @@ def test_cli_environment_and_stdin_prompt_and_init_fail_closed(monkeypatch,tmp_p
         return proc
     driver=ClaudeCliDriver(process_factory=factory,kill_tree=lambda p:killed.append(p))
     chat=NS(pk="chat-test")
-    async def run(): return [e async for e in driver.stream(prompt="stdin-secret",tools=[],credential="oauth",effort="low",chat=chat)]
+    async def run(): return [e async for e in driver.stream(prompt="stdin-secret",tools=[],credential="oauth",effort="low",chat=chat,
+        model=CLAUDE_MODEL,user=user)]
     with override_settings(DCM_ASSISTANT_CLI_ROOT=tmp_path):
         with pytest.raises(DriverError) as error: async_to_sync(run)()
     assert error.value.code=="security_violation" and proc.stdin.value==b"stdin-secret" and killed
 
-def test_cli_quota_detection(monkeypatch,tmp_path):
+def test_cli_quota_detection(monkeypatch,tmp_path,user):
     import django_core_micha.assistant.drivers.claude_cli as cli
     monkeypatch.setattr(cli.shutil,"which",lambda name:"claude")
     class Input:
@@ -274,12 +274,12 @@ def test_cli_quota_detection(monkeypatch,tmp_path):
     proc=Proc(); killed=[]
     async def factory(*a,**k): return proc
     driver=ClaudeCliDriver(process_factory=factory,kill_tree=lambda p:killed.append(p))
-    async def run(): return [e async for e in driver.stream(prompt="p",model="m",tools=[],credential="x",chat=NS(pk="quota"))]
+    async def run(): return [e async for e in driver.stream(prompt="p",model=CLAUDE_MODEL,tools=[],credential="x",chat=NS(pk="quota"),user=user)]
     with override_settings(DCM_ASSISTANT_CLI_ROOT=tmp_path):
         with pytest.raises(DriverError) as exc: async_to_sync(run)()
     assert exc.value.code=="quota_exceeded" and killed
 
-def test_cli_timeout_kills_process_tree(monkeypatch,tmp_path):
+def test_cli_timeout_kills_process_tree(monkeypatch,tmp_path,user):
     import django_core_micha.assistant.drivers.claude_cli as cli
     monkeypatch.setattr(cli.shutil,"which",lambda name:"claude")
     class Input:
@@ -296,7 +296,7 @@ def test_cli_timeout_kills_process_tree(monkeypatch,tmp_path):
     proc=Proc(); killed=[]
     async def factory(*a,**k): return proc
     driver=ClaudeCliDriver(process_factory=factory,kill_tree=lambda p:killed.append(p))
-    async def run(): return [e async for e in driver.stream(prompt="p",model="m",tools=[],credential="x",chat=NS(pk="timeout"))]
+    async def run(): return [e async for e in driver.stream(prompt="p",model=CLAUDE_MODEL,tools=[],credential="x",chat=NS(pk="timeout"),user=user)]
     with override_settings(DCM_ASSISTANT_CLI_ROOT=tmp_path,DCM_ASSISTANT_LIMITS={"provider_timeout":1}):
         with pytest.raises(DriverError) as exc: async_to_sync(run)()
     assert exc.value.code=="timeout" and killed
@@ -355,7 +355,7 @@ def _cli_proc(rows, stdout_hook=None):
         async def wait(self): self.returncode=0; return 0
     return Proc()
 
-def test_cli_reads_assistant_text_from_message_content_and_reports_session(monkeypatch,tmp_path):
+def test_cli_reads_assistant_text_from_message_content_and_reports_session(monkeypatch,tmp_path,user):
     import django_core_micha.assistant.drivers.claude_cli as cli
     monkeypatch.setattr(cli.shutil,"which",lambda name:"claude")
     proc=_cli_proc([b'{"type":"system","subtype":"init","tools":[],"mcp_servers":[]}\n',
@@ -363,12 +363,12 @@ def test_cli_reads_assistant_text_from_message_content_and_reports_session(monke
         b'{"type":"result","usage":{"input_tokens":3,"output_tokens":2}}\n'])
     async def factory(*a,**k): return proc
     driver=ClaudeCliDriver(process_factory=factory,kill_tree=lambda p:None)
-    async def run(): return [e async for e in driver.stream(prompt="p",model="m",tools=[],credential="x",chat=NS(pk="msg"))]
+    async def run(): return [e async for e in driver.stream(prompt="p",model=CLAUDE_MODEL,tools=[],credential="x",chat=NS(pk="msg"),user=user)]
     with override_settings(DCM_ASSISTANT_CLI_ROOT=tmp_path): events=async_to_sync(run)()
     assert [e["text"] for e in events if e["type"]=="delta"]==["hello"]
     assert any(e["type"]=="usage" and e["usage"]["output_tokens"]==2 for e in events) and events[-1]["type"]=="session"
 
-def test_cli_duplicate_tool_in_init_event_is_a_security_violation_and_bridge_secret_stays_private(monkeypatch,tmp_path):
+def test_cli_duplicate_tool_in_init_event_is_a_security_violation_and_bridge_secret_stays_private(monkeypatch,tmp_path,user):
     import django_core_micha.assistant.drivers.claude_cli as cli
     monkeypatch.setattr(cli.shutil,"which",lambda name:"claude")
     tool=NS(name="lookup",description="d",input_schema={"type":"object"},label="Lookup",handler=lambda *a:("x",[]))
@@ -377,7 +377,7 @@ def test_cli_duplicate_tool_in_init_event_is_a_security_violation_and_bridge_sec
     captured={}
     async def factory(*args,**kwargs): captured["args"]=args; captured["env"]=kwargs["env"]; return proc
     driver=ClaudeCliDriver(process_factory=factory,kill_tree=lambda p:None)
-    async def run(): return [e async for e in driver.stream(prompt="p",model="m",tools=[tool],credential="x",chat=NS(pk="dup"))]
+    async def run(): return [e async for e in driver.stream(prompt="p",model=CLAUDE_MODEL,tools=[tool],credential="x",chat=NS(pk="dup"),user=user)]
     with override_settings(DCM_ASSISTANT_CLI_ROOT=tmp_path):
         with pytest.raises(DriverError) as exc: async_to_sync(run)()
     assert exc.value.code=="security_violation"
@@ -423,14 +423,14 @@ def test_oversized_tool_result_is_refused_before_it_reaches_a_provider(user,chat
         with pytest.raises(DriverError) as exc: async_to_sync(invoke_tool)(tool,user,chat,{},"cloud")
     assert exc.value.code=="prompt_too_long"
 
-def test_cli_non_dict_server_entry_is_a_security_violation(monkeypatch,tmp_path):
+def test_cli_non_dict_server_entry_is_a_security_violation(monkeypatch,tmp_path,user):
     import django_core_micha.assistant.drivers.claude_cli as cli
     monkeypatch.setattr(cli.shutil,"which",lambda name:"claude")
     tool=NS(name="lookup",description="d",input_schema={"type":"object"},label="Lookup",handler=lambda *a:("x",[]))
     proc=_cli_proc([b'{"type":"system","subtype":"init","tools":["mcp__dcm_tools__lookup"],"mcp_servers":[null]}\n'])
     async def factory(*a,**k): return proc
     driver=ClaudeCliDriver(process_factory=factory,kill_tree=lambda p:None)
-    async def run(): return [e async for e in driver.stream(prompt="p",model="m",tools=[tool],credential="x",chat=NS(pk="nd"))]
+    async def run(): return [e async for e in driver.stream(prompt="p",model=CLAUDE_MODEL,tools=[tool],credential="x",chat=NS(pk="nd"),user=user)]
     with override_settings(DCM_ASSISTANT_CLI_ROOT=tmp_path):
         with pytest.raises(DriverError) as exc: async_to_sync(run)()
     assert exc.value.code=="security_violation"
@@ -443,14 +443,16 @@ def test_published_ucm_wire_shapes(user,chat):
     request=factory.get("/"); force_authenticate(request,user=user)
     data=CatalogueView.as_view()(request).data
     entry=data["entries"][0]
-    assert entry["id"]=="openai_api:gpt-4o-mini" and entry["label"]=="Mini" and data["default"]=={"entry":entry["id"],"effort":"low"}
+    assert entry=={"id":OPENAI_MODEL,"model":OPENAI_MODEL,"family":"openai","provider":"openai","tier":"standard",
+        "efforts":["low","medium","high","max"],"default_effort":"medium","default":True,"route":"api"}
+    assert data["default"]=={"model":OPENAI_MODEL,"effort":"medium"}
     request=factory.get("/"); force_authenticate(request,user=user)
-    state=AvailabilityView.as_view()(request).data; assert state["status"] in {"available","not_configured"} and "providers" in state
-    request=factory.patch("/",{"selection":{"entry":entry["id"],"effort":"high"}},format="json"); force_authenticate(request,user=user)
+    assert AvailabilityView.as_view()(request).data=={"status":"available","reason":None}
+    request=factory.patch("/",{"model":OPENAI_MODEL,"effort":"high"},format="json"); force_authenticate(request,user=user)
     body=ChatDetailView.as_view()(request,chat_id=chat.pk).data
-    assert body["selection"]=={"entry":entry["id"],"effort":"high"} and body["effort"]=="high"
-    request=factory.patch("/",{"selection":{"entry":"nope:none","effort":"high"}},format="json"); force_authenticate(request,user=user)
-    assert ChatDetailView.as_view()(request,chat_id=chat.pk).data["code"]=="invalid_selection"
+    assert body["model"]==OPENAI_MODEL and body["effort"]=="high" and "selection" not in body
+    request=factory.patch("/",{"model":"nope","effort":"high"},format="json"); force_authenticate(request,user=user)
+    assert ChatDetailView.as_view()(request,chat_id=chat.pk).data["code"]=="model_not_released"
     AssistantTurn.objects.create(chat=chat,sequence=1,user_text="q",assistant_text="a",state="completed")
     request=factory.get("/"); force_authenticate(request,user=user)
     page=TurnsView.as_view()(request,chat_id=chat.pk).data
