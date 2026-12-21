@@ -1,0 +1,100 @@
+# DCM-BILL-28 — Purchase state instead of the delivery protocol, three product kinds, in-app cancellation, one-time trial
+
+WO-Format: 2
+
+# A. Envelope — authored by the Expertenchat
+
+## Goal & expected outcome
+- Ziel: the central BCO payment path in the core reads each purchase's current state instead of an ordered event protocol. It knows only monthly subscriptions, token packages and a free trial. Cancellation happens inside the app.
+- Expected outcome:
+  - **Purchase state.** The app learns about purchases with `GET /v1/purchases/?changed_since=<timestamp>` (contract below). It applies each state idempotently. There are no sequences, gap queue, acknowledgements or rejected deliveries.
+  - **Personal products.** A `personal_monthly` purchase grants its tokens once per paid period and the personal plan features while active. A `token_package` grants its tokens once. A refund ends access and removes the remaining tokens of that purchase.
+  - **Cancellation.** It is a button in the app. The app calls `POST /v1/purchases/<id>/cancel`, which cancels at the end of the period, and `POST /v1/purchases/<id>/resume` while the period runs. The user never leaves the app.
+  - **Trial.** It is free, needs no payment details and makes no BCO call. It is a catalogue entry of kind `trial` with `duration_days` and `tokens`. It can be activated at most once per account and app; that record survives the trial's end. While active, it gives the same plan features as `personal_monthly`.
+  - **Catalogue source.** The catalogue comes from the `catalogue` field of the app configuration state (DCM-BILL-27). Entries of other kinds are ignored.
+- Existing capabilities: `billing/central_payments.py` (`CentralPaymentClient`, billing identity transport, `create_checkout`), `billing/effective.py` (`resolve_effective_billing`), token grants and debits in `billing/services.py`, trial debit precedence in `billing/services.py:95`.
+
+## Scope + non-goals
+- In scope:
+  - the central path in `billing/`: purchase sync command and service, checkout start for the three paid kinds, cancel and resume, trial activation and its once-per-account record, refund handling, and grant idempotency per purchase and period start;
+  - removal in place of the central delivery and withdrawal machinery. No app has the central path configured (only maana's local test settings name it), so these go now:
+    - pull and acknowledge loop, sequences, gap queue and rejection;
+    - central withdrawal and resubmission, central declaration withdrawal;
+    - central object checkout.
+- Purchase contract (identical in BCO-BILL-6):
+  - **List.** `GET /v1/purchases/?changed_since=<ISO timestamp>` returns `{purchases: [...], server_time}` for the authenticated billing identity's app.
+  - **Purchase fields:** `id`, `account_ref`, `product_id`, `kind` (`personal_monthly` | `team_monthly` | `token_package`), `status` (`pending` | `active` | `cancel_scheduled` | `ended` | `refunded`), `period_start`, `period_end`, `tokens_per_period` and `updated_at`.
+  - **Polling.** The app polls with the previous `server_time` minus a fixed overlap. Re-applying a state changes nothing.
+  - **Cancel and resume.** `POST /v1/purchases/<id>/cancel` and `/resume` return the new purchase state. A refused request returns `409` with a code.
+  - **Checkout.** `POST /v1/checkouts` stays, with `product_id` and `account_ref`.
+  - Catalogue entry fields: `{id, kind, name, price_chf, tokens, duration_days (trial), max_members (team_monthly)}`.
+- Explicit non-goals / do-not-touch:
+  - `team_monthly` handling, team pool and invitations (DCM-BILL-29); here `team_monthly` purchases are stored but grant nothing;
+  - the legacy direct-Stripe path (`stripe_service.py`, webhook, reconcile, schedules, `billing.yaml`), annual plans, installments, team packages, object subscriptions, operator free access, legacy declarations and withdrawal. These stay untouched until the joint major removes them;
+  - every UI (UCM WO with prototype);
+  - refunds themselves, which Stripe/Link decides; the app only reacts to `refunded`;
+  - carried rows e944534b and 43ff4085 (legacy path, major).
+- Carried: 8eacee8b (DCM-BILL-19), 69aac76b (DCM-BILL-19), 20209a3c (DCM-BILL-19), a74d5f8a (DCM-BILL-19), ed5af3f1 (DCM-BILL-19), 3ad6494f (DCM-BILL-19), b649ba0e (DCM-BILL-19), 766b588f (DCM-BILL-19), 80d9b45f (DCM-SEC-11), 14426464 (DCM-SEC-11), 43238470 (DCM-SEC-11), 88f1ca28 (DCM-SEC-11), b689fc63 (DCM-SEC-11)
+
+## Tier · precondition / gate
+- Tier: 3 (money/billing, public core behaviour).
+- Effort: 7/10.
+- Precondition: DCM-BILL-27 has landed on `main` (the configuration state carries the catalogue). BCO-BILL-6 is needed on staging only for the staging check.
+
+## Risks
+- **Tokens granted twice or never.** A period or refund applied twice must not change the result. Idempotency per purchase and period start is the guard.
+- **Overlap gaps.** A purchase changed during a poll window can be missed if the overlap is too small. The fixed overlap and idempotent re-application cover it.
+- **Trial abuse.** A second account gets a second trial. The operator accepts this risk.
+
+## Required evidence
+- Purchase sync: `active` grants once per period; a re-poll does not grant again; the next `period_start` grants again; `token_package` grants once; `refunded` removes the remaining tokens of that purchase and ends access; `cancel_scheduled` keeps access until `period_end`; `ended` ends access. Tested with a fake transport.
+- Cancel and resume reach the transport, store the returned state, and pass a `409` code through.
+- Trial: activation grants tokens and plan features for `duration_days`; a second activation on the same account is refused, also after expiry; no BCO call happens.
+- The catalogue ignores unknown kinds.
+- The removed central modules leave no import left in the core (import test or check); the legacy path suite stays green.
+
+---
+
+# B. Implementation map — written by the Expertenchat — ADDRESSED TO THE IMPLEMENTER
+
+## B. Implementation map
+
+- Central client: `src/django_core_micha/billing/central_payments.py:98` (checkout), `:110` (cancel), `:113` (withdraw), `:116` (pull), `:119` (acknowledge), refusal codes `:17`, `:79`
+- Delivery machinery replaced: `src/django_core_micha/billing/central_sync.py:12`, `:39`, `src/django_core_micha/billing/payment_delivery.py:281`, `:287`, `:340`, `:376`, `src/django_core_micha/billing/payment_delivery_refunds.py`
+- Central withdrawal and object checkout replaced: `src/django_core_micha/billing/central_withdrawal.py:29`, `:40`, `:72`, `:87`, `:115`, `src/django_core_micha/billing/central_object_checkout.py:17`, `src/django_core_micha/billing/central_object_delivery.py`
+- Views: `src/django_core_micha/billing/views.py:76` (trial grant), `:564` (contract_cancel), `:603` (contract_withdraw)
+- Entitlement and plan features: `src/django_core_micha/billing/effective.py:121`, catalogue handling `src/django_core_micha/billing/offer_catalogue.py`
+- Token grants and debit order: `src/django_core_micha/billing/services.py:95`
+- Configuration state from DCM-BILL-27 (the stored `catalogue` field).
+- Environment: PostgreSQL in CI; BCO is reached only through the transport (fake in tests); no Stripe call from the core on this path.
+
+---
+
+# C. Orchestrator only — NOT ADDRESSED TO THE IMPLEMENTER
+
+> **If you are the implementer reading this work order as your own specification: STOP at this line.
+> Everything below describes what the Orchestrator does AFTER you finish. You do none of it — no
+> reviewers, no verification run, no register edit, no commit.** You ARE the implementation
+> instance described below; do NOT launch or dispatch another implementer.
+
+## Execution directive
+
+Use the configured `implementation` entry and the dispatch procedure in `orchestrate-codex/references/phase-dispatch.md`; fallback follows its "Implementation fallback" section. Dispatch only through `run-worker.py --wo DCM-BILL-28 --repo django-core-micha`. Check the precondition (DCM-BILL-27 on `main`) first.
+
+Launch evidence: <fill per the shared adapter>.
+
+## Review routing
+
+Tier 3: general lenses and `sec_review`, concurrently. No frontend.
+
+## Verification
+
+`tests.py --wo DCM-BILL-28 --select` once after the last fix; acceptance through `acceptance.py`.
+
+## Register + commit
+
+Register through `wo.py`; minor version bump.
+
+## Gate record
+
+## Completion

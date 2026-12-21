@@ -1,0 +1,105 @@
+# DCM-BILL-29 — Team billing: one payer, e-mail invitations, team pool in team projects
+
+WO-Format: 2
+
+# A. Envelope — authored by the Expertenchat
+
+## Goal & expected outcome
+- Ziel: one team member pays a `team_monthly` subscription, invites members by e-mail and binds projects to the team. AI use inside those projects is charged to the team pool.
+- Expected outcome:
+  - **Team creation.** A `team_monthly` purchase (purchase state from DCM-BILL-28) makes its buyer the team's payer. All billing for the team runs through the payer.
+  - **Pool.** The team pool receives the purchase's tokens once per paid period. On `ended` or `refunded` the pool's remaining tokens are removed and the team stops paying.
+  - **Invitations.**
+    - The payer invites by typing an e-mail address. There is no lookup or autocomplete of existing users.
+    - The person with an account under that verified e-mail accepts or declines it in the app. The payer can withdraw a pending invitation and remove a member.
+    - Members plus pending invitations never exceed the catalogue's `max_members`. The payer counts as a member.
+  - **Project binding.** The payer binds a project to the team, or unbinds it, in one step. There is no request/confirm round and no binding revision.
+  - **Which tokens pay.**
+    - A member working in a bound project pays from the team pool: `ai_guard.reserve(..., team=...)`.
+    - In any other project the member pays with their own tokens.
+    - A non-member in a bound project pays with their own tokens.
+  - **Limits.** The only per-person limit is the member's group cap from DCM-BILL-27. Per-member ceilings are gone.
+  - **Free groups.** `privileged` and `operator` members never draw from the pool (they pay no tokens anywhere).
+- Existing capabilities: `billing/models.py` (`TeamSeat`, `TeamBinding`), `billing/seat_invitations.py` (invite, withdraw, accept, decline), `billing/team_billing.py` (`reserve_team_cost`, `original_payer`), `billing/team_contracts.py` (`may_manage`).
+
+## Scope + non-goals
+- In scope: the core's team model and services for `team_monthly`: payer, membership, invitation by e-mail, project binding without revision and ceilings, pool grants and removal from purchase state, the answer to "which team pays for this user in this project", and the `team=` route of `ai_guard`.
+- Decided:
+  - the project identity is an opaque app-supplied reference;
+  - the app decides what a project is;
+  - the core stores only which project references are bound to which team.
+- Explicit non-goals / do-not-touch:
+  - team packages and the old binding request/confirm and revision flow, which stay until the joint major removes them;
+  - the app's own project UI and maana's candidate lookup endpoint (maana adoption WO);
+  - every UI (UCM WO with prototype);
+  - new mail infrastructure (an existing invitation notification is kept as it is).
+- Carried: none
+
+## Tier · precondition / gate
+- Tier: 3 (money/billing; who may spend a team's pool is an authorization decision).
+- Effort: 6/10.
+- Precondition: DCM-BILL-28 has landed on `main`.
+- Sensitive surface approved with Gate #1: only the payer manages invitations, members and bindings; only accepted members draw from the pool.
+
+## Risks
+- **Pool drained by outsiders.** A non-member draws from the pool through a bound project. The membership check in the "which team pays" answer is the guard.
+- **Lost invitation.** An e-mail without a matching verified account leaves the invitation pending; it does not fail.
+
+## Required evidence
+- Pool: a `team_monthly` purchase creates the team with its payer; each period grants the pool once; `refunded` and `ended` remove the remainder.
+- Invitations:
+  - invite by e-mail;
+  - accept and decline only by the account with that verified e-mail;
+  - withdraw and remove only by the payer (others 403);
+  - `max_members` is enforced, counting pending invitations.
+- Paying source:
+  - member in a bound project: pool;
+  - member elsewhere: own tokens;
+  - non-member in a bound project: own tokens;
+  - `privileged` member: no tokens and no pool use.
+- Binding and unbinding take one call by the payer; anyone else gets 403.
+
+---
+
+# B. Implementation map — written by the Expertenchat — ADDRESSED TO THE IMPLEMENTER
+
+## B. Implementation map
+
+- Team models: `src/django_core_micha/billing/models.py:21` (`TeamPackage`), `:27` (`TeamSeat`), `:40` (`TeamBinding`)
+- Binding and pool: `src/django_core_micha/billing/team_billing.py:61` (`confirm_binding`, ceilings), `:87`, `:202` (`reserve_team_cost`), `:218`, `:240` (`original_payer`)
+- Invitations: `src/django_core_micha/billing/seat_invitations.py:86`, `:99`, `:135`, `:162`
+- Management rights: `src/django_core_micha/billing/team_contracts.py:12`, `:62`; team claims `src/django_core_micha/billing/team_terms.py:56`
+- Purchase state and guard from DCM-BILL-28 and DCM-BILL-27 (`billing.ai_guard`, `team=`)
+- Consumer reference for the app side: maana `backend/maana_billing/team_context.py`, `team_metering.py`, `team_binding.py` (read only, not edited here)
+- Environment: PostgreSQL in CI; the core's test settings.
+
+---
+
+# C. Orchestrator only — NOT ADDRESSED TO THE IMPLEMENTER
+
+> **If you are the implementer reading this work order as your own specification: STOP at this line.
+> Everything below describes what the Orchestrator does AFTER you finish. You do none of it — no
+> reviewers, no verification run, no register edit, no commit.** You ARE the implementation
+> instance described below; do NOT launch or dispatch another implementer.
+
+## Execution directive
+
+Use the configured `implementation` entry and the dispatch procedure in `orchestrate-codex/references/phase-dispatch.md`; fallback follows its "Implementation fallback" section. Dispatch only through `run-worker.py --wo DCM-BILL-29 --repo django-core-micha`. Check the precondition (DCM-BILL-28 on `main`) first.
+
+Launch evidence: <fill per the shared adapter>.
+
+## Review routing
+
+Tier 3: general lenses and `sec_review`, concurrently. No frontend.
+
+## Verification
+
+`tests.py --wo DCM-BILL-29 --select` once after the last fix; acceptance through `acceptance.py`.
+
+## Register + commit
+
+Register through `wo.py`; minor version bump.
+
+## Gate record
+
+## Completion
