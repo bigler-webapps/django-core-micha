@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "wo": "DCM-CHAT-46",
+  "criteria": [
+    {"id": "DCM-CHAT-46-T1", "type": "T", "scope": "backend", "select": [
+      "src/django_core_micha/assistant/tests/test_group_catalogue_validation.py",
+      "src/django_core_micha/assistant/tests/test_tools_for_chat.py",
+      "src/django_core_micha/assistant/tests/test_tool_handlers.py"
+    ]},
+    {"id": "DCM-CHAT-46-T2", "type": "T", "scope": "backend", "select": [
+      "src/django_core_micha/assistant/tests/test_mcp_actions.py",
+      "src/django_core_micha/assistant/tests/test_mcp_permissions.py",
+      "src/django_core_micha/assistant/tests/test_mcp_object_grants.py"
+    ]},
+    {"id": "PROP-T1", "type": "T", "scope": "backend", "select": "src/django_core_micha/assistant/tests/test_mcp_oauth.py"},
+    {"id": "PROP-T6", "type": "T", "scope": "backend", "select": [
+      "src/django_core_micha/assistant/tests/test_group_authority.py",
+      "src/django_core_micha/assistant/tests/test_object_grants.py"
+    ]},
+    {"id": "DCM-CHAT-46-T3", "type": "T", "scope": "backend", "select": "src/django_core_micha/assistant/tests/test_propose_placeholders.py"}
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "wo": "DCM-CHAT-47",
+  "criteria": [
+    {"id": "DCM-CHAT-47-T1", "type": "T", "scope": "backend", "select": [
+      "src/django_core_micha/assistant/tests/test_shared_scopes.py",
+      "src/django_core_micha/assistant/tests/test_actor_chat_authorization.py"
+    ]},
+    {"id": "DCM-CHAT-47-T2", "type": "T", "scope": "backend", "select": [
+      "src/django_core_micha/assistant/tests/test_chat_masking_modes.py",
+      "src/django_core_micha/assistant/tests/test_mcp_masking_modes.py"
+    ]},
+    {"id": "DCM-CHAT-47-T3", "type": "T", "scope": "backend", "select": "src/django_core_micha/assistant/tests/test_completion.py"},
+    {"id": "DCM-CHAT-47-T4", "type": "T", "scope": "backend", "select": "src/django_core_micha/assistant/tests/test_removed_settings.py"}
+  ]
+}
