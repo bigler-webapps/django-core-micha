@@ -33,7 +33,9 @@ WO-Format: 2
   - **Removals, no deprecation phase** (operator decision 2026-12-21: everything moves to the joint major, intermediate states on `main` need not work for apps, which stay pinned):
     - settings `DCM_ASSISTANT_USAGE_HOOK`, `DCM_AI_USAGE_SETTLEMENT_HOOK` and `DCM_BILLING_OPERATOR_ATTESTATION`, with a system-check error naming each one still set;
     - the revisioned policy path: `group_authority`, `group_selection`, `access_upgrade`, applied/acknowledgement calls of the transport;
-    - `central_token_prices` / `sync_ai_prices`, `fx.accept_fx_snapshot`, `store_billing_snapshot` / `BillingRuleSnapshot` and `accept_validated_catalogue_snapshot`, with their tables (forward-only migration).
+    - `central_token_prices` / `sync_ai_prices`, `fx.accept_fx_snapshot`, `store_billing_snapshot` / `BillingRuleSnapshot` and `accept_validated_catalogue_snapshot`, with their tables (forward-only migration);
+    - code execution in the policy: the `code_execution` capability in `FAMILY_CAPABILITIES`, the per-family `code_execution` block and its validation, and `verified_execution` in policy, access and model (column dropped, forward-only migration). In-app code execution is gone (operator decision 2026-12-21).
+  - `ai_policy.resolver.source_config` and `credential_setting` stay as the lookup from a provider account id to the app's own credential setting. Moving the assistant's call sites to `providers` is DCM-BILL-31.
   - The assistant's switch to `ai_guard`, its model choice from the central release, the subscription route on `operator_subscription`, `DCM_ASSISTANT_COST_LIMIT`, the model levels, the `COST_TO_TOKENS` hook and the app-owned model catalogue settings are DCM-BILL-31. `DCM_ASSISTANT_EXECUTION_PRICING` and `DCM_ASSISTANT_OPERATOR_ROUTE` belong to the assistant expert chat's WO. In-app code execution is gone (operator decision 2026-12-21), so `ai_guard` has no execution cost path.
 - Endpoint contract (identical in BCO-AI-20):
   - **Request.** `GET /api/app-config/` with the app's existing enrollment bearer credential. It is per app and environment, and returns JSON with an `ETag`. `If-None-Match` gives `304`.

@@ -13,6 +13,7 @@ WO-Format: 2
     - One reference per call (`chat-turn:<turn_id>:<n>`).
     - `release` only when nothing reached the provider. Otherwise `settle` with known or estimated usage (`usage_estimated=True`). There is no "uncertain" state.
     - A denial reaches the user as its code's message, without a provider call.
+  - **Provider credentials:** the drivers find their key through the provider account of the model's family in the state's `providers`, using `ai_policy.resolver.source_config` and `credential_setting` for the account id. No per-route or per-model source id is read any more (assistant expert chat's request, forwarded on 2026-12-21).
   - **Claude subscription route:** open exactly to superusers while `operator_subscription` is on. Superusers are the `operator` group.
   - **Removed, with a system-check error naming each one still set:**
     - `DCM_ASSISTANT_CATALOGUE`, `DCM_ASSISTANT_ENTRY_ALLOWED`, `DCM_ASSISTANT_AVAILABILITY` and `DCM_ASSISTANT_DEFAULT_LEVEL`;
@@ -22,11 +23,14 @@ WO-Format: 2
 
 ## Scope + non-goals
 - In scope, the assistant's model choice and billing (file boundary agreed with the assistant expert chat on 2026-12-21):
-  - files owned here: `limit.py`, `catalogue.py`, `subscription_route.py`, `group_chat_selection.py`, `group_chat_completion.py`, and the catalogue cost path in `views.py`;
-  - files shared with the assistant expert chat's WO, billing parts only: `turns.py`, `drivers/base.py`, `views.py`. That WO changes code execution and shared chats in the same files, and whichever lands second adapts to the first.
+  - files owned here: `limit.py`, `catalogue.py`, `group_chat_selection.py`, `credentials.py`, `completion.py`, and the catalogue cost path in `views.py`;
+  - files shared with DCM-CHAT-47, billing parts only: `turns.py`, `drivers/base.py`, `views.py`, `subscription_route.py`, `group_chat_completion.py`.
+    - DCM-CHAT-47 removes code execution in those files, and in the last two only the branches for shared chats, masking context and the reading of `PROTECTED_DERIVED_TEXT`. Both files stay owned here.
+    - Whichever lands second adapts to the first.
+  - the system check for removed settings lives outside `catalogue.py`, which this WO deletes; whichever of DCM-BILL-31 and DCM-CHAT-47 lands first creates it, and the other extends it.
 - Decided: `DCM_ASSISTANT_UNKNOWN_TURN_COST_USD_MICROS` stays as the estimate for a call whose usage is unknown.
 - Explicit non-goals / do-not-touch:
-  - `execution.py`, `operator_route.py` and `DCM_ASSISTANT_OPERATOR_ROUTE`, masking (`masking_contract.py`, `masking_modes.py`), `disclosure.py`, `mcp_service.py`, `rotation_confirmation.py`, `group_grants.py`, `hooks.py`, `mcp_*.py`, `access.py`, `consumers.py`: all belong to the assistant expert chat's WO;
+  - `execution.py`, `operator_route.py` and `DCM_ASSISTANT_OPERATOR_ROUTE`, masking (`masking_contract.py`, `masking_modes.py`), `disclosure.py`, `mcp_service.py`, `rotation_confirmation.py`, `group_grants.py`, `hooks.py`, `mcp_*.py`, `access.py`, `consumers.py`: all belong to DCM-CHAT-46 and DCM-CHAT-47;
   - `DCM_ASSISTANT_EXECUTION_PRICING` (that WO, together with code execution);
   - `billing/` and `ai_policy/` (DCM-BILL-27);
   - `record_ai_call`, `settle_ai_usage`, `billing/services.py`;
@@ -59,6 +63,7 @@ WO-Format: 2
   - open to a superuser with the switch on;
   - closed with the switch off;
   - closed to a non-superuser.
+- Provider credentials: a call uses the credential of the account that `providers` names for its family; a changed account in the state changes the credential used.
 - Each removed setting still set yields its system-check error; no import of the removed code remains.
 - The existing assistant suite stays green, apart from tests of removed behaviour, which go with it.
 
@@ -71,6 +76,7 @@ WO-Format: 2
 - Model choice and catalogue: `src/django_core_micha/assistant/catalogue.py` (levels, `:200` cost limit validation), `src/django_core_micha/assistant/group_chat_selection.py`, `src/django_core_micha/assistant/group_chat_completion.py`
 - Cost limit and catalogue cost hook: `src/django_core_micha/assistant/limit.py:38`, `src/django_core_micha/assistant/views.py:95` (`_catalogue_hook("COST_TO_TOKENS")`)
 - Subscription route: `src/django_core_micha/assistant/subscription_route.py`
+- Provider credentials: `src/django_core_micha/assistant/credentials.py:2`, `src/django_core_micha/assistant/completion.py:25`, lookup `src/django_core_micha/ai_policy/resolver.py:46`, `:53` (used, not changed)
 - Turn billing (shared files, billing parts only): `src/django_core_micha/assistant/turns.py`, `src/django_core_micha/assistant/drivers/base.py`
 - Guard, groups and state: `src/django_core_micha/billing/ai_guard` and `billing.groups` and the stored configuration state, all from DCM-BILL-27 (used, not changed)
 - Environment: PostgreSQL in CI; provider calls only through the existing driver fakes in tests.
