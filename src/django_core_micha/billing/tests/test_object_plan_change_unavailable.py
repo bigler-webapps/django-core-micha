@@ -22,14 +22,12 @@ def test_billing_route_and_object_action_inventory():
         ("team/invitations/", "invitations"), ("team/invitations/<int:invitation_id>/accept/", "accept"),
         ("team/invitations/<int:invitation_id>/decline/", "decline"),
         ("checkout/", "checkout"), ("checkout/attempts/<str:reference>/", "checkout_attempt"),
-        ("portal/", "portal"), ("withdrawal/", "withdrawal_list"),
-        ("withdrawal/<int:purchase_id>/preview/", "withdrawal_preview"),
-        ("withdrawal/<int:purchase_id>/", "withdrawal_execute"), ("webhook/", "webhook"),
+        ("webhook/", "webhook"), ("trial/", "trial"),
+        ("purchases/<str:purchase_id>/cancel/", "purchase_cancel"),
+        ("purchases/<str:purchase_id>/resume/", "purchase_resume"),
         ("public/declarations/csrf/", "public_declarations_csrf"),
         ("public/declarations/", "public_declarations"),
         ("public/declarations/confirm/", "public_declarations_confirm"),
-        ("contracts/", "contracts_list"), ("contracts/<str:reference>/cancel/", "contract_cancel"),
-        ("contracts/<str:reference>/withdraw/", "contract_withdraw"),
         ("operator/overview/", "overview"), ("operator/accounts/", "accounts"),
         ("operator/accounts/<int:user_id>/free-access/", "free_access"),
         ("operator/declarations/", "declarations"),
@@ -41,7 +39,7 @@ def test_billing_route_and_object_action_inventory():
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("change", [{"plan_key": "other"}, {"plan_key": "film", "interval": "year"}])
-def test_object_plan_change_has_no_checkout_or_contract_handler(monkeypatch, settings, change):
+def test_object_plan_change_has_no_checkout_handler(monkeypatch, settings, change):
     settings.DCM_BILLING_APP = "cinema"
     user = get_user_model().objects.create_user(username="payer")
     subject = ObjectBillingSubject.objects.create(app="cinema", object_key="project")
@@ -59,20 +57,6 @@ def test_object_plan_change_has_no_checkout_or_contract_handler(monkeypatch, set
     assert views.checkout(request).status_code == 400
     with pytest.raises(ObjectCheckoutConflict):
         start_object_checkout(user=user, object_key="project", plan_key=change["plan_key"], idempotency_key="a" * 16, authorize=lambda u, k: True, success_url="https://app.test/ok", cancel_url="https://app.test/cancel")
-    declaration = SimpleNamespace(reference="declaration", status="scheduled", received_at=timezone.now(), effective_at=None)
-    create_declaration = Mock(return_value=declaration)
-    monkeypatch.setattr("django_core_micha.billing.declarations.create_owner_declaration", create_declaration)
-    request = RequestFactory().post("/contracts/cancel/", data=json.dumps(change), content_type="application/json")
-    request.user = user
-    request._dont_enforce_csrf_checks = True
-    assert views.contract_cancel(request, contract.reference).status_code == 201
-    assert create_declaration.call_args.args == (contract, "cancellation")
-    assert "plan_key" not in create_declaration.call_args.kwargs
-    assert "interval" not in create_declaration.call_args.kwargs
-    request = RequestFactory().post("/contracts/withdraw/", data=json.dumps(change), content_type="application/json")
-    request.user = user
-    request._dont_enforce_csrf_checks = True
-    assert views.contract_withdraw(request, contract.reference).status_code == 400
     sub.refresh_from_db(); contract.refresh_from_db()
     assert sub.plan_key == contract.plan_key == "film"
     provider.assert_not_called()

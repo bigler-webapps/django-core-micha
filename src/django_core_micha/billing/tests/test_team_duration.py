@@ -10,7 +10,7 @@ from django_core_micha.billing.metering_settlement import (reverse_ai_settlement
 from django_core_micha.billing.models import AIReservation, TeamBinding, TeamSeat
 from django_core_micha.billing.team_billing import (confirm_binding, original_payer, reserve_team_cost,
     reserve_team_duration, team_preview)
-from django_core_micha.billing.tests.test_payment_delivery_team import catalogue, recurring_team_sale, team_sale  # noqa: F401
+from django_core_micha.billing.tests.team_sale_support import team_sale  # noqa: F401
 from django_core_micha.billing.tests.test_team_billing import COST, TEAM, purchases  # noqa: F401
 
 pytestmark = pytest.mark.django_db
@@ -22,7 +22,7 @@ DURATION = dict(reference="speech", purpose="transcription", model="speech", max
 def team(purchases, settings):  # noqa: F811
     owner, _, create = purchases
     settings.AI_MODEL_PRICES_USD_PER_MILLION["speech"] = dict(SPEECH)
-    ctx, package, _ = create()
+    ctx, package = create()
     return owner, ctx, package
 
 

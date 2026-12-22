@@ -7,7 +7,7 @@ from django.db import transaction, IntegrityError
 from django.db.models import Sum
 from django.utils import timezone
 from .config import load_billing_config
-from .models import TokenAccount, TokenEntry, TokenDebitSource, Subscription, TeamSeat, FreeAccess, TeamPackage, AICostRecord
+from .models import TokenAccount, TokenEntry, TokenDebitSource, Subscription, TeamSeat, FreeAccess, TeamPackage, AICostRecord, CentralPurchase, TrialActivation
 
 log=logging.getLogger(__name__)
 class InsufficientTokens(Exception): pass
@@ -36,6 +36,18 @@ def access_state(user):
         elif not seat.active and seat.removed_at: ends.append(seat.removed_at)
         elif seat.active and p.ends_at<=now: ends.append(p.ends_at)
         elif not seat.active: ends.append(p.ends_at if p.ends_at<=now else now)
+    app=getattr(settings,"DCM_BILLING_APP","")
+    for row in CentralPurchase.objects.filter(user=user,app=app,kind="personal_monthly"):
+        end=row.period_end
+        if row.status in ("active","cancel_scheduled") and end and end>now: candidates.append((end,"subscription"))
+        elif row.status!="pending":
+            # A refund or an early end stopped access when that state arrived, not at the period end.
+            stopped=row.refunded_at or (row.remote_updated_at if row.status=="ended" else None)
+            known=[value for value in (end,stopped) if value]
+            if known: ends.append(min(known))
+    for trial in TrialActivation.objects.filter(user=user,app=app):
+        if trial.ends_at>now: candidates.append((trial.ends_at,"trial"))
+        else: ends.append(trial.ends_at)
     free=FreeAccess.objects.filter(user=user,revoked_at__isnull=True).order_by("-granted_at").first()
     if free: return AccessState("active","free",None)
     revoked=FreeAccess.objects.filter(user=user,revoked_at__isnull=False).order_by("-revoked_at").values_list("revoked_at",flat=True).first()

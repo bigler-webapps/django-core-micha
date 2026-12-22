@@ -341,17 +341,6 @@ def test_full_policy_refunds_a_fully_used_token_package_in_full(monkeypatch,bill
     assert TokenEntry.objects.filter(account=account,kind="expiry").count()==0
 
 
-def test_full_withdrawal_preview_has_only_the_full_policy_fields(billing_config):
-    u=user(12); contract,purchase=create_contract(u)
-    ContractPayment.objects.create(contract=contract,stripe_invoice_id="in-preview",amount_paid_cents=1000,refunded_cents=200,currency="usd")
-    from django.test import RequestFactory
-    from django_core_micha.billing.views import withdrawal_preview
-    request=RequestFactory().get("/withdrawal/"); request.user=u
-    response=withdrawal_preview(request,purchase.pk); body=__import__("json").loads(response.content)
-    assert set(body)=={"policy","eligible","reason","deadline","amount_paid_cents","refunded_cents","refund_cents","currency"}
-    assert body["policy"]=="full" and body["amount_paid_cents"]==1000 and body["refunded_cents"]==200 and body["refund_cents"]==800
-
-
 
 def test_invoice_payment_intent_reads_old_field_payments_list_and_invoice_payment_api(monkeypatch):
     from django_core_micha.billing import stripe_service

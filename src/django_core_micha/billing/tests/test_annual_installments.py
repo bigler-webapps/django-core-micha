@@ -2,11 +2,10 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 import pytest
 import yaml
-from django_core_micha.billing import stripe_service
 from django_core_micha.billing.installments import end_installments, issue_due_installments
-from django_core_micha.billing.models import AnnualInstallment, PublishedPriceIdentity, Subscription, TokenEntry
+from django_core_micha.billing.models import AnnualInstallment, Subscription, TokenEntry
 from django_core_micha.billing.tests.catalogue_support import seed_published_catalogue
-from django_core_micha.billing.tests.central_fakes import identity_for
+from django_core_micha.billing.tests.central_fakes import identity_for, quiet_stripe
 
 pytestmark = pytest.mark.django_db
 
@@ -25,32 +24,27 @@ def annual(tmp_path, monkeypatch, settings, django_user_model):
              "monthly_allowance": 20, "prices": {"year": {"chf": 12000}}}
     snapshot, _ = seed_published_catalogue(app="sample", scope="offers", revision=1, content={"offers": [offer]})
     identity = identity_for("sample", "personal", "year", "chf", 1)
-    from django_core_micha.billing.tests.central_fakes import install
-    from django_core_micha.billing.models import CheckoutAttempt
-    install(monkeypatch, settings)
-    CheckoutAttempt.objects.create(reference="checkout-annual", user=user, app="sample", plan_key="personal",
-        context="personal", idempotency_key="annual", stripe_price_id=identity.price_ref)
     remote = {"id": "sub_annual", "status": "active", "current_period_start": int(dt(2024, 1, 31).timestamp()),
-        "current_period_end": int(dt(2025, 1, 31).timestamp()),
+        "current_period_end": int(dt(2025, 1, 31).timestamp()), "metadata": {"app": "sample"},
         "items": {"data": [{"price": {"id": identity.price_ref}}]}}
+    quiet_stripe(monkeypatch, [remote])
     monkeypatch.setattr("django_core_micha.billing.installments.timezone.now", lambda: dt(2024, 1, 31))
     return user, remote, identity
 
 
 def paid(annual):
-    from django_core_micha.billing.payment_delivery import apply_delivery
+    """Store the state of a paid published annual term and issue what is due; a replay changes nothing."""
     user, remote, identity = annual
     start = datetime.fromtimestamp(remote["current_period_start"], tz=timezone.utc)
     end = datetime.fromtimestamp(remote["current_period_end"], tz=timezone.utc)
-    sequence = start.year - 2023
-    return apply_delivery({"version": 1, "delivery_id": f"annual-{sequence}", "app": "sample",
-        "environment": "test", "purchase_ref": "checkout-annual", "contract_ref": remote["id"],
-        "sequence": sequence, "kind": "payment_confirmed", "payer_ref": str(user.pk),
-        "beneficiary": {"type": "personal", "id": str(user.pk)},
-        "price": {"offer_key": "personal", "term": "year", "currency": "chf", "offer_revision": 1,
-                  "price_ref": identity.price_ref, "amount_minor": identity.amount_minor},
-        "term_start": start.isoformat(), "term_end": end.isoformat(), "payment_ref": f"payment-{sequence}",
-        "amount_paid_minor": identity.amount_minor, "currency": "chf", "occurred_at": start.isoformat()})
+    sub = Subscription.objects.filter(stripe_subscription_id=remote["id"]).first()
+    if sub is None or sub.current_period_start != start:
+        sub, _ = Subscription.objects.update_or_create(stripe_subscription_id=remote["id"], defaults={
+            "user": user, "plan_key": "personal", "stripe_price_id": identity.price_ref, "status": "active",
+            "current_period_start": start, "current_period_end": end,
+            "paid_term_start": start, "paid_term_end": end})
+        issue_due_installments(sub)
+    return sub
 
 
 def test_first_paid_invoice_replay_and_delayed_catchup(annual):

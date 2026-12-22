@@ -243,7 +243,7 @@ def test_a_checkout_session_without_payment_status_grants_nothing_and_a_trial_gr
     assert not TokenEntry.objects.filter(reference__startswith="stripe:sub_trial:").exists()
 
 
-@pytest.mark.parametrize("view_name,path", [("checkout", "/checkout/"), ("portal", "/portal/"), ("team_seats", "/team/seats/")])
+@pytest.mark.parametrize("view_name,path", [("checkout", "/checkout/"), ("trial", "/trial/"),("team_seats", "/team/seats/")])
 def test_session_authenticated_billing_mutations_enforce_csrf(view_name, path):
     from django_core_micha.billing import views
     user = _user(f"csrf-{view_name}@example.com")

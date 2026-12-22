@@ -1,29 +1,48 @@
-"""Reusable synthetic central payment transport."""
+"""Reusable synthetic central payment transport and catalogue fixtures."""
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+from urllib.parse import quote
+
+import pytest
+import yaml
+
 from django_core_micha.billing import central_payments, stripe_service
+from django_core_micha.billing.tests.catalogue_support import seed_published_catalogue
 
 
 class FakeCentral:
-    def __init__(self):
+    """Answers the central v1 API; ``purchases`` is the list the purchase endpoints serve."""
+
+    def __init__(self, purchases=()):
         self.calls = []
         self.sessions = {}
+        self.purchases = list(purchases)
 
     def __call__(self, method, path, body, headers, timeout):
-        self.calls.append((method, path, body.copy(), headers.copy(), timeout))
-        if path == "/v1/checkouts":
+        self.calls.append((method, path, None if body is None else dict(body), dict(headers), timeout))
+        if method == "GET" and path == "/v1/purchases/":
+            return 200, {"purchases": [dict(item) for item in self.purchases]}
+        parts = path.strip("/").split("/")
+        if method == "POST" and parts[:2] == ["v1", "purchases"] and parts[3:] in (["cancel"], ["resume"]):
+            item = next((row for row in self.purchases if quote(row["id"], safe="") == parts[2]), None)
+            if item is None:
+                return 404, {"code": "purchase_not_found"}
+            item["status"] = "cancel_scheduled" if parts[3] == "cancel" else "active"
+            return 200, dict(item)
+        if method == "POST" and path == "/v1/checkouts":
             reference = body["purchase_ref"]
             if reference in self.sessions and self.sessions[reference][0] != body:
                 return 409, {"code": "idempotency_key_reused"}
-            result = {"provider_ref": "provider-" + reference, "url": "https://example.test/checkout", "expires_at": None}
-            self.sessions.setdefault(reference, (body.copy(), result))
+            result = {"provider_ref": "provider-" + reference, "url": "https://example.test/checkout",
+                      "expires_at": "2099-01-01T00:00:00+00:00"}
+            self.sessions.setdefault(reference, (dict(body), result))
             return 200, result
-        if path == "/v1/deliveries/pull":
-            return 200, {"deliveries": []}
-        return 200, {}
+        return 404, {"code": "not_found"}
 
 
 def install(monkeypatch, settings):
     settings.BCO_PAYMENTS_URL = "https://bco.example.test"
-    settings.BCO_PAYMENTS_TOKEN = "synthetic-token"
+    settings.DCM_AI_POLICY_ENROLLMENT_CREDENTIAL = "synthetic-credential"
     settings.BCO_PAYMENTS_ENVIRONMENT = "test"
     fake = FakeCentral()
     monkeypatch.setattr(central_payments, "_transport", fake)
@@ -31,6 +50,40 @@ def install(monkeypatch, settings):
         raise AssertionError("direct Stripe access in central mode")
     monkeypatch.setattr(stripe_service, "_stripe", forbidden)
     return fake
+
+
+def quiet_stripe(monkeypatch, subscriptions=()):
+    """A Stripe account that lists ``subscriptions`` and has no events or refunds; anything else fails."""
+    def listing(rows):
+        return SimpleNamespace(list=lambda **kwargs: SimpleNamespace(auto_paging_iter=lambda: iter(list(rows))))
+    stripe = SimpleNamespace(Subscription=listing(subscriptions), Event=listing(()), Refund=listing(()))
+    monkeypatch.setattr(stripe_service, "_stripe", lambda: stripe)
+
+
+def purchase(user, *, purchase_id="pur_1", product_id="personal", kind="personal_monthly", status="active",
+             tokens=100, start=None, end=None, updated=None):
+    """One item of the central purchase list."""
+    now = datetime.now(timezone.utc)
+    start = start or now - timedelta(days=1)
+    end = end or start + timedelta(days=30)
+    return {"id": purchase_id, "account_ref": str(user.pk), "product_id": product_id, "kind": kind,
+            "status": status, "period_start": start.isoformat(), "period_end": end.isoformat(),
+            "tokens_per_period": tokens, "updated_at": (updated or now).isoformat()}
+
+
+def subscription_entry(product_id="personal", *, features=("chat",), tokens=100):
+    return {"id": product_id, "kind": "personal_monthly", "name": product_id, "prices": {"chf": 1000},
+            "tokens": tokens, "features": list(features)}
+
+
+def seed_entries(*entries, app_id="test-app", environment="test"):
+    """Store an app configuration state whose catalogue holds ``entries``."""
+    from tests.ai_config_support import store_config
+    return store_config(app_id=app_id, environment=environment, catalogue=list(entries))
+
+
+def declare_features(settings, *keys):
+    settings.DCM_BILLING_FEATURES = [{"key": key, "label": key.title()} for key in keys]
 
 
 def identity_for(app, offer_key, term, currency, revision):
@@ -48,17 +101,11 @@ def identity_for(app, offer_key, term, currency, revision):
     return identity
 
 
-import pytest
-import yaml
-from django_core_micha.billing.tests.catalogue_support import seed_published_catalogue
-
-
 @pytest.fixture
 def catalogue(tmp_path, settings):
     path = tmp_path / "billing.yaml"
     path.write_text(yaml.safe_dump({"app": "sample", "catalogue": "published", "token_rates": {}}))
     settings.DCM_BILLING_APP = "sample"
-    settings.DCM_BILLING_PLAN_FEATURES = lambda app, plan: set()
     settings.DCM_BILLING_FILE = path
     offer = {"key": "personal", "kind": "subscription", "name": "Personal", "tax_code": "tx",
              "token_allowance": 20, "monthly_allowance": 30,

@@ -4,14 +4,12 @@ from unittest.mock import Mock
 
 import pytest
 from django.contrib.auth import get_user_model
-from django.http import Http404
-from django.test import RequestFactory, override_settings
+from django.test import override_settings
 from django.utils import timezone
 
 from django_core_micha.billing.contracts import apply_withdrawal, resume_withdrawals
 from django_core_micha.billing.declarations import apply_withdrawal_declaration
 from django_core_micha.billing.models import Contract, ContractPayment, Declaration, ObjectBillingSubject, ObjectSubscription, Purchase, TokenAccount, TokenEntry
-from django_core_micha.billing.views import contract_withdraw, withdrawal_preview
 
 pytestmark = pytest.mark.django_db
 
@@ -91,21 +89,6 @@ def test_recovery_error_leaves_withdrawal_retryable(monkeypatch, django_capture_
     stripe.Refund.create.assert_not_called()
 
 
-def test_former_payer_can_withdraw_but_other_user_cannot(monkeypatch, django_capture_on_commit_callbacks):
-    user, contract, _, _ = setup_contract()
-    other = get_user_model().objects.create_user(username="other-admin")
-    stripe = provider(timezone.now())
-    monkeypatch.setattr("django_core_micha.billing.stripe_service._stripe", lambda: stripe)
-    monkeypatch.setattr("django_core_micha.billing.views._contract_config_enabled", lambda: True)
-    factory = RequestFactory()
-    request = factory.post("/", data='{"confirm": true}', content_type="application/json"); request.user = other
-    with override_settings(DCM_BILLING_APP="cinema"):
-        with pytest.raises(Http404): contract_withdraw(request, contract.reference)
-        request.user = user
-        with django_capture_on_commit_callbacks(execute=True): response = contract_withdraw(request, contract.reference)
-    assert response.status_code == 201
-
-
 def test_unrelated_token_withdrawal_leaves_object_contract(monkeypatch, django_capture_on_commit_callbacks):
     user, object_contract, sub, entry = setup_contract()
     now = timezone.now()
@@ -127,22 +110,15 @@ def test_unrelated_token_withdrawal_leaves_object_contract(monkeypatch, django_c
 
 
 @pytest.mark.parametrize("policy,expected", [("full", 1650), ("prorated", 300)])
-def test_preview_matches_execution_with_renewal_and_partial_refunds(monkeypatch, django_capture_on_commit_callbacks, policy, expected):
+def test_execution_with_renewal_and_partial_refunds(monkeypatch, django_capture_on_commit_callbacks, policy, expected):
     user, contract, sub, entry = setup_contract(policy)
     now = timezone.now().replace(microsecond=0)
-    monkeypatch.setattr("django_core_micha.billing.views.timezone.now", lambda: now)
     stripe = provider(now)
     stripe.PaymentIntent.retrieve.side_effect = lambda pi: {"latest_charge": "ch-" + pi}
     stripe.Charge = SimpleNamespace(retrieve=Mock(side_effect=lambda charge: {"amount_refunded": 150 if charge == "ch-pi-renewal" else 100 if charge == "ch-pi-initial" else 0}))
     monkeypatch.setattr("django_core_micha.billing.stripe_service._stripe", lambda: stripe)
     allowance = TokenEntry.objects.create(account=entry.account, kind="grant", amount=30, remaining=30, reference="stripe:personal-sub:renewal", app="cinema")
-    request = RequestFactory().get("/"); request.user = user
     with override_settings(DCM_BILLING_APP="cinema"):
-        response = withdrawal_preview(request, contract.purchase_id)
-        import json
-        data = json.loads(response.content)
-        assert response.status_code == 200
-        assert (data["amount_paid_cents"], data["refunded_cents"], data["refund_cents"]) == (1900, 250, expected)
         declaration = Declaration.objects.create(app="cinema", user=user, contract=contract, kind="withdrawal", channel="account", received_at=now)
         with django_capture_on_commit_callbacks(execute=True): apply_withdrawal(declaration)
     allowance.refresh_from_db(); entry.refresh_from_db(); declaration.refresh_from_db()

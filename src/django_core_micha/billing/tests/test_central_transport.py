@@ -36,7 +36,7 @@ def server():
 def test_invalid_bases_refused(settings, url):
     settings.BCO_PAYMENTS_URL = url
     settings.BCO_PAYMENTS_ENVIRONMENT = "test"
-    settings.BCO_PAYMENTS_TOKEN = "synthetic"
+    settings.DCM_AI_POLICY_ENROLLMENT_CREDENTIAL = "synthetic"
     with pytest.raises(CentralUnavailable):
         _http_transport("POST", "/v1/checkouts", {}, {}, 2)
 
@@ -44,7 +44,7 @@ def test_invalid_bases_refused(settings, url):
 def test_public_http_requires_tls(settings):
     settings.BCO_PAYMENTS_URL = "http://bco.example.com"
     settings.BCO_PAYMENTS_ENVIRONMENT = "test"
-    settings.BCO_PAYMENTS_TOKEN = "synthetic"
+    settings.DCM_AI_POLICY_ENROLLMENT_CREDENTIAL = "synthetic"
     with pytest.raises(CentralUnavailable, match="requires TLS"):
         _http_transport("POST", "/v1/checkouts", {}, {}, 2)
 
@@ -55,7 +55,7 @@ def test_loopback_and_redirect_never_leaks_token(settings, monkeypatch, server):
     source, source_url = server(302, target_url + "/target")
     settings.BCO_PAYMENTS_URL = source_url
     settings.BCO_PAYMENTS_ENVIRONMENT = "local"
-    settings.BCO_PAYMENTS_TOKEN = "synthetic"
+    settings.DCM_AI_POLICY_ENROLLMENT_CREDENTIAL = "synthetic"
     monkeypatch.setattr(central_payments, "_transport", _http_transport)
     with pytest.raises(CentralUnavailable):
         CentralPaymentClient("sample").create_checkout({})

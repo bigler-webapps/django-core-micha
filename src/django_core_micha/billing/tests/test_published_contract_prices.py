@@ -18,24 +18,16 @@ from django_core_micha.billing.tests.test_published_fulfilment import sales, bin
 @pytest.mark.parametrize('currency,amount', [('chf', 1000), ('eur', 900)])
 def test_contract_retains_agreed_price_after_catalogue_changes(sales, monkeypatch, currency, amount):
     from datetime import datetime, timezone as utc
-    from django_core_micha.billing.models import CheckoutAttempt
-    from django_core_micha.billing.payment_delivery import apply_delivery
+    from django_core_micha.billing.contracts import create_contract_for_purchase
     user, _, offers = sales
     metadata = binding(user, 'personal', currency)
     identity = PublishedPriceIdentity.objects.get(pk=metadata['price_identity'])
-    CheckoutAttempt.objects.create(reference='agreed', user=user, app='sample', plan_key='personal',
-        context='personal', idempotency_key='agreed', stripe_price_id=identity.price_ref)
     start = datetime(2024, 1, 1, tzinfo=utc.utc)
     end = datetime(2024, 2, 1, tzinfo=utc.utc)
-    payload = {'version': 1, 'delivery_id': 'agreed', 'app': 'sample', 'environment': 'test',
-        'purchase_ref': 'agreed', 'contract_ref': 'sub_agreed', 'sequence': 1, 'kind': 'payment_confirmed',
-        'payer_ref': str(user.pk), 'beneficiary': {'type': 'personal', 'id': str(user.pk)},
-        'price': {'offer_key': 'personal', 'term': 'month', 'currency': currency, 'offer_revision': 1,
-                  'price_ref': identity.price_ref, 'amount_minor': amount},
-        'term_start': start.isoformat(), 'term_end': end.isoformat(), 'payment_ref': 'payment-agreed',
-        'amount_paid_minor': amount, 'currency': currency, 'occurred_at': start.isoformat()}
-    assert apply_delivery(payload) == 'applied'
-    contract = Contract.objects.get(stripe_object_id='sub_agreed')
+    purchase = Purchase.objects.create(user=user, kind='subscription', plan_key='personal',
+        stripe_object_id='sub_agreed', amount_paid_cents=amount, currency=currency, purchased_at=start,
+        term_start=start, term_end=end)
+    contract, _ = create_contract_for_purchase(purchase, None, published_price=identity)
     assert contract.published_price_id == identity.pk
     assert contract.purchase.amount_paid_cents == amount
     offers[0].update(name='Changed', available=False, token_allowance=99,
@@ -46,6 +38,33 @@ def test_contract_retains_agreed_price_after_catalogue_changes(sales, monkeypatc
     assert summary['next_charge']['amount_cents'] == amount
     assert summary['next_charge']['currency'] == currency
     assert summary['next_charge']['token_allowance'] == 20
+
+
+@pytest.mark.django_db
+def test_a_withdrawal_of_a_central_contract_goes_to_review_and_never_to_stripe(sales, monkeypatch):
+    from datetime import datetime, timezone as utc
+    from django_core_micha.billing import contracts
+    from django_core_micha.billing.models import Declaration
+    user, _, _ = sales
+    identity = PublishedPriceIdentity.objects.get(pk=binding(user, 'personal', 'chf')['price_identity'])
+    start = datetime(2024, 1, 1, tzinfo=utc.utc)
+    purchase = Purchase.objects.create(user=user, kind='subscription', plan_key='personal',
+        stripe_object_id='sub_central', amount_paid_cents=1000, currency='chf', purchased_at=start,
+        term_start=start, term_end=datetime(2024, 2, 1, tzinfo=utc.utc))
+    contract, _ = contracts.create_contract_for_purchase(purchase, None, published_price=identity)
+    declaration = Declaration.objects.create(app='sample', kind='withdrawal', channel='account', user=user,
+        contract=contract, status='accepted', name='n', email='n@example.com', contract_hint=contract.reference)
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError('a central contract must not reach Stripe')
+
+    monkeypatch.setattr(contracts, '_stop_future_charges', forbidden)
+    monkeypatch.setattr(contracts, 'retry_refund', forbidden)
+    contracts._perform_withdrawal(declaration.pk)
+    contract.refresh_from_db()
+    declaration.refresh_from_db()
+    assert (contract.needs_review, contract.review_reason) == (True, 'central_contract_requires_bco')
+    assert declaration.status == 'needs_review'
 
 
 @pytest.mark.django_db

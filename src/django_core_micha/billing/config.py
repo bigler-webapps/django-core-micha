@@ -34,14 +34,6 @@ class BillingConfig:
     contract: dict | None = None
 
 _FIELDS = {"object_subscription": {"key","kind","name","amount_cents","interval","member_limit","tax_code","available"}, "subscription": {"key","kind","name","amount_cents","interval","token_allowance","tax_code","continuation","available"}, "continuation": {"key","kind","name","amount_cents","interval","token_allowance","tax_code"}, "team_package": {"key","kind","name","amount_cents","term_months","seats","token_allowance","tax_code","available"}, "token_package": {"key","kind","name","amount_cents","tokens","tax_code","available"}}
-def central_payments_enabled():
-    """True for an app that opted into the published catalogue (central BCO payments); False without a billing file."""
-    try:
-        return getattr(load_billing_config(), "currency", False) is None
-    except FileNotFoundError:
-        return False
-
-
 def load_billing_config(*, include_published_plans=True):
     try:
         import yaml
@@ -135,7 +127,7 @@ def load_checkout_contexts():
 
 
 def central_payment_settings():
-    """Read the central payment connection lazily."""
+    """Read the central payment connection lazily; the app's one credential is its enrollment credential."""
     return (getattr(settings, "BCO_PAYMENTS_URL", ""),
-            getattr(settings, "BCO_PAYMENTS_TOKEN", ""),
+            getattr(settings, "DCM_AI_POLICY_ENROLLMENT_CREDENTIAL", ""),
             getattr(settings, "BCO_PAYMENTS_ENVIRONMENT", ""))

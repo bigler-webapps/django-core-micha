@@ -216,11 +216,7 @@ def create_owner_declaration(contract,kind,*,cancellation_type="",requested_end_
         if contract.purchase_id:
             contract.purchase=contract._meta.get_field("purchase").remote_field.model.objects.select_for_update().get(pk=contract.purchase_id)
         if kind=="withdrawal":
-            from .central_withdrawal import prior_withdrawal_request,refused_withdrawal_pks
-            if contract.published_price_id:
-                prior=prior_withdrawal_request(contract)
-                if prior: return prior
-            prior=Declaration.objects.filter(contract=contract,kind=kind,channel="account",status__in=("received","accepted","scheduled","effective")).exclude(pk__in=refused_withdrawal_pks(contract)).order_by("-received_at","-pk").first()
+            prior=Declaration.objects.filter(contract=contract,kind=kind,channel="account",status__in=("received","accepted","scheduled","effective")).order_by("-received_at","-pk").first()
             if prior: return prior
         declaration=Declaration.objects.create(app=contract.app,kind=kind,channel="account",name=contract.user.get_full_name()[:200],
             email=contract.user.email[:254],contract_hint=contract.reference,cancellation_type=cancellation_type,
@@ -232,9 +228,6 @@ def create_owner_declaration(contract,kind,*,cancellation_type="",requested_end_
 
 def apply_withdrawal_declaration(declaration):
     contract=declaration.contract
-    if contract.published_price_id:
-        from .central_withdrawal import request_declaration_withdrawal
-        return request_declaration_withdrawal(declaration)
     if contract.withdrawal_policy=="full" or contract.kind=="object_subscription":
         from .contracts import apply_withdrawal
         return apply_withdrawal(declaration)

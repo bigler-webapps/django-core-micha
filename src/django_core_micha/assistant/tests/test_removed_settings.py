@@ -1,4 +1,4 @@
-"""Settings that DCM-CHAT-47 removed fail loudly: when one is still set, the system check names it."""
+"""Settings removed by DCM-CHAT-47 and DCM-BILL-28 fail loudly: the system check names each one still set."""
 import pytest
 from django.test import override_settings
 
@@ -17,21 +17,27 @@ REMOVED_BY_CHAT_47 = (
     "DCM_ASSISTANT_MASKING_DETECTOR_CHALLENGE",
     "DCM_ASSISTANT_SETTINGS_ADMIN",
 )
+REMOVED_BY_BILL_28 = (
+    "BCO_PAYMENTS_TOKEN",
+    "DCM_BILLING_PLAN_FEATURES",
+)
+REMOVED = tuple((name, "DCM-CHAT-47") for name in REMOVED_BY_CHAT_47) + tuple(
+    (name, "DCM-BILL-28") for name in REMOVED_BY_BILL_28)
 
 
-@pytest.mark.parametrize("name", REMOVED_BY_CHAT_47)
-def test_a_removed_setting_that_is_set_is_an_error_naming_it(name):
+@pytest.mark.parametrize("name,work_order", REMOVED)
+def test_a_removed_setting_that_is_set_is_an_error_naming_it(name, work_order):
     with override_settings(**{name: "anything"}):
         errors = removed_settings_check(None)
     assert [error.id for error in errors] == ["dcm_ai_policy.E001"]
-    assert name in errors[0].msg and "DCM-CHAT-47" in errors[0].msg
+    assert name in errors[0].msg and work_order in errors[0].msg
 
 
 def test_every_removed_setting_set_together_gives_one_error_each():
-    with override_settings(**{name: None for name in REMOVED_BY_CHAT_47}):
+    with override_settings(**{name: None for name, _ in REMOVED}):
         errors = removed_settings_check(None)
-    assert len(errors) == len(REMOVED_BY_CHAT_47)
-    assert all(any(name in error.msg for error in errors) for name in REMOVED_BY_CHAT_47)
+    assert len(errors) == len(REMOVED)
+    assert all(any(name in error.msg for error in errors) for name, _ in REMOVED)
 
 
 def test_nothing_is_reported_when_none_of_them_is_set():

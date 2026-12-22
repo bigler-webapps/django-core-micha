@@ -239,22 +239,6 @@ def test_completed_checkout_grants_team_and_token_purchases(tmp_path):
     assert TokenEntry.objects.filter(kind="purchase", reference="stripe:checkout:cs_tokens").count() == 1
 
 
-def test_portal_requires_existing_customer_and_uses_return_url(monkeypatch):
-    from django.test import RequestFactory
-    from django_core_micha.billing.views import portal
-    user = _user("portal@example.com")
-    request = RequestFactory().post("/portal/"); request.user = user
-    assert portal(request).status_code == 404
-    BillingCustomer.objects.create(user=user, stripe_customer_id="cus_portal")
-    calls = []
-    fake = SimpleNamespace(billing_portal=SimpleNamespace(Session=SimpleNamespace(create=lambda **kw: (calls.append(kw) or SimpleNamespace(url="https://stripe.example/portal")))))
-    monkeypatch.setattr(stripe_service, "_stripe", lambda: fake)
-    with override_settings(DCM_BILLING_PORTAL_RETURN_URL="https://app.example/billing"):
-        response = portal(request)
-    assert response.status_code == 200
-    assert calls == [{"customer":"cus_portal", "return_url":"https://app.example/billing"}]
-
-
 def test_reconcile_repairs_missed_subscription_event(monkeypatch, tmp_path):
     from django.core.management import call_command
     user = _user("reconcile@example.com")

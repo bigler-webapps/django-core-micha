@@ -20,9 +20,8 @@ from django_core_micha.billing.models import (
 from django_core_micha.billing.services import (
     debit_tokens, grant_tokens, reverse_debit, token_balance,
 )
-from django_core_micha.billing.tests.test_team_billing import (
-    catalogue, recurring_access, recurring_team_sale,
-)
+from django_core_micha.billing.tests.team_sale_support import recurring_team_sale  # noqa: F401
+from django_core_micha.billing.tests.test_team_billing import recurring_access  # noqa: F401
 
 pytestmark = pytest.mark.django_db
 
@@ -87,7 +86,7 @@ def test_due_team_access_races_share_package_lock(recurring_access, monkeypatch,
     from django_core_micha.billing.tests.test_team_billing import COST
 
     _require_postgresql()
-    actor, context, term, _ = recurring_access
+    actor, context, term = recurring_access
     now = boundary(term.starts_at, 3) + timedelta(days=1)
     monkeypatch.setattr(timezone, "now", lambda: now)
     entered, release = Event(), Event()
@@ -150,66 +149,6 @@ def test_due_team_access_races_share_package_lock(recurring_access, monkeypatch,
     if first == second == "reserve":
         assert results[0].pk == results[1].pk
     assert not TokenEntry.objects.filter(account__user__isnull=False).exists()
-
-
-@pytest.mark.django_db(transaction=True)
-def test_due_team_access_does_not_invert_refund_term_lock(recurring_access, monkeypatch):
-    from threading import Barrier
-
-    from django_core_micha.billing.installment_schedule import boundary
-    from django_core_micha.billing.models import TokenEntry
-    from django_core_micha.billing.payment_delivery import apply_delivery
-    from django_core_micha.billing.team_billing import team_preview
-    from django_core_micha.billing.team_grants import grant_due
-
-    _require_postgresql()
-    actor, context, term, first = recurring_access
-    now = boundary(term.starts_at, 1) + timedelta(days=1)
-    monkeypatch.setattr(timezone, "now", lambda: now)
-    start = Barrier(3)
-    payment = ContractPayment.objects.get(stripe_payment_intent_id=term.settlement_reference)
-    reversal = dict(first, delivery_id="due-access-refund", sequence=2, kind="refund_confirmed",
-        occurred_at=now.isoformat(), refund_minor=first["amount_paid_minor"])
-    assert term.installments.count() == 1
-    assert not term.installments.filter(index=1).exists()
-
-    def run(action):
-        close_old_connections()
-        try:
-            with connection.cursor() as cursor:
-                cursor.execute("SET lock_timeout = '8s'")
-                cursor.execute("SELECT pg_backend_pid()")
-                pid = cursor.fetchone()[0]
-            start.wait(timeout=10)
-            return pid, action()
-        finally:
-            connection.close()
-
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        refund = pool.submit(run, lambda: apply_delivery(reversal))
-        access = pool.submit(run, lambda: team_preview(actor, context))
-        start.wait(timeout=10)
-        refund_pid, refund_result = refund.result(timeout=10)
-        access_pid, preview = access.result(timeout=10)
-    assert refund_pid != access_pid, "Race must use separate PostgreSQL connections"
-    assert refund_result == "applied"
-    assert (preview["available"], preview["reason"]) in ((True, None), (False, "team_expired"))
-    assert term.installments.count() == (2 if preview["available"] else 1)
-    payment.refresh_from_db()
-    term.refresh_from_db()
-    assert payment.refunded_cents == payment.amount_paid_cents == first["amount_paid_minor"]
-    assert term.ended_at == now
-    grants = TokenEntry.objects.filter(kind="grant", pk__in=term.installments.values("grant_id"))
-    grant_ids = set(grants.values_list("pk", flat=True))
-    assert not grants.filter(remaining__gt=0).exists()
-    assert token_balance(term.package) == 0
-    for later in (now, boundary(term.starts_at, 2) + timedelta(days=1)):
-        monkeypatch.setattr(timezone, "now", lambda: later)
-        assert team_preview(actor, context) == {"available": False, "reason": "team_expired"}
-        assert all(row.grant_id is None for row in grant_due(term, now=later))
-        assert set(grants.values_list("pk", flat=True)) == grant_ids
-        assert not grants.filter(remaining__gt=0).exists()
-        assert token_balance(term.package) == 0
 
 
 @pytest.mark.django_db(transaction=True)

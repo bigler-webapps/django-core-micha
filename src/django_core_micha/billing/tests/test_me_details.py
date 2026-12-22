@@ -6,7 +6,8 @@ from django.contrib.auth import get_user_model
 from django.test import RequestFactory
 from django.utils import timezone
 
-from django_core_micha.billing.models import Subscription, TeamPackage, TeamSeat, TokenAccount, TokenEntry
+from django_core_micha.billing.models import CentralPurchase, Subscription, TeamPackage, TeamSeat, TokenAccount, TokenEntry
+from django_core_micha.billing.tests.central_fakes import declare_features, seed_entries, subscription_entry
 from django_core_micha.billing.views import me
 
 pytestmark=pytest.mark.django_db
@@ -70,7 +71,7 @@ def test_grant_origins_and_existing_response_keys(monkeypatch):
     for i,(kind,purpose,_) in enumerate(rows):
         TokenEntry.objects.create(account=account,kind=kind,amount=5,remaining=3,purpose=purpose,reference=f"secret-entry-ref-{i}")
     data=get(u,monkeypatch)
-    assert set(data)=={"access","tokens","plans","subscription","team"}
+    assert set(data)=={"access","tokens","plans","subscription","team","usage_state","balance","purchases","trial","catalogue","price_card"}
     assert set(data["tokens"])=={"balance","grants","pool"}
     assert set(data["access"])=={"status","source","ends_at"}
     assert data["subscription"]["plan_key"]=="known" and data["subscription"]["plan_name"]=="Known Plan"
@@ -141,7 +142,8 @@ def test_team_response_regression_and_payer_name_fallbacks(monkeypatch):
     pkg=TeamPackage.objects.create(owner=owner,plan_key="team",seats=2,starts_at=now-timedelta(days=1),ends_at=now+timedelta(days=2),stripe_ref="named-team")
     TeamSeat.objects.create(package=pkg,user=holder)
     payer_data=get(owner,monkeypatch); holder_data=get(holder,monkeypatch)
-    assert set(payer_data)=={"access","tokens","plans","subscription","team"}
+    assert {"access","tokens","plans","subscription","team"}<=set(payer_data)
+    assert set(payer_data)-{"access","tokens","plans","subscription","team"}=={"usage_state","balance","purchases","trial","catalogue","price_card"}
     assert set(payer_data["team"])=={"plan_key","plan_name","ends_at","seats_total","seats_used","seat_holders"}
     assert payer_data["team"]["plan_key"]=="team" and payer_data["team"]["plan_name"]=="Team Plan"
     assert payer_data["team"]["seats_total"]==2 and payer_data["team"]["seats_used"]==1
@@ -153,16 +155,19 @@ def test_team_response_regression_and_payer_name_fallbacks(monkeypatch):
     assert owner.email not in json.dumps(holder_data)
 
 
-def test_payer_query_count_stays_constant_with_more_holders_and_grants(monkeypatch,django_assert_max_num_queries):
+def test_payer_query_count_stays_constant_with_more_holders_and_grants(monkeypatch):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
     now=timezone.now(); owner=user("query-owner@example.test")
     pkg=TeamPackage.objects.create(owner=owner,plan_key="team",seats=12,starts_at=now-timedelta(days=1),ends_at=now+timedelta(days=3),stripe_ref="query-team")
     _pool_entry(pkg,"grant",20,20)
     personal=TokenAccount.objects.create(user=owner)
     for i in range(4): TokenEntry.objects.create(account=personal,kind="grant",amount=2,remaining=2,purpose="plan:basic")
     for i in range(2): TeamSeat.objects.create(package=pkg,user=user(f"query-holder-{i}@example.test"))
-    with django_assert_max_num_queries(13): get(owner,monkeypatch)
+    with CaptureQueriesContext(connection) as few: get(owner,monkeypatch)
     for i in range(2,12): TeamSeat.objects.create(package=pkg,user=user(f"query-holder-{i}@example.test"))
-    with django_assert_max_num_queries(13): get(owner,monkeypatch)
+    with CaptureQueriesContext(connection) as many: get(owner,monkeypatch)
+    assert len(many)==len(few)
 
 
 
@@ -203,7 +208,12 @@ def test_payer_name_never_falls_back_to_the_database_id(monkeypatch):
 def test_me_response_has_effective_block_without_limits(monkeypatch, settings):
     u = user("managed@example.test")
     settings.DCM_BILLING_APP = "synthetic"
-    settings.DCM_BILLING_PLAN_FEATURES = lambda app, plan: {"chat"}
+    declare_features(settings, "chat")
+    seed_entries(subscription_entry("personal", features=["chat"]))
+    now = timezone.now()
+    CentralPurchase.objects.create(user=u, app="synthetic", purchase_id="managed-purchase", product_id="personal",
+        kind="personal_monthly", status="active", period_start=now - timedelta(days=1),
+        period_end=now + timedelta(days=30))
     effective = get(u, monkeypatch)["effective"]
     assert effective["group"] == "user" and effective["features"] == ["chat"]
     assert effective["monthly_tokens"] is None and effective["purchase_allowed"] is True

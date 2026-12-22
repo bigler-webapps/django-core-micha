@@ -223,10 +223,6 @@ def test_a_partial_refund_made_in_stripe_reaches_refunded_cents_and_the_preview(
     payment=ContractPayment.objects.create(contract=contract,stripe_invoice_id="in-prov",stripe_payment_intent_id="pi-prov",amount_paid_cents=1000,currency="usd")
     for _ in range(2): assert process_stripe_event(charge_event("pi-prov",300))=="processed"  # the replay changes nothing
     payment.refresh_from_db(); assert payment.refunded_cents==300
-    request=RequestFactory().get("/withdrawal/"); request.user=u
-    from django_core_micha.billing.views import withdrawal_preview
-    body=json.loads(withdrawal_preview(request,purchase.pk).content)
-    assert body["refunded_cents"]==300 and body["refund_cents"]==700
     process_stripe_event(charge_event("pi-prov",100))  # an older, smaller total never lowers it
     payment.refresh_from_db(); assert payment.refunded_cents==300
 
@@ -376,7 +372,7 @@ def test_me_endpoint_names_a_plan_that_is_no_longer_offered(billing_config):
     assert "legacy" not in {p["key"] for p in body["plans"]}
 
 
-def test_every_contract_endpoint_is_a_404_for_an_app_without_contract_config(no_contract_config):
+def test_every_public_declaration_endpoint_is_a_404_for_an_app_without_contract_config(no_contract_config):
     from django_core_micha.billing import operator, views
     u=user(13); u.is_staff=True; u.is_superuser=True; u.save()
     factory=RequestFactory()
@@ -388,9 +384,6 @@ def test_every_contract_endpoint_is_a_404_for_an_app_without_contract_config(no_
         "public csrf":views.public_declarations_csrf(get("/public/declarations/csrf/")),
         "public submit":views.public_declarations(post("/public/declarations/")),
         "public confirm":views.public_declarations_confirm(post("/public/declarations/confirm/")),
-        "contracts":views.contracts_list(get("/contracts/")),
-        "cancel":views.contract_cancel(post("/contracts/x/cancel/"),"x"),
-        "withdraw":views.contract_withdraw(post("/contracts/x/withdraw/"),"x"),
     }
     with override_settings(SECURITY_DEFAULT_LEVEL="basic",SECURITY_LEVELS=("basic","strong"),INVITE_MIN_ROLE_LEVEL=2,AUTH_POLICY_WRITE_MIN_ROLE_LEVEL=3,
             INVITE_ADMIN_ROLES=(),ROLE_DEFINITIONS={"user":{"level":1}},DEFAULT_ROLE_CODE="user"):

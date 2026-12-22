@@ -31,5 +31,9 @@ class BillingConfig(AppConfig):
                 from .config import central_payment_settings
                 url, token, environment = central_payment_settings()
                 if not url or not token or environment not in {"production", "staging", "local", "test"}:
-                    errors.append(Error("BCO payment URL, token and valid environment are required.", id="dcm_billing.E005"))
+                    errors.append(Error("BCO payment URL, enrollment credential and valid environment are required.", id="dcm_billing.E005"))
+            from .purchase_catalogue import features_setting_problem
+            problem = features_setting_problem()
+            if problem:
+                errors.append(Error(problem, id="dcm_billing.E006"))
             return errors

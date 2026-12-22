@@ -78,14 +78,8 @@ def object_withdrawal_preview(contract, now):
 
 def perform_object_withdrawal(declaration):
     if declaration.contract.published_price_id:
-        from .central_payments import CentralPaymentClient, CentralUnavailable, CentralRefused
-        contract = declaration.contract
-        calculation = object_withdrawal_preview(contract, declaration.received_at)
-        try:
-            CentralPaymentClient(contract.app).withdraw(contract.stripe_object_id, calculation,
-                f"dcm-withdrawal:{contract.app}:{declaration.reference}")
-        except (CentralUnavailable, CentralRefused):
-            log.warning("Central object withdrawal remains pending declaration=%s", declaration.pk)
+        # A contract bought through the central path is withdrawn at BCO, never from the core.
+        Contract.objects.filter(pk=declaration.contract_id).update(needs_review=True, review_reason="central_contract_requires_bco")
         return
     from .contracts import _refund_row, _stop_future_charges, _stripe_refunded_cents, retry_refund
 

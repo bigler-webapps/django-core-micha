@@ -64,25 +64,6 @@ def test_immediate_end_leaves_other_credits(annual):
     assert (package.remaining, other.remaining) == (35, 10)
 
 
-def test_withdrawal_stops_windows_once_without_touching_other_credits(annual, monkeypatch):
-    from django_core_micha.billing.withdrawal import complete_withdrawal
-    paid(annual)
-    user, remote, _ = annual
-    sub = Subscription.objects.get()
-    package = credit_purchase(user, 35, reference="withdrawal-package")
-    other = grant_tokens(user, 10, expires_at=dt(2025, 1, 31), reference="withdrawal-other", purpose="other")
-    from django_core_micha.billing.models import PaymentDelivery
-    from django_core_micha.billing.payment_delivery import apply_delivery
-    payload = dict(PaymentDelivery.objects.get(kind="payment_confirmed").payload)
-    payload.update(delivery_id="withdrawal", sequence=2, kind="withdrawal_confirmed",
-                   refund_minor=10000, refund_id="re_withdraw", occurred_at=dt(2024, 2, 1).isoformat())
-    assert apply_delivery(payload) == "applied"
-    assert apply_delivery(payload) == "duplicate"
-    assert AnnualInstallment.objects.filter(status="ended").count() == 11
-    package.refresh_from_db(); other.refresh_from_db()
-    assert (package.remaining, other.remaining) == (35, 10)
-
-
 def test_legacy_term_changes_cadence_only_on_fresh_purchase(annual):
     user, remote, _ = annual
     sub = Subscription.objects.create(user=user, plan_key="personal", stripe_subscription_id=remote["id"],
@@ -97,13 +78,11 @@ def test_legacy_term_changes_cadence_only_on_fresh_purchase(annual):
     assert AnnualInstallment.objects.filter(subscription=fresh, index=0).count() == 1
 
 
-def test_reconcile_alone_reconstructs_paid_term(annual, monkeypatch, settings):
-    from django_core_micha.billing.tests.central_fakes import install
+def test_reconcile_alone_reconstructs_paid_term(annual, monkeypatch):
     from django_core_micha.billing.tests.test_installment_reconstruction import subscription
     subscription(annual)
     now = dt(2024, 5, 1)
     monkeypatch.setattr("django_core_micha.billing.installments.timezone.now", lambda: now)
-    install(monkeypatch, settings)  # central reconcile never needs Stripe; BCO has nothing to deliver
     assert not AnnualInstallment.objects.exists()
     call_command("billing_reconcile", stdout=StringIO())
     assert list(AnnualInstallment.objects.order_by("index").values_list("status", flat=True)) == ["missed", "missed", "missed", "granted"]

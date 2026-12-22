@@ -5,13 +5,14 @@ from django.db.models import Sum
 
 from .effective import resolve_effective_billing
 from .models import AISettlement, TeamPackage
+from .purchase_catalogue import declared_features
 
 TOKEN_PICO = 10**10
 
 
 def managed_policy(owner, feature, paid_plan, now):
-    # Absence of the trusted feature mapper preserves existing consumers.
-    if not getattr(settings, "DCM_BILLING_PLAN_FEATURES", None):
+    # An app that declares no features is not checked, which preserves existing consumers.
+    if not declared_features():
         return None
     # A team account has no unambiguous authenticated subject at this boundary.
     if isinstance(owner, TeamPackage):

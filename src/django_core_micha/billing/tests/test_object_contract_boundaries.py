@@ -4,12 +4,11 @@ from unittest.mock import Mock
 
 import pytest
 from django.contrib.auth import get_user_model
-from django.test import RequestFactory, override_settings
+from django.test import override_settings
 from django.utils import timezone
 
 from django_core_micha.billing.contracts import apply_cancellation, _stop_future_charges
 from django_core_micha.billing.models import BillingCustomer, Contract, Declaration, ObjectBillingSubject, ObjectSubscription
-from django_core_micha.billing.views import portal
 
 
 @pytest.mark.django_db
@@ -52,7 +51,7 @@ def test_object_cancellation_uses_subscription(monkeypatch):
 
 
 @pytest.mark.django_db
-def test_object_withdrawal_stops_only_its_subscription_and_account_portal_is_closed(monkeypatch):
+def test_object_withdrawal_stops_only_its_subscription(monkeypatch):
     payer = get_user_model().objects.create_user(username="object-payer-isolation")
     BillingCustomer.objects.create(user=payer, stripe_customer_id="customer")
     subject = ObjectBillingSubject.objects.create(app="cinema", object_key="one")
@@ -63,9 +62,7 @@ def test_object_withdrawal_stops_only_its_subscription_and_account_portal_is_clo
     cancel = Mock()
     create = Mock()
     monkeypatch.setattr("django_core_micha.billing.stripe_service._stripe", lambda: SimpleNamespace(Subscription=SimpleNamespace(cancel=cancel), billing_portal=SimpleNamespace(Session=SimpleNamespace(create=create))))
-    request = RequestFactory().post("/portal/"); request.user = payer
     with override_settings(DCM_BILLING_APP="cinema"):
-        assert portal(request).status_code == 409
         _stop_future_charges(contract, timezone.now())
     sub.refresh_from_db(); other_sub.refresh_from_db()
     cancel.assert_called_once_with("sub-one")

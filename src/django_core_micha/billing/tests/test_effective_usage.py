@@ -1,10 +1,16 @@
+from datetime import timedelta
+
 import pytest
 from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied
+from django.utils import timezone
 
+from django_core_micha.billing.effective_usage import managed_policy
 from django_core_micha.billing.metering import reserve_ai_cost, release_ai_reservation
 from django_core_micha.billing.metering_settlement import settle_ai_reservation
+from django_core_micha.billing.models import CentralPurchase
 from django_core_micha.billing.services import credit_purchase, token_balance
+from django_core_micha.billing.tests.central_fakes import declare_features, seed_entries, subscription_entry
 
 pytestmark = pytest.mark.django_db
 
@@ -12,9 +18,15 @@ pytestmark = pytest.mark.django_db
 @pytest.fixture
 def actor(settings):
     settings.DCM_BILLING_APP = "synthetic"
-    settings.DCM_BILLING_PLAN_FEATURES = lambda app, plan: {"chat"} if plan == "free" else {"chat", "paid"}
+    declare_features(settings, "chat", "paid")
+    seed_entries(subscription_entry("personal", features=["chat"]),
+                 subscription_entry("paid", features=["chat", "paid"]))
     settings.AI_MODEL_PRICES_USD_PER_MILLION = {"test": {"input": "10000", "output": "0", "currency": "CHF"}}
     user = get_user_model().objects.create_user(username="synthetic")
+    now = timezone.now()
+    CentralPurchase.objects.create(user=user, app="synthetic", purchase_id="synthetic-purchase",
+        product_id="personal", kind="personal_monthly", status="active",
+        period_start=now - timedelta(days=1), period_end=now + timedelta(days=30))
     credit_purchase(user, 4, reference="purchase")
     return user
 
@@ -50,21 +62,14 @@ def test_operator_internal_usage_does_not_debit(actor):
     assert token_balance(actor) == 4
 
 
-def test_paid_subscription_plan_resolves_features(actor):
-    from datetime import timedelta
-    from django.utils import timezone
+def test_purchased_product_resolves_plan_and_features(actor):
     from django_core_micha.billing.effective import resolve_effective_billing
-    from django_core_micha.billing.models import Subscription
-    now = timezone.now()
-    Subscription.objects.create(user=actor, plan_key="paid", stripe_subscription_id="synthetic-paid",
-        status="active", current_period_end=now + timedelta(days=1))
-    policy = resolve_effective_billing(app="synthetic", user=actor, paid_plan="free", now=now)
-    assert policy.plan == "paid" and "paid" in policy.features and policy.monthly_chf is None
+    CentralPurchase.objects.filter(user=actor).update(product_id="paid")
+    policy = resolve_effective_billing(app="synthetic", user=actor)
+    assert policy.plan == "paid" and policy.features == {"chat", "paid"} and policy.monthly_chf is None
 
 
 def test_team_metering_does_not_apply_personal_policy(actor, settings):
-    from datetime import timedelta
-    from django.utils import timezone
     from django_core_micha.billing.models import TeamPackage
     now = timezone.now()
     team = TeamPackage.objects.create(owner=actor, plan_key="team", seats=1,
@@ -72,8 +77,8 @@ def test_team_metering_does_not_apply_personal_policy(actor, settings):
     credit_purchase(team, 2, reference="team-purchase")
     assert reserve(team, "team-hold").internal_usage is False
     assert reserve(actor, "personal-hold").internal_usage is False
-    settings.DCM_BILLING_PLAN_FEATURES = None
-    assert reserve(actor, "legacy-hold").internal_usage is False
+    settings.DCM_BILLING_FEATURES = []
+    assert reserve(actor, "undeclared-hold").internal_usage is False
 
 
 def test_internal_hold_does_not_reserve_purchased_credit(actor):
@@ -92,10 +97,9 @@ def test_retry_remains_idempotent(actor):
 
 
 def test_underlying_plan_team_seat_owned_and_subscription(actor):
-    from datetime import timedelta
-    from django.utils import timezone
     from django_core_micha.billing.effective import resolve_effective_billing
     from django_core_micha.billing.models import Subscription, TeamPackage, TeamSeat
+    CentralPurchase.objects.filter(user=actor).delete()
     now = timezone.now()
     other = get_user_model().objects.create_user(username="synthetic-owner")
     owned = TeamPackage.objects.create(owner=actor, plan_key="owned", seats=1, starts_at=now-timedelta(days=1), ends_at=now+timedelta(days=1), stripe_ref="owned")
@@ -115,7 +119,7 @@ def test_effective_billing_keeps_entitlements_purchase_permission_and_metering(a
 
     policy = resolve_effective_billing(app="synthetic", user=actor)
     assert (policy.plan, policy.features, policy.monthly_chf, policy.request_chf) == (
-        "free", frozenset({"chat"}), None, None)
+        "personal", frozenset({"chat"}), None, None)
     assert require_purchase_permission(app="synthetic", user=actor).purchase_allowed
     with pytest.raises(PermissionDenied):
         reserve(actor, "feature-denied", feature="paid")
@@ -123,3 +127,28 @@ def test_effective_billing_keeps_entitlements_purchase_permission_and_metering(a
     settlement = settle_ai_reservation(actor, "metered", input_tokens=1, output_tokens=0)
     assert settlement.charged_pico == TOKEN_PICO
     assert token_balance(actor) == 3
+
+
+def test_enrolled_app_without_feature_declaration_is_not_checked(actor, settings):
+    settings.DCM_AI_POLICY_ENROLLMENT_CREDENTIAL = "synthetic-credential"
+    settings.DCM_BILLING_FEATURES = []
+    CentralPurchase.objects.filter(user=actor).delete()
+    assert managed_policy(actor, "chat", None, timezone.now()) is None
+
+
+def test_plain_user_without_purchase_is_rejected_when_a_feature_is_declared(actor):
+    CentralPurchase.objects.filter(user=actor).delete()
+    with pytest.raises(PermissionDenied):
+        managed_policy(actor, "chat", None, timezone.now())
+
+
+@pytest.mark.parametrize("group", ["privileged", "operator"])
+def test_unlimited_groups_pass_with_all_declared_features_without_purchase(actor, group):
+    from django_core_micha.ai_policy.models import UserBillingGroup
+    CentralPurchase.objects.filter(user=actor).delete()
+    if group == "operator":
+        make_operator(actor)
+    else:
+        UserBillingGroup.objects.create(user=actor, group="privileged")
+    policy = managed_policy(actor, "paid", None, timezone.now())
+    assert (policy.group, policy.features) == (group, frozenset({"chat", "paid"}))

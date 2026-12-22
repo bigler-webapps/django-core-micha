@@ -111,12 +111,6 @@ def _access(actor, context):
         Q(ended_at__isnull=True) | Q(ended_at__gt=now)).order_by("-starts_at").first()
     if not term and package.purchase_attempt.context == "team_subscription":
         raise MeteringError("team_expired")
-    if term and package.term_start != term.starts_at:
-        from .models import PaymentDelivery
-        delivery = PaymentDelivery.objects.get(contract_ref=package.stripe_ref,
-            kind="payment_confirmed", payload__payment_ref=term.settlement_reference, status="applied")
-        package.term_start, package.term_revision = term.starts_at, delivery.sequence
-        package.save(update_fields=["term_start", "term_revision"])
     if term:
         from .team_grants import grant_due
         grant_due(term, now=now)

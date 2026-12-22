@@ -1,18 +1,16 @@
 import json
 from datetime import timedelta
-from types import SimpleNamespace
 
 import pytest
-from django.db import transaction
 from django.test import RequestFactory
 from django.utils import timezone
 
 from django_core_micha.assistant.masking_modes import MaskingCapability, WorkloadMasking
-from django_core_micha.billing import stripe_service
 from django_core_micha.billing.installments import issue_due_installments
-from django_core_micha.billing.models import AnnualInstallment, PublishedPriceIdentity, Refund, Subscription
+from django_core_micha.billing.models import AnnualInstallment, Subscription
+from django_core_micha.billing.purchase_sync import sync_purchases
+from django_core_micha.billing.tests.central_fakes import install, purchase, seed_entries, subscription_entry
 from django_core_micha.billing.tests.test_annual_installments import annual, dt, paid
-from django_core_micha.billing.tests.test_installment_refund_terms import contract_and_payment
 from django_core_micha.billing.views import checkout
 from django_core_micha.privacy.models import PrivacyChoice, PrivacyDecision, PrivacyReceipt
 
@@ -36,26 +34,17 @@ def test_sale_lifecycle_preserves_privacy_and_masking(annual, settings, monkeypa
     before = [list(model.objects.values()) for model in privacy_models]
     capability = getattr(settings, "DCM_ASSISTANT_MASKING_CAPABILITY", None)
 
-    from django_core_micha.billing.tests.central_fakes import FakeCentral
-    from django_core_micha.billing import central_payments
-    settings.BCO_PAYMENTS_URL = "https://bco.example.test"
-    settings.BCO_PAYMENTS_TOKEN = "synthetic-token"
-    settings.BCO_PAYMENTS_ENVIRONMENT = "test"
-    monkeypatch.setattr(central_payments, "_transport", FakeCentral())
-    from django_core_micha.billing.models import CheckoutAttempt
-    CheckoutAttempt.objects.filter(reference="checkout-annual").update(stripe_session_id="previous-provider")
-    request = RequestFactory().post("/checkout", data=json.dumps({"plan_key": "personal", "term": "year", "currency": "chf", "offer_revision": 1}), content_type="application/json")
+    fake = install(monkeypatch, settings)
+    seed_entries(subscription_entry("personal"), app_id="sample")
+    request = RequestFactory().post("/checkout", data=json.dumps({"product_id": "personal", "currency": "chf"}), content_type="application/json")
     request.user = annual[0]
-    settings.DCM_BILLING_PLAN_FEATURES = lambda app, plan: set()
     assert checkout(request).status_code == 200
+    fake.purchases = [purchase(annual[0])]
+    assert sync_purchases()["applied"] == 1
     paid(annual)
-    from django_core_micha.billing.models import PaymentDelivery
-    from django_core_micha.billing.payment_delivery import apply_delivery
     issue_due_installments(Subscription.objects.get(), dt(2024, 2, 29))
     assert AnnualInstallment.objects.count() == 2
-    payload = dict(PaymentDelivery.objects.get(kind="payment_confirmed").payload)
-    payload.update(delivery_id="privacy-refund", sequence=2, kind="refund_confirmed", refund_minor=12000,
-                   refund_id="re_privacy", occurred_at=dt(2024, 3, 1).isoformat())
-    assert apply_delivery(payload) == "applied"
+    fake.purchases[0]["status"] = "refunded"
+    assert sync_purchases()["applied"] == 1
     assert before == [list(model.objects.values()) for model in privacy_models]
     assert getattr(settings, "DCM_ASSISTANT_MASKING_CAPABILITY", None) == capability

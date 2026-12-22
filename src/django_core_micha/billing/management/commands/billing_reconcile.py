@@ -23,11 +23,6 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         from django.conf import settings
         app = getattr(settings, "DCM_BILLING_APP", "")
-        from django_core_micha.billing.config import central_payments_enabled
-        if central_payments_enabled():  # apps without a billing config keep the legacy reconciliation
-            from django_core_micha.billing.central_reconcile import reconcile_central
-            self.stdout.write(str(reconcile_central()))
-            return
         try:
             stripe = _stripe()
             since = parse_datetime(options["since"]) if options["since"] else django_timezone.now() - timedelta(days=7)

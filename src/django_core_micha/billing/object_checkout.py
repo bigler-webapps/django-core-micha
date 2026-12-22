@@ -37,13 +37,7 @@ def start_object_checkout(*, user, object_key, plan_key, idempotency_key, author
     if not isinstance(idempotency_key, str) or not re.fullmatch(r"[A-Za-z0-9_-]{16,64}", idempotency_key, flags=re.ASCII):
         raise ValueError("invalid_idempotency_key")
     cfg = load_billing_config()
-    from .config import central_payments_enabled
-    if central_payments_enabled():
-        from .central_object_checkout import start_central_object_checkout
-        return start_central_object_checkout(user=user, object_key=object_key, plan_key=plan_key,
-            idempotency_key=idempotency_key, term=term, currency=currency,
-            offer_revision=offer_revision, locale=locale, return_context=return_context, cfg=cfg)
-    plan = next ( (p for p in cfg.plans if p.key == plan_key and p.kind == "object_subscription" and p.available), None)
+    plan =next ( (p for p in cfg.plans if p.key == plan_key and p.kind == "object_subscription" and p.available), None)
     if plan is None:
         raise LookupError("unknown_plan")
     subject, _ = ObjectBillingSubject.objects.get_or_create(app=cfg.app, object_key=object_key)

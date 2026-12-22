@@ -246,13 +246,3 @@ def test_replayed_webhook_event_id_completes_once(monkeypatch, django_capture_on
     assert p.status == "withdrawn" and StripeEvent.objects.filter(event_id="evt-replay", status="processed").count() == 1
     assert len(mail.outbox) == 1
 
-
-def test_post_response_after_a_webhook_completion_reports_the_stored_result(monkeypatch, django_capture_on_commit_callbacks):
-    from django_core_micha.billing.views import withdrawal_execute
-    import json
-    u = user(11); p = purchase(u); fake_stripe(monkeypatch)
-    with override_settings(DCM_BILLING_APP="app"), django_capture_on_commit_callbacks(execute=True):
-        process_stripe_event(event(refund_for(p, amount=650)))
-        request = RequestFactory().post("/withdrawal/", data=json.dumps({"confirm": True}), content_type="application/json"); request.user = u
-        body = json.loads(withdrawal_execute(request, p.pk).content)
-    assert body["already_withdrawn"] is True and body["refund_cents"] == 650 and body["calculation"]

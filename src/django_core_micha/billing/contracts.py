@@ -123,7 +123,7 @@ def contract_summary(contract, now=None):
             "token_allowance":allowance} if can_charge and amount is not None else None,
         "cancel_effective_at":contract.cancel_effective_at.isoformat() if contract.cancel_effective_at else None,
         "withdrawal":{"eligible":elig.eligible,"reason":elig.reason,"deadline":elig.deadline.isoformat()},
-        "declarations":[{"reference":d.reference,"kind":d.kind,"status":"refused" if d.central_withdrawal.get("state")=="refused" else d.status, **({"code":d.central_withdrawal["code"]} if d.central_withdrawal.get("state")=="refused" else {}),"received_at":d.received_at.isoformat(),
+        "declarations":[{"reference":d.reference,"kind":d.kind,"status":d.status,"received_at":d.received_at.isoformat(),
             "effective_at":d.effective_at.isoformat() if d.effective_at else None} for d in contract.declarations.order_by("received_at","pk")],
         "refunds":[{"status":r.status,"amount_cents":r.amount_cents,"currency":r.currency,"due_by":r.due_by.isoformat()} for r in contract.refunds.order_by("created_at","pk")]}
 
@@ -214,6 +214,16 @@ def ensure_contract_schedule(contract):
     return create_continuation_schedule(contract.pk)
 
 
+def _review_central_contract(declaration):
+    """A contract sold through the former central path cannot be changed here; keep the declaration for an operator."""
+    contract=declaration.contract
+    contract.needs_review=True; contract.review_reason="central_contract_requires_bco"
+    contract.save(update_fields=("needs_review","review_reason","updated_at"))
+    declaration.status="needs_review"; declaration.decision_note="central_contract_requires_bco"
+    declaration.save(update_fields=("status","decision_note"))
+    return declaration
+
+
 def apply_cancellation(declaration, *, operator_accepted=False):
     # Serialize object cancellation with billing state changes.
     if declaration.contract and declaration.contract.kind == "object_subscription":
@@ -251,10 +261,7 @@ def _apply_cancellation(declaration, *, operator_accepted=False):
         declaration.status="needs_review"; declaration.save(update_fields=("status",))
         return declaration
     if contract.published_price_id:
-        from .central_payments import CentralPaymentClient
-        CentralPaymentClient(contract.app).cancel_at_term_end(contract.stripe_object_id,
-            str(declaration.user_id or contract.user_id))
-        return declaration
+        return _review_central_contract(declaration)
     now=timezone.now()
     if effective > (sub.current_period_end or now):
         declaration.status="scheduled"; declaration.effective_at=effective
@@ -411,8 +418,7 @@ def apply_withdrawal(declaration, *, operator_accepted=False):
     contract=declaration.contract
     if not contract: return declaration
     if contract.published_price_id:
-        from .central_withdrawal import request_declaration_withdrawal
-        return request_declaration_withdrawal(declaration, operator_accepted=operator_accepted)
+        return _review_central_contract(declaration)
     eligible=withdrawal_eligibility(contract,declaration.received_at)
     if not eligible.eligible and not operator_accepted:
         contract.needs_review=True; contract.review_reason=eligible.reason
@@ -432,6 +438,7 @@ def apply_withdrawal(declaration, *, operator_accepted=False):
 def _perform_withdrawal(declaration_id):
     declaration=Declaration.objects.select_related("contract","contract__purchase").get(pk=declaration_id)
     contract=declaration.contract; now=declaration.received_at
+    if contract.published_price_id: return _review_central_contract(declaration)  # never changed through Stripe
     if contract.kind=="object_subscription":
         from .object_withdrawal import perform_object_withdrawal
         return perform_object_withdrawal(declaration)

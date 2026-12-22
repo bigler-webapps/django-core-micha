@@ -1,22 +1,26 @@
 import hashlib, hmac, json, re
-import secrets
 from datetime import datetime, timezone as dt_timezone
 from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
+from django.apps import apps
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.db.models import Sum, Count, F, Q
-from django.http import JsonResponse
+from django.http import HttpResponse, JsonResponse
 from django.utils import timezone
 from django.views.decorators.http import require_GET, require_http_methods
 from django.views.decorators.csrf import csrf_exempt, csrf_protect, ensure_csrf_cookie
 from . import seat_invitations
 from .config import load_billing_config
-from .models import TeamPackage, TeamSeat, AICostRecord, TokenEntry, Purchase, CheckoutAttempt, Contract, ContractPayment, Declaration, Refund
+from .models import TeamPackage, TeamSeat, AICostRecord, TokenEntry, CheckoutAttempt, CentralPurchase, Contract
+from .purchase_actions import PurchaseActionError, cancel, resume
+from .purchase_catalogue import entries, features_of, declared_features
+from .purchase_checkout import PurchaseCheckoutError, new_attempt_reference, start_checkout
+from .purchase_sync import sync_purchases
 from .services import access_state, token_balance, models_q_expiry
-from .models import BillingCustomer, StripeEvent
+from .models import StripeEvent
 from .stripe_service import checkout_session_params, get_customer, process_stripe_event
-from .withdrawal import eligibility, refund_amount, withdraw as execute_withdrawal
+from .trial import TrialError, activate_trial, trial_state
 
 _CHECKOUT_LOCALES = ("de", "en", "fr")
 
@@ -38,10 +42,6 @@ def _attempt_locale(reference):
         return match.group(1)
     return None
 
-
-def _new_attempt_reference(locale):
-    token = secrets.token_urlsafe(24)
-    return f"v1-{locale}-{token}" if locale is not None else token
 
 def _plans(*, team_subscriptions=False):
     config=load_billing_config()
@@ -75,6 +75,21 @@ def _grant_origin(entry):
     if entry.purpose.startswith("plan:"): return "plan"
     if entry.purpose == "trial": return "trial"
     return "credit"
+
+def _purchase_row(row):
+    return {"id":row.purchase_id,"kind":row.kind,"status":row.status,"period_end":row.period_end.isoformat() if row.period_end else None,"product_id":row.product_id}
+
+def _purchase_state(user):
+    """The keys of ``me`` that describe the central purchase path."""
+    rows=CentralPurchase.objects.filter(user=user,app=getattr(settings,"DCM_BILLING_APP","")).order_by("-created_at","-pk")
+    state={"usage_state":None,"balance":token_balance(user),"purchases":[_purchase_row(row) for row in rows],"trial":trial_state(user),
+        "catalogue":[{"id":e["id"],"kind":e["kind"],"name":e.get("name"),"prices":e["prices"],"tokens":e.get("tokens"),"features":features_of(e),"duration_days":e.get("duration_days")} for e in entries()],
+        "price_card":{}}
+    if apps.is_installed("django_core_micha.ai_policy"):
+        from django_core_micha.ai_policy import ai_guard, app_config
+        state["usage_state"]=ai_guard.usage_state(user)
+        state["price_card"]={model["id"]:ai_guard.price_card(model["id"]) for model in app_config.models()}
+    return state
 
 @require_GET
 def me(request):
@@ -122,7 +137,8 @@ def me(request):
     result={"access":{"status":s.status,"source":s.source,"ends_at":s.ends_at.isoformat() if s.ends_at else None},"tokens":{"balance":token_balance(request.user),"grants":grants,"pool":pool},"plans":_plans(team_subscriptions=True) if verified is not None else _plans(),"subscription":subscription,"team":team}
     if verified is not None:
         result["team_subscription"] = team_state(request, verified)
-    if getattr(settings, "DCM_BILLING_PLAN_FEATURES", None):
+    result.update(_purchase_state(request.user))
+    if declared_features():
         from .effective import resolve_effective_billing
         effective = resolve_effective_billing(app=getattr(settings, "DCM_BILLING_APP", ""), user=request.user)
         if effective:
@@ -186,52 +202,6 @@ def cost_report(request):
         for r in rows.values("purpose","unit").annotate(calls=Count("id"),seconds=Sum("audio_seconds"),cost=Sum("cost_usd_micros")).order_by("purpose","unit")]
     return JsonResponse({"app":getattr(settings,"DCM_BILLING_APP",""),"month":month,"calls":agg["calls"] or 0,"ai_cost_usd_micros":agg["cost"] or 0,"input_tokens":agg["inp"] or 0,"output_tokens":agg["out"] or 0,"cache_tokens":agg["cache"] or 0,"audio_seconds":str(agg["seconds"] or 0),"tokens_debited":-debit,"by_model":by,"by_purpose":by_purpose})
 
-def _published_checkout(request,cfg,data,locale):
-    """Create a central checkout from the accepted, server-side offer."""
-    from .central_payments import CentralRefused, CentralUnavailable
-    from .config import load_checkout_contexts
-    from .published_checkout import PublishedCheckoutError, personal_checkout, resolve_published_checkout, retry_price_for_personal
-    data=data if isinstance(data,dict) else {}
-    try:
-        context=data.get("context")
-        idem=data.get("idempotency_key")
-        # The default context depends on the accepted offer kind.
-        candidate=next((p for p in cfg.plans if p.key==data.get("plan_key") and p.interval==data.get("term")),None)
-        retry_context=context or ("published_personal" if candidate and candidate.kind=="subscription" else "default")
-        resolver = getattr(settings, "DCM_BILLING_TEAM_CONTEXT", None)
-        team = resolver(request) if resolver else None
-        retry_ref=retry_price_for_personal(cfg,data,request.user,locale,retry_context,idem,
-                                           team_context=team)
-        plan,price=resolve_published_checkout(cfg,data,retry_price_ref=retry_ref)
-        if plan.kind == "object_subscription":
-            return JsonResponse({"detail":"unknown_plan"},status=400)
-        if team is not None and plan.kind not in ("team_package", "team_subscription"):
-            return JsonResponse({"detail": "team_purchase_required"}, status=403)
-        if plan.kind == "team_subscription":
-            from uuid import UUID
-            from .team_billing import TeamContext
-            try:
-                requested_team = UUID(data.get("team_uuid"))
-            except (TypeError, ValueError, AttributeError):
-                return JsonResponse({"detail":"team_uuid_required"},status=400)
-            if not isinstance(team, TeamContext) or requested_team != team.team:
-                return JsonResponse({"detail":"team_mismatch"},status=403)
-        if context is not None:
-            contexts,_=load_checkout_contexts()
-            if not isinstance(context,str) or context not in contexts:
-                return JsonResponse({"detail":"unknown_context"},status=400)
-            if not isinstance(idem,str) or not re.fullmatch(r"[A-Za-z0-9_-]{16,64}",idem,flags=re.ASCII):
-                return JsonResponse({"detail":"invalid_idempotency_key"},status=400)
-        else:
-            context="published_personal" if plan.kind == "subscription" else "default"
-            idem=None
-        attempt=personal_checkout(cfg,plan,price,request.user,locale,context=context,idempotency_key=idem,
-                                  team_context=team)
-        return JsonResponse(_checkout_body(attempt.stripe_checkout_url,attempt if data.get("context") is not None else None))
-    except PublishedCheckoutError as exc: return JsonResponse({"detail":str(exc)},status=400)
-    except CentralRefused as exc: return JsonResponse({"detail":exc.code},status=exc.status)
-    except CentralUnavailable: return JsonResponse({"detail":"payments_unavailable"},status=502)
-
 @csrf_protect
 @require_http_methods(["POST"])
 def checkout(request):
@@ -244,9 +214,9 @@ def checkout(request):
     if isinstance(data, dict):
         try: locale = _checkout_locale(data)
         except ValueError: return JsonResponse({"detail":"invalid_locale"},status=400)
-    cfg=load_billing_config()
-    if getattr(cfg,"currency",False) is None:  # opted-in published catalogue (legacy configs always have a currency)
-        return _published_checkout(request,cfg,data,locale)
+    if isinstance(data,dict) and "product_id" in data:  # central purchase path; a plan_key body is the legacy path
+        try: return JsonResponse(start_checkout(request.user,data["product_id"],data.get("currency"),locale))
+        except PurchaseCheckoutError as exc: return JsonResponse({"detail":exc.code},status=exc.status)
     if isinstance(data,dict) and data.get("context") is not None:
         return _contextual_checkout(request,data,locale)
     try:
@@ -263,9 +233,13 @@ def checkout(request):
     return JsonResponse(_checkout_body(session.url))
 
 def _attempt_data(attempt):
-    from .config import central_payments_enabled
-    central = central_payments_enabled()
-    status="expired" if not central and attempt.status=="open" and attempt.expires_at and attempt.expires_at<=timezone.now() else attempt.status
+    status=attempt.status
+    # A central attempt carries no Stripe price; its payment shows as a purchase of the product.
+    if not attempt.stripe_price_id and CentralPurchase.objects.filter(user=attempt.user_id,app=attempt.app,product_id=attempt.plan_key,
+            status__in=("active","cancel_scheduled"),created_at__gte=attempt.created_at).exists():
+        status="paid"
+    elif status=="open" and attempt.expires_at and attempt.expires_at<=timezone.now():
+        status="expired"
     return {"reference":attempt.reference,"context":attempt.context,"plan_key":attempt.plan_key,"status":status,
             "created_at":attempt.created_at.isoformat(),"expires_at":attempt.expires_at.isoformat() if attempt.expires_at else None}
 
@@ -299,7 +273,7 @@ def _contextual_checkout(request,data,locale):
         except LookupError: return JsonResponse({"detail":"unknown_plan"},status=400)
         try:
             with transaction.atomic():
-                attempt=CheckoutAttempt.objects.create(reference=_new_attempt_reference(locale),user=request.user,app=app,plan_key=plan.key,
+                attempt=CheckoutAttempt.objects.create(reference=new_attempt_reference(locale),user=request.user,app=app,plan_key=plan.key,
                     context=context,idempotency_key=idem,stripe_price_id=price.stripe_price_id)
         except IntegrityError:
             attempt=CheckoutAttempt.objects.get(user=request.user,app=app,idempotency_key=idem)
@@ -331,10 +305,8 @@ def checkout_attempt(request,reference):
     if not request.user.is_authenticated: return JsonResponse({"detail":"authentication_required"},status=401,headers=response_headers)
     attempt=CheckoutAttempt.objects.filter(reference=reference,user=request.user,app=getattr(settings,"DCM_BILLING_APP","")).first()
     if attempt is None: return JsonResponse({"detail":"attempt_not_found"},status=404,headers=response_headers)
-    from .config import central_payments_enabled
-    if attempt.status not in ("paid","failed","expired") and (central_payments_enabled() or Contract.objects.filter(user=request.user,app=getattr(settings,"DCM_BILLING_APP",""),published_price__isnull=False).exists()) and _attempt_pull_due(attempt):
-        from .central_sync import pull_and_apply
-        pull_and_apply(max_pages=1)
+    if not attempt.stripe_price_id and attempt.status not in ("paid","failed","expired") and _attempt_pull_due(attempt):
+        sync_purchases()
         attempt.refresh_from_db()
     return JsonResponse(_checkout_body(None,attempt),headers=response_headers)
 
@@ -344,147 +316,37 @@ def _attempt_pull_due(attempt):
     try: return bool(cache.add(f"dcm-billing-attempt-pull:{attempt.app}:{attempt.reference}",1,timeout=10))
     except Exception: return False
 
-@csrf_protect
-@require_http_methods(["POST"])
-def portal(request):
-    if not request.user.is_authenticated:
-        return JsonResponse({"detail":"authentication_required"},status=401)
-    from .config import central_payments_enabled
-    if central_payments_enabled():
-        try: data=json.loads(request.body or b"{}")
-        except (ValueError,UnicodeDecodeError): return JsonResponse({"detail":"invalid_json"},status=400)
-        if not isinstance(data,dict) or not isinstance(data.get("contract_reference"),str):
-            return JsonResponse({"detail":"contract_reference_required"},status=400)
-        contract=Contract.objects.filter(app=getattr(settings,"DCM_BILLING_APP",""),reference=data["contract_reference"]).first()
-        if not contract or contract.user_id != request.user.pk:
-            return JsonResponse({"detail":"forbidden"},status=403)
-        from .team_contracts import may_manage
-        if not may_manage(request, contract):
-            return JsonResponse({"detail":"forbidden"},status=403)
-        if contract.published_price_id:
-            from .central_payments import CentralPaymentClient, CentralRefused, CentralUnavailable
-            try:
-                result=CentralPaymentClient().portal(str(request.user.pk),contract.stripe_object_id,
-                    getattr(settings,"DCM_BILLING_PORTAL_RETURN_URL",""))
-            except (CentralUnavailable,CentralRefused):
-                return JsonResponse({"detail":"payments_unavailable"},status=502)
-            url=result.get("url")
-            if not isinstance(url,str) or not url:
-                return JsonResponse({"detail":"payments_unavailable"},status=502)
-            response=JsonResponse({"url":url}); response["Cache-Control"]="no-store"
-            return response
-    customer=BillingCustomer.objects.filter(user=request.user).first()
-    if not customer:
-        return JsonResponse({"detail":"no_customer"},status=404)
-    # A customer-wide portal can modify every subscription, including other objects.
-    from .models import ObjectCheckoutAttempt, ObjectSubscription
-    from django.db.models import Q
-    unsafe=Q(stripe_customer_id=customer.stripe_customer_id) | Q(stripe_customer_id="")
-    unsafe_attempt=Q(stripe_customer_id=customer.stripe_customer_id) | Q(stripe_customer_id="", isolated_customer_flow=False)
-    if (ObjectSubscription.objects.filter(unsafe, payer=request.user).exists() or
-            ObjectCheckoutAttempt.objects.filter(unsafe_attempt, payer=request.user).exists()):
-        return JsonResponse({"detail":"portal_unavailable"},status=409)
-    try:
-        from .stripe_service import _stripe
-        session=_stripe().billing_portal.Session.create(customer=customer.stripe_customer_id,
-            return_url=getattr(settings,"DCM_BILLING_PORTAL_RETURN_URL",""))
-    except Exception:
-        return JsonResponse({"detail":"portal_unavailable"},status=502)
-    return JsonResponse({"url":session.url})
+def _no_store(body, status=200):
+    response=JsonResponse(body,status=status); response["Cache-Control"]="no-store"
+    return response
 
-@csrf_protect
-@require_GET
-def withdrawal_list(request):
-    if not request.user.is_authenticated: return JsonResponse({"detail":"authentication_required"},status=401)
-    now=timezone.now()
-    rows=[]
-    contracts={c.purchase_id:c for c in Contract.objects.filter(user=request.user,app=getattr(settings,"DCM_BILLING_APP",""),purchase__isnull=False)}
-    for p in Purchase.objects.filter(user=request.user).order_by("-purchased_at"):
-        result=eligibility(p,now)
-        row={"id":p.pk,"kind":p.kind,"plan_key":p.plan_key,"purchased_at":p.purchased_at.isoformat(),"amount_paid_cents":p.amount_paid_cents,"currency":p.currency,"eligible":result.eligible,"reason":result.reason,"withdrawn_at":p.withdrawn_at.isoformat() if p.withdrawn_at else None}
-        contract=contracts.get(p.pk)
-        if contract and contract.withdrawal_policy=="full":
-            from .contracts import withdrawal_eligibility
-            full=withdrawal_eligibility(contract,now); row.update({"deadline":full.deadline.isoformat(),"policy":"full","eligible":full.eligible,"reason":full.reason})
-        rows.append(row)
-    return JsonResponse({"purchases":rows})
-
-def _purchase_or_404(request, purchase_id):
-    from django.shortcuts import get_object_or_404
-    return get_object_or_404(Purchase,user=request.user,pk=purchase_id)
-
-@csrf_protect
-@require_GET
-def withdrawal_preview(request,purchase_id):
-    if not request.user.is_authenticated: return JsonResponse({"detail":"authentication_required"},status=401)
-    p=_purchase_or_404(request,purchase_id); now=timezone.now()
-    if p.kind=="object_subscription":
-        contract=Contract.objects.filter(purchase=p,app=getattr(settings,"DCM_BILLING_APP","")).first()
-        if not contract: return JsonResponse({"code":"contract_missing"},status=409)
-        from .contracts import withdrawal_eligibility
-        from .object_withdrawal import object_withdrawal_preview
-        result=withdrawal_eligibility(contract,now)
-        try: amounts=object_withdrawal_preview(contract,now)
-        except Exception:
-            return JsonResponse({"code":"withdrawal_preview_unavailable"},status=503)
-        return JsonResponse({"policy":contract.withdrawal_policy,"eligible":result.eligible,"reason":result.reason,"deadline":result.deadline.isoformat(),**amounts})
-    contract=Contract.objects.filter(purchase=p,app=getattr(settings,"DCM_BILLING_APP",""),withdrawal_policy="full").first()
-    if contract:
-        from .contracts import withdrawal_eligibility
-        result=withdrawal_eligibility(contract,now); payments=list(contract.payments.all())
-        amount=sum(int(x.amount_paid_cents) for x in payments); refunded=sum(int(x.refunded_cents) for x in payments)
-        return JsonResponse({"policy":"full","eligible":result.eligible,"reason":result.reason,"deadline":result.deadline.isoformat(),"amount_paid_cents":amount,"refunded_cents":refunded,"refund_cents":max(0,amount-refunded),"currency":(payments[0].currency if payments else p.currency)})
-    eligible=eligibility(p,now); calc=refund_amount(p,now)
-    line=f"Paid {p.amount_paid_cents} {p.currency}; time share {calc.time_share_cents}; token share {calc.token_share_cents}; amount used {calc.used_cents}; refund {calc.refund_cents} {p.currency}."
-    return JsonResponse({"eligible":eligible.eligible,"reason":eligible.reason,"amount_paid_cents":p.amount_paid_cents,"currency":p.currency,"time_share_cents":calc.time_share_cents,"token_share_cents":calc.token_share_cents,"used_cents":calc.used_cents,"refund_cents":calc.refund_cents,"calculation":line})
 
 @csrf_protect
 @require_http_methods(["POST"])
-def withdrawal_execute(request,purchase_id):
+def trial(request):
     if not request.user.is_authenticated: return JsonResponse({"detail":"authentication_required"},status=401)
-    import json
-    p=_purchase_or_404(request,purchase_id)
-    contract=Contract.objects.filter(purchase=p,app=getattr(settings,"DCM_BILLING_APP","")).filter(Q(withdrawal_policy="full") | Q(published_price__isnull=False)).first()
-    if not contract and p.kind=="object_subscription":
-        contract=Contract.objects.filter(purchase=p,app=getattr(settings,"DCM_BILLING_APP","")).first()
-        if not contract: return JsonResponse({"code":"contract_missing"},status=409)
-    if contract:
-        try: data=json.loads(request.body or b"{}")
-        except (ValueError,UnicodeDecodeError): return JsonResponse({"code":"invalid_json"},status=400)
-        if not isinstance(data,dict) or data.get("confirm") is not True: return JsonResponse({"code":"confirmation_required"},status=400)
-        from .declarations import create_owner_declaration
-        with transaction.atomic():
-            from .declarations import _lock_object_subject
-            _lock_object_subject(contract)
-            locked=Contract.objects.select_for_update().get(pk=contract.pk)
-            declaration=Declaration.objects.filter(contract=locked,kind="withdrawal",channel="account").order_by("-received_at","-pk").first()
-            if not declaration or declaration.status in ("needs_review","rejected"):
-                declaration=create_owner_declaration(locked,"withdrawal")
-        p.refresh_from_db()
-        declaration.refresh_from_db()
-        central=declaration.central_withdrawal
-        if central.get("state")=="refused":
-            return JsonResponse({"status":"refused","code":central["code"],"declaration_reference":declaration.reference,"refund_status":"refused","refund_cents":central["calculation"]["refund_cents"],"withdrawn_at":None})
-        refunds=list(Refund.objects.filter(declaration=declaration))
-        payment_total=sum(x.amount_paid_cents for x in contract.payments.all())
-        refunded_total=sum(x.refunded_cents for x in contract.payments.all())
-        complete=declaration.status=="effective" if contract.kind=="object_subscription" else refunded_total>=payment_total
-        refund_status=next((r.status for r in refunds if r.status not in ("succeeded","cancelled")),"succeeded" if complete else "pending")
-        return JsonResponse({"status":declaration.status,"declaration_reference":declaration.reference,
-            "refund_status":refund_status,
-            "refund_cents":sum(r.amount_cents for r in refunds),"withdrawn_at":p.withdrawn_at.isoformat() if p.withdrawn_at else None})
-    if p.status=="withdrawn":
-        return JsonResponse({"already_withdrawn":True,"withdrawn_at":p.withdrawn_at.isoformat() if p.withdrawn_at else None,"refund_cents":p.refund_cents or 0,"currency":p.currency,"calculation":p.withdrawal_note})
-    try: data=json.loads(request.body or b"{}")
-    except (ValueError,UnicodeDecodeError): return JsonResponse({"detail":"invalid_json"},status=400)
-    if not isinstance(data,dict) or data.get("confirm") is not True: return JsonResponse({"detail":"confirmation_required"},status=400)
-    try: calc,already=execute_withdrawal(p)
-    except ValueError as exc: return JsonResponse({"code":str(exc)},status=409)
-    except Exception: return JsonResponse({"code":"withdrawal_unavailable"},status=502)
-    p.refresh_from_db()  # the stored result: a webhook may have completed the withdrawal first
-    return JsonResponse({"already_withdrawn":already,"refund_cents":p.refund_cents if already else calc.refund_cents,"currency":p.currency,"withdrawn_at":p.withdrawn_at.isoformat() if p.withdrawn_at else timezone.now().isoformat(),"calculation":p.withdrawal_note})
+    try: activate_trial(request.user)
+    except TrialError as exc: return _no_store({"detail":exc.code},exc.status)
+    return _no_store(trial_state(request.user))
 
-from django.http import HttpResponse
+
+def _purchase_action(request, purchase_id, action):
+    if not request.user.is_authenticated: return JsonResponse({"detail":"authentication_required"},status=401)
+    try: row=action(request.user,purchase_id)
+    except PurchaseActionError as exc: return _no_store({"detail":exc.code},exc.status)
+    return _no_store(_purchase_row(row))
+
+
+@csrf_protect
+@require_http_methods(["POST"])
+def purchase_cancel(request, purchase_id):
+    return _purchase_action(request,purchase_id,cancel)
+
+
+@csrf_protect
+@require_http_methods(["POST"])
+def purchase_resume(request, purchase_id):
+    return _purchase_action(request,purchase_id,resume)
 
 
 def _contract_config_enabled():
@@ -538,95 +400,9 @@ def public_declarations_confirm(request):
     return response
 
 
-@csrf_protect
-@require_GET
-def contracts_list(request):
-    if not _contract_config_enabled(): return JsonResponse({"code":"not_found"},status=404)
-    if not request.user.is_authenticated: return JsonResponse({"detail":"authentication_required"},status=401)
-    from .contracts import contract_summary
-    rows=Contract.objects.filter(user=request.user,app=getattr(settings,"DCM_BILLING_APP","" )).exclude(kind="team_subscription").order_by("-started_at","-pk")
-    response=JsonResponse({"contracts":[contract_summary(c) for c in rows]}); response["Cache-Control"]="no-store"
-    return response
-
-
-def _own_contract(request,reference):
-    from django.shortcuts import get_object_or_404
-    contract = get_object_or_404(Contract.objects.select_related("purchase","user"),reference=reference,user=request.user,app=getattr(settings,"DCM_BILLING_APP",""))
-    from .team_contracts import may_manage
-    from django.http import Http404
-    if not may_manage(request, contract):
-        raise Http404
-    return contract
-
-
-@csrf_protect
-@require_http_methods(["POST"])
-def contract_cancel(request,reference):
-    if not _contract_config_enabled(): return JsonResponse({"code":"not_found"},status=404)
-    if not request.user.is_authenticated: return JsonResponse({"detail":"authentication_required"},status=401)
-    contract=_own_contract(request,reference)
-    try: data=json.loads(request.body or b"{}")
-    except (ValueError,UnicodeDecodeError): return JsonResponse({"code":"invalid_json"},status=400)
-    if not isinstance(data,dict): return JsonResponse({"code":"invalid_request"},status=400)
-    cancellation_type=data.get("cancellation_type","ordinary")
-    if cancellation_type not in ("ordinary","extraordinary"): return JsonResponse({"code":"invalid_cancellation_type"},status=400)
-    requested=data.get("requested_end_date")
-    if requested in (None,""): requested_date=None
-    elif isinstance(requested,str) and len(requested)<=10:
-        from django.utils.dateparse import parse_date
-        requested_date=parse_date(requested)
-        if requested_date is None: return JsonResponse({"code":"invalid_requested_end_date"},status=400)
-    else: return JsonResponse({"code":"invalid_requested_end_date"},status=400)
-    reason=data.get("reason",""); message=data.get("message","")
-    if not isinstance(reason,str) or len(reason)>2000 or (cancellation_type=="extraordinary" and not reason.strip()): return JsonResponse({"code":"invalid_reason"},status=400)
-    if not isinstance(message,str) or len(message)>2000: return JsonResponse({"code":"invalid_message"},status=400)
-    if contract.kind == "team_subscription" and (cancellation_type != "ordinary" or requested_date is not None or contract.status != "active"):
-        return JsonResponse({"code":"cancellation_unavailable"},status=400)
-    if contract.published_price_id and cancellation_type == "ordinary":
-        from .central_payments import CentralPaymentClient, CentralRefused, CentralUnavailable
-        try:
-            CentralPaymentClient(contract.app).cancel_at_term_end(contract.stripe_object_id, str(request.user.pk))
-        except (CentralUnavailable, CentralRefused):
-            return JsonResponse({"detail":"payments_unavailable"},status=502)
-        response=JsonResponse({"status":"pending"},status=202)
-        response["Cache-Control"]="no-store"
-        return response
-    from .declarations import create_owner_declaration
-    declaration=create_owner_declaration(contract,"cancellation",cancellation_type=cancellation_type,requested_end_date=requested_date,reason=reason,message=message)
-    response=JsonResponse({"reference":declaration.reference,"status":declaration.status,"received_at":declaration.received_at.isoformat(),"effective_at":declaration.effective_at.isoformat() if declaration.effective_at else None},status=201)
-    response["Cache-Control"]="no-store"
-    return response
-
-
-@csrf_protect
-@require_http_methods(["POST"])
-def contract_withdraw(request,reference):
-    if not _contract_config_enabled(): return JsonResponse({"code":"not_found"},status=404)
-    if not request.user.is_authenticated: return JsonResponse({"detail":"authentication_required"},status=401)
-    contract=_own_contract(request,reference)
-    try: data=json.loads(request.body or b"{}")
-    except (ValueError,UnicodeDecodeError): return JsonResponse({"code":"invalid_json"},status=400)
-    if not isinstance(data,dict) or data.get("confirm") is not True: return JsonResponse({"code":"confirmation_required"},status=400)
-    from .declarations import create_owner_declaration
-    declaration=create_owner_declaration(contract,"withdrawal")
-    declaration.refresh_from_db()
-    if declaration.central_withdrawal.get("state")=="refused":
-        response=JsonResponse({"reference":declaration.reference,"status":"refused","code":declaration.central_withdrawal["code"],"refund_status":"refused","refund_cents":declaration.central_withdrawal["calculation"]["refund_cents"]},status=201)
-        response["Cache-Control"]="no-store"
-        return response
-    refunds=list(Refund.objects.filter(declaration=declaration))
-    payment_total=sum(x.amount_paid_cents for x in contract.payments.all()); refunded_total=sum(x.refunded_cents for x in contract.payments.all())
-    complete=declaration.status=="effective" if contract.kind=="object_subscription" else refunded_total>=payment_total
-    refund_status=next((r.status for r in refunds if r.status not in ("succeeded","cancelled")),"succeeded" if complete else "pending")
-    response=JsonResponse({"reference":declaration.reference,"status":declaration.status,"refund_status":refund_status,"refund_cents":sum(x.amount_cents for x in refunds)},status=201)
-    response["Cache-Control"]="no-store"
-    return response
-
 @csrf_exempt
 @require_http_methods(["POST"])
 def webhook(request):
-    from .config import central_payments_enabled
-    if central_payments_enabled(): return HttpResponse(status=404)
     secret=getattr(settings,"STRIPE_WEBHOOK_SECRET","")
     if not secret:
         return HttpResponse(status=400)

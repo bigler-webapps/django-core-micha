@@ -125,9 +125,8 @@ def test_reverse_debit_across_an_expired_and_a_valid_source_restores_only_the_va
 def pull_setup(monkeypatch, settings):
     cache.clear()
     settings.DCM_BILLING_APP = "app"
-    monkeypatch.setattr("django_core_micha.billing.config.central_payments_enabled", lambda: True)
     pull = Mock(return_value={})
-    monkeypatch.setattr("django_core_micha.billing.central_sync.pull_and_apply", pull)
+    monkeypatch.setattr("django_core_micha.billing.views.sync_purchases", pull)
     yield pull
     cache.clear()
 
@@ -140,7 +139,7 @@ def get_attempt(user, attempt):
 
 def make_attempt(user, reference, status="open"):
     return CheckoutAttempt.objects.create(reference=reference, user=user, app="app", plan_key="monthly", context="setup",
-        idempotency_key=reference + "-key", stripe_price_id="price_1", status=status)
+        idempotency_key=reference + "-key", stripe_price_id="", status=status)  # a central attempt has no Stripe price
 
 
 def test_pending_attempt_is_pulled_once_within_the_window_and_terminal_never(pull_setup, monkeypatch):

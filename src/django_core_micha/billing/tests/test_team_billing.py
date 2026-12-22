@@ -1,4 +1,4 @@
-"""Synthetic team checkout, app authority, reservation and recovery contracts."""
+"""Synthetic team app authority, reservation and recovery contracts."""
 import json
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
@@ -16,12 +16,11 @@ from django_core_micha.billing.metering import MeteringError, reserve_ai_cost
 from django_core_micha.billing.metering_settlement import reverse_ai_settlement, settle_ai_reservation
 from django_core_micha.billing.models import (AIReservation, CheckoutAttempt, TeamBinding,
     TeamPackage, TeamSeat, TokenEntry)
-from django_core_micha.billing.payment_delivery import apply_delivery
 from django_core_micha.billing.services import InsufficientTokens, credit_purchase, token_balance
 from django_core_micha.billing.team_billing import (TeamContext, confirm_binding, original_payer,
     reserve_team_cost, team_preview)
-from django_core_micha.billing.tests.test_payment_delivery_team import catalogue, recurring_team_sale, team_sale
-from django_core_micha.billing.views import checkout, me
+from django_core_micha.billing.tests.team_sale_support import recurring_team_sale, team_sale  # noqa: F401
+from django_core_micha.billing.views import me
 
 pytestmark = pytest.mark.django_db
 TEAM = UUID("a3a64328-9d89-49ac-b29d-34fc68656c79")
@@ -29,54 +28,23 @@ COST = dict(reference="job", purpose="chat", model="unit", max_input_tokens=2, m
 
 
 @pytest.fixture
-def purchases(team_sale, settings):
-    owner, fake, make = team_sale
+def purchases(team_sale, settings):  # noqa: F811
+    owner, fake, sell = team_sale
     settings.AI_MODEL_PRICES_USD_PER_MILLION = {"unit": {"input": "5000", "output": "0", "currency": "CHF"}}
 
-    def create(suffix="", team=TEAM, days=2, deliver=True):
-        payload, _ = make(suffix=suffix)
-        attempt = CheckoutAttempt.objects.get(reference=payload["purchase_ref"])
-        attempt.team_uuid, attempt.team_environment = team, "test"
-        attempt.save()
-        start = timezone.now() - timedelta(days=days)
-        payload.update(beneficiary={"type": "team", "id": str(team)}, term_start=start.isoformat(),
-                       term_end=boundary(start, 3).isoformat(), occurred_at=start.isoformat())
-        if not deliver:
-            return payload
-        assert apply_delivery(payload) == "applied"
-        package = TeamPackage.objects.get(purchase_attempt=attempt)
-        TeamSeat.objects.create(package=package, user=owner)
-        return TeamContext("sample", team, owner.pk, True, package.pk, 1, True), package, payload
+    def create(suffix="", team=TEAM, days=2, seat=True):
+        package = sell(suffix, team, timezone.now() - timedelta(days=days))
+        if seat:
+            TeamSeat.objects.create(package=package, user=owner)
+        return TeamContext("sample", team, owner.pk, True, package.pk, 1, True), package
     return owner, fake, create
-
-
-def test_checkout_authority_and_selected_beneficiary(purchases, settings):
-    owner, fake, create = purchases
-    ctx = TeamContext("sample", TEAM, owner.pk, True)
-    req = RequestFactory().post("/checkout", json.dumps({"plan_key": "team", "term": "once",
-        "currency": "chf", "offer_revision": 2}), content_type="application/json")
-    req.user = owner
-    settings.DCM_BILLING_TEAM_CONTEXT = lambda request: ctx
-    assert checkout(req).status_code == 403 and not fake.calls
-    ctx = replace(ctx, authority=True)
-    assert checkout(req).status_code == 200
-    assert fake.calls[0][2]["beneficiary"] == {"type": "team", "id": str(TEAM)}
-    assert fake.calls[0][2]["payer_ref"] == str(owner.pk)
-    payload = create(deliver=False)
-    payload["beneficiary"]["id"] = str(uuid4())
-    assert apply_delivery(payload) == "rejected"
-    assert not TeamPackage.objects.exists()
-    first, _, paid = create("first")
-    other = create("other", uuid4(), deliver=False)
-    assert apply_delivery(dict(other, payment_ref=paid["payment_ref"])) == "rejected"
-    assert TeamPackage.objects.count() == 1
 
 
 def test_context_only_response_and_limits(purchases, settings):
     owner, fake, create = purchases
-    other, early, _ = create("early", uuid4(), 10)
+    other, early = create("early", uuid4(), 10)
     confirm_binding(owner, other, ceilings={})
-    ctx, package, _ = create()
+    ctx, package = create()
     credit_purchase(owner, 100, reference="personal")
     assert team_preview(owner, ctx)["reason"] == "team_unbound"
     binding = confirm_binding(owner, ctx, ceilings={str(owner.pk): 1})
@@ -127,11 +95,11 @@ def test_context_only_response_and_limits(purchases, settings):
 
 def test_restore_rebind_and_forward_correction(purchases):
     owner, _, create = purchases
-    ctx, old, _ = create()
+    ctx, old = create()
     first = confirm_binding(owner, ctx, ceilings={})
     assert confirm_binding(owner, ctx, ceilings={}) == first
     hold = reserve_team_cost(owner, ctx, **COST)
-    new, package, _ = create("new")
+    new, package = create("new")
     with pytest.raises(MeteringError, match="team_conflict"):
         confirm_binding(owner, new, ceilings={})
     new = replace(new, revision=2)
@@ -158,7 +126,7 @@ def test_restore_rebind_and_forward_correction(purchases):
 
 def test_expiry_and_no_personal_fallback(purchases):
     owner, fake, create = purchases
-    ctx, package, _ = create()
+    ctx, package = create()
     confirm_binding(owner, ctx, ceilings={})
     credit_purchase(owner, 100, reference="survives")
     reserve_team_cost(owner, ctx, **dict(COST, max_input_tokens=160))
@@ -169,35 +137,6 @@ def test_expiry_and_no_personal_fallback(purchases):
     package.save()
     assert team_preview(owner, ctx)["reason"] == "team_expired"
     assert token_balance(owner) == 100 and not fake.calls
-
-
-def test_delayed_renewal_and_refund_after_reassignment(purchases, django_user_model):
-    owner, _, create = purchases
-    ctx, package, first = create(days=100)
-    confirm_binding(owner, ctx, ceilings={})
-    assert team_preview(owner, ctx)["reason"] == "team_expired"
-    start = package.ends_at
-    renewal = dict(first, delivery_id="renew", sequence=2, payment_ref="new",
-                   term_start=start.isoformat(), term_end=boundary(start, 3).isoformat())
-    assert apply_delivery(renewal) == "applied"
-    assert apply_delivery(renewal) == "duplicate"
-    assert apply_delivery(dict(renewal, delivery_id="transport-replay")) == "duplicate"
-    assert apply_delivery(dict(renewal, payment_ref="tampered")) == "rejected"
-    assert apply_delivery(dict(first, delivery_id="stale", payment_ref="other")) == "rejected"
-    assert team_preview(owner, ctx)["term_revision"] == 2
-    assert token_balance(package) == 80
-    assert apply_delivery(dict(renewal, delivery_id="conflict", payment_ref="other")) == "rejected"
-    old_refund = dict(first, delivery_id="previous-refund", sequence=3, kind="refund_confirmed",
-                      occurred_at=timezone.now().isoformat(), refund_minor=3000)
-    assert apply_delivery(old_refund) == "applied"
-    assert token_balance(package) == 80
-    TeamSeat.objects.filter(package=package).update(active=False)
-    TeamSeat.objects.create(package=package, user=django_user_model.objects.create_user(username="next"))
-    refund = dict(renewal, delivery_id="refund", sequence=4, kind="refund_confirmed",
-                  occurred_at=timezone.now().isoformat(), refund_minor=3000)
-    assert apply_delivery(refund) == "applied"
-    assert apply_delivery(refund) == "duplicate"
-    assert token_balance(package) == 0 and not TokenEntry.objects.filter(account__user=owner).exists()
 
 
 def race(action):
@@ -215,13 +154,11 @@ def race(action):
 
 
 @pytest.mark.django_db(transaction=True)
-def test_racing_delivery_claims_and_last_credit(purchases, django_user_model):
+def test_racing_claims_and_last_credit(purchases, django_user_model):
     if connection.vendor != "postgresql":
         pytest.skip("Requires row locking")
     owner, _, create = purchases
-    payload = create(deliver=False)
-    assert sorted(race(lambda i: apply_delivery(payload))) == ["applied", "duplicate"]
-    package = TeamPackage.objects.get()
+    _, package = create(seat=False)
     assert TokenEntry.objects.count() == 1
     other = django_user_model.objects.create_user(username="member")
     actors = [owner, other]
@@ -259,27 +196,6 @@ def test_managed_context_blocks_unbound_legacy_packages(purchases, settings):
     assert not AIReservation.objects.exists()
 
 
-def test_early_renewal_waits_for_boundary_and_keeps_hold(purchases, monkeypatch):
-    from django_core_micha.billing.payment_delivery import apply_pending
-    owner, _, create = purchases
-    ctx, package, first = create()
-    confirm_binding(owner, ctx, ceilings={str(owner.pk): 2})
-    hold = reserve_team_cost(owner, ctx, **COST)
-    start = package.ends_at
-    renewal = dict(first, delivery_id="future", sequence=2, payment_ref="future",
-                   term_start=start.isoformat(), term_end=boundary(start, 3).isoformat())
-    assert apply_delivery(dict(renewal, delivery_id="reused", payment_ref=first["payment_ref"])) == "rejected"
-    assert apply_delivery(renewal) == "pending"
-    assert TokenEntry.objects.count() == 1
-    monkeypatch.setattr(timezone, "now", lambda: start)
-    apply_pending(package.stripe_ref)
-    assert TeamPackage.objects.get().term_revision == 2
-    assert TeamPackage.objects.count() == 1
-    settled = settle_ai_reservation(original_payer(hold), "job", input_tokens=2, output_tokens=0)
-    assert settled.reservation.team_term == 1
-    assert token_balance(package) == 79 and team_preview(owner, ctx)["member_remaining_chf"] == "0.02"
-
-
 def test_recurring_team_context_fails_closed_and_hides_pending_payer(settings, django_user_model):
     from django_core_micha.billing.models import TeamSubscriptionClaim
     from django_core_micha.billing.team_contracts import team_state, verified_context
@@ -306,20 +222,19 @@ def test_recurring_team_context_fails_closed_and_hides_pending_payer(settings, d
 
 
 @pytest.fixture
-def recurring_access(recurring_team_sale, monkeypatch, settings, request):
+def recurring_access(recurring_team_sale, monkeypatch, settings, request):  # noqa: F811
     from django_core_micha.billing.models import TeamPaidTerm
 
     start = datetime(2024, 1, 31, 12, tzinfo=utc.utc)
     monkeypatch.setattr(timezone, "now", lambda: start)
-    attempt, _, payload = recurring_team_sale(getattr(request, "param", "year"))
-    assert apply_delivery(payload) == "applied"
+    attempt = recurring_team_sale(getattr(request, "param", "year"))
     term = TeamPaidTerm.objects.get(checkout_attempt=attempt)
     actor = attempt.user
     context = TeamContext("sample", attempt.team_uuid, actor.pk, True, term.package_id, 1, True)
     TeamSeat.objects.create(package=term.package, user=actor)
     confirm_binding(actor, context, ceilings={})
     settings.AI_MODEL_PRICES_USD_PER_MILLION = {"unit": {"input": "5000", "output": "0", "currency": "CHF"}}
-    return actor, context, term, payload
+    return actor, context, term
 
 
 def access_team(actor, context, entrypoint, **request):
@@ -333,7 +248,7 @@ def access_team(actor, context, entrypoint, **request):
 def test_access_issues_only_current_month_without_scheduler(recurring_access, monkeypatch, entrypoint, index):
     from django_core_micha.billing.team_grants import grant_due
 
-    actor, context, term, _ = recurring_access
+    actor, context, term = recurring_access
     now = boundary(term.starts_at, index) + timedelta(days=1)
     monkeypatch.setattr(timezone, "now", lambda: now)
     credit_purchase(actor, 333, reference="personal-untouched")
@@ -356,10 +271,8 @@ def test_access_issues_only_current_month_without_scheduler(recurring_access, mo
 
 @pytest.mark.parametrize("entrypoint", ["preview", "reserve"])
 @pytest.mark.parametrize("recurring_access", ["month", "year"], indirect=True)
-def test_access_keeps_paid_credit_after_scheduled_cancellation(recurring_access, monkeypatch, entrypoint):
-    actor, context, term, first = recurring_access
-    cancel = dict(first, delivery_id="access-cancel", sequence=2, kind="cancellation_scheduled")
-    assert apply_delivery(cancel) == "applied"
+def test_access_keeps_paid_credit_until_the_term_ends(recurring_access, monkeypatch, entrypoint):
+    actor, context, term = recurring_access
     index = 1 if term.interval == "year" else 0
     now = boundary(term.starts_at, index) + timedelta(days=1)
     monkeypatch.setattr(timezone, "now", lambda: now)
@@ -382,7 +295,7 @@ def test_access_keeps_paid_credit_after_scheduled_cancellation(recurring_access,
     ("term-subject", "team_expired"),
 ])
 def test_blocked_access_never_issues_due_credit(recurring_access, monkeypatch, entrypoint, blocked, reason):
-    actor, context, term, _ = recurring_access
+    actor, context, term = recurring_access
     now = boundary(term.starts_at, 2) + timedelta(days=1)
     monkeypatch.setattr(timezone, "now", lambda: now)
     credit_purchase(actor, 333, reference="no-fallback")
@@ -414,22 +327,8 @@ def test_blocked_access_never_issues_due_credit(recurring_access, monkeypatch, e
     assert not AIReservation.objects.exists() and token_balance(actor) == 333
 
 
-@pytest.mark.parametrize("kind", ["refund_confirmed", "withdrawal_confirmed"])
-def test_reversed_term_cannot_issue_due_credit(recurring_access, monkeypatch, kind):
-    actor, context, term, first = recurring_access
-    now = boundary(term.starts_at, 1) + timedelta(days=1)
-    monkeypatch.setattr(timezone, "now", lambda: now)
-    reversal = dict(first, kind=kind, delivery_id="access-reversal", sequence=2,
-        occurred_at=now.isoformat(), refund_minor=first["amount_paid_minor"])
-    assert apply_delivery(reversal) == "applied"
-    assert team_preview(actor, context)["reason"] == "team_expired"
-    with pytest.raises(MeteringError, match="team_expired"):
-        reserve_team_cost(actor, context, **COST)
-    assert term.installments.count() == 1 and token_balance(term.package) == 0
-
-
 def test_due_credit_preserves_holds_and_member_term_ceiling(recurring_access, monkeypatch):
-    actor, context, term, _ = recurring_access
+    actor, context, term = recurring_access
     TeamBinding.objects.filter(package=term.package).update(ceilings={str(actor.pk): 2})
     hold = reserve_team_cost(actor, context, **COST)
     AIReservation.objects.filter(pk=hold.pk).update(status="uncertain")
@@ -449,7 +348,7 @@ def test_due_credit_preserves_holds_and_member_term_ceiling(recurring_access, mo
 
 def test_one_off_access_never_calls_recurring_grants(purchases, monkeypatch):
     actor, _, create = purchases
-    context, package, _ = create()
+    context, package = create()
     confirm_binding(actor, context, ceilings={})
     def unexpected(*args, **kwargs):
         pytest.fail("One-time purchases must retain their original grant")

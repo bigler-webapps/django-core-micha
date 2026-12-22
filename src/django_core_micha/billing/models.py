@@ -228,27 +228,39 @@ class CheckoutAttempt(models.Model):
                      models.UniqueConstraint(fields=("stripe_session_id",),condition=~Q(stripe_session_id=""),name="dcm_bill_attempt_session_unique")]
 
 
-class PaymentDelivery(models.Model):
-    STATUSES=[(x,x) for x in ("pending", "applied", "rejected", "duplicate")]
-    delivery_id=models.CharField(max_length=255, unique=True)
-    contract_ref=models.CharField(max_length=255, db_index=True)
-    purchase_ref=models.CharField(max_length=64)
-    sequence=models.PositiveBigIntegerField()
-    kind=models.CharField(max_length=32)
-    effect_key=models.CharField(max_length=64, unique=True, null=True, blank=True)
-    payload=models.JSONField()
-    status=models.CharField(max_length=16, choices=STATUSES, default="pending")
-    reason=models.TextField(blank=True, default="")
-    received_at=models.DateTimeField(default=timezone.now)
-    applied_at=models.DateTimeField(null=True, blank=True)
-    acknowledged_at=models.DateTimeField(null=True, blank=True)
+class CentralPurchase(models.Model):
+    """The current state of one purchase as the central payment service reports it."""
+    user=models.ForeignKey(User,on_delete=models.CASCADE,related_name="billing_central_purchases")
+    app=models.CharField(max_length=80)
+    purchase_id=models.CharField(max_length=255)
+    product_id=models.CharField(max_length=80)
+    kind=models.CharField(max_length=24)
+    status=models.CharField(max_length=24)
+    period_start=models.DateTimeField(null=True,blank=True)
+    period_end=models.DateTimeField(null=True,blank=True)
+    tokens_per_period=models.PositiveBigIntegerField(default=0)
+    remote_updated_at=models.DateTimeField(null=True,blank=True)
+    granted_period_start=models.DateTimeField(null=True,blank=True)
+    refunded_at=models.DateTimeField(null=True,blank=True)
+    created_at=models.DateTimeField(default=timezone.now)
+    updated_at=models.DateTimeField(auto_now=True)
 
-    def save(self, *args, **kwargs):
-        if not self._state.adding:
-            original=type(self).objects.only("payload").get(pk=self.pk)
-            if original.payload != self.payload:
-                raise ValueError("immutable_payload")
-        return super().save(*args, **kwargs)
+    class Meta:
+        constraints=[models.UniqueConstraint(fields=("app","purchase_id"),name="dcm_bill_central_purchase_uq")]
+        indexes=[models.Index(fields=("user","kind","status"),name="dcm_bill_central_user_idx")]
+
+
+class TrialActivation(models.Model):
+    """The one free trial of an account in an app; the row stays after the trial has ended."""
+    user=models.ForeignKey(User,on_delete=models.CASCADE,related_name="billing_trial_activations")
+    app=models.CharField(max_length=80)
+    product_id=models.CharField(max_length=80)
+    started_at=models.DateTimeField(default=timezone.now)
+    ends_at=models.DateTimeField()
+    tokens=models.PositiveBigIntegerField()
+
+    class Meta:
+        constraints=[models.UniqueConstraint(fields=("app","user"),name="dcm_bill_trial_once_uq")]
 
 
 def _reference():
@@ -357,7 +369,6 @@ class Declaration(models.Model):
     decision_note=models.TextField(blank=True,default="")
     actor_label=models.CharField(max_length=200,blank=True,default="")
     decision_refund_cents=models.PositiveBigIntegerField(null=True,blank=True)
-    central_withdrawal=models.JSONField(default=dict, blank=True)
     ack_email_status=models.CharField(max_length=12,choices=ACK,default="pending")
     ack_attempts=models.PositiveIntegerField(default=0)
     ack_sent_at=models.DateTimeField(null=True,blank=True)

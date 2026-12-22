@@ -3,12 +3,10 @@ from unittest.mock import Mock
 
 import pytest
 from django.contrib.auth import get_user_model
-from django.test import RequestFactory
 
 from django_core_micha.billing.config import Plan
 from django_core_micha.billing.object_checkout import start_object_checkout
 from django_core_micha.billing.models import BillingCustomer, ObjectCheckoutAttempt
-from django_core_micha.billing.views import portal
 
 
 @pytest.mark.django_db(transaction=True)
@@ -51,10 +49,3 @@ def test_failed_customer_creation_does_not_block_personal_portal(monkeypatch):
                               cancel_url="https://app.test/no")
     attempt = ObjectCheckoutAttempt.objects.get(payer=user)
     assert attempt.isolated_customer_flow and not attempt.stripe_customer_id
-    create = Mock(return_value=SimpleNamespace(url="https://stripe.test"))
-    monkeypatch.setattr("django_core_micha.billing.stripe_service._stripe",
-                        lambda: SimpleNamespace(billing_portal=SimpleNamespace(Session=SimpleNamespace(create=create))))
-    request = RequestFactory().post("/portal/")
-    request.user = user
-    assert portal(request).status_code == 200
-    assert create.call_args.kwargs["customer"] == "cus_personal"

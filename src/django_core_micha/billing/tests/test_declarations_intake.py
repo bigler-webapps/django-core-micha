@@ -16,8 +16,7 @@ from django.utils import timezone
 from django_core_micha.billing.declarations import (DeclarationInputError,check_public_throttles,
     confirm_public_declaration,retry_declaration_emails,validate_declaration)
 from django_core_micha.billing.models import Contract,Declaration,Purchase,Subscription
-from django_core_micha.billing.views import (contract_cancel,contracts_list,public_declarations,
-    public_declarations_confirm,withdrawal_list,withdrawal_preview)
+from django_core_micha.billing.views import public_declarations,public_declarations_confirm
 
 pytestmark=pytest.mark.django_db
 
@@ -148,41 +147,14 @@ def test_public_endpoint_enforces_csrf_and_confirmation_is_signed_single_use(mon
     assert invalid.status_code==400 and json.loads(invalid.content)=={"code":"invalid_token"}
 
 
-def test_contract_references_are_scoped_to_the_purchaser_and_app(declaration_config):
-    owner=make_user(3); stranger=make_user(4)
-    contract=make_contract(owner)
-    factory=RequestFactory()
-    owner_request=factory.get("/contracts/"); owner_request.user=owner
-    listing=contracts_list(owner_request)
-    assert contract.reference in listing.content.decode()
-    other_request=factory.get("/contracts/"); other_request.user=stranger
-    assert json.loads(contracts_list(other_request).content)=={"contracts":[]}
-    # A request by another account cannot resolve the owner's contract reference.
-    req=factory.post("/",data="{}",content_type="application/json"); req.user=stranger
-    with pytest.raises(Http404): contract_cancel(req,contract.reference)
-    foreign=make_contract(owner,app="other")
-    req.user=owner
-    with pytest.raises(Http404): contract_cancel(req,foreign.reference)
-
-
-def test_new_contract_endpoints_are_hidden_when_policy_block_is_absent(request,monkeypatch):
+def test_public_declarations_are_hidden_when_policy_block_is_absent(request,monkeypatch):
     path=Path.cwd()/f".billing-test-{uuid4().hex}.yaml"
     path.write_text(YAML.replace("contract:\n  terms_version: '2026-11-04'\n  seller: 'Example Seller Ltd'\n  withdrawal_refund: full\n  public_declarations: true\n",""),encoding="utf-8")
     monkeypatch.setattr("django.conf.settings.DCM_BILLING_FILE",str(path),raising=False)
     monkeypatch.setattr("django.conf.settings.DCM_BILLING_APP","app",raising=False)
-    response=contracts_list(RequestFactory().get("/contracts/"))
     request.addfinalizer(lambda: path.unlink(missing_ok=True))
-    assert response.status_code==404
     public=public_declarations(request_for(RequestFactory(),payload("person@example.com")))
     assert public.status_code==404
-    owner=make_user(5); purchase=Purchase.objects.create(user=owner,kind="token_package",plan_key="tokens",stripe_object_id="pi-legacy",
-        amount_paid_cents=1000,currency="usd",billing_country="US",purchased_at=timezone.now(),grant_references=[],tokens_granted=0)
-    list_request=RequestFactory().get("/withdrawal/"); list_request.user=owner
-    listed=json.loads(withdrawal_list(list_request).content)["purchases"][0]
-    assert set(listed)=={"id","kind","plan_key","purchased_at","amount_paid_cents","currency","eligible","reason","withdrawn_at"}
-    preview_request=RequestFactory().get("/withdrawal/"); preview_request.user=owner
-    preview=json.loads(withdrawal_preview(preview_request,purchase.pk).content)
-    assert set(preview)=={"eligible","reason","amount_paid_cents","currency","time_share_cents","token_share_cents","used_cents","refund_cents","calculation"}
 
 
 def test_acknowledgement_failure_retries_without_changing_receipt(monkeypatch,declaration_config):

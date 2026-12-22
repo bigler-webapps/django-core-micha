@@ -49,19 +49,6 @@ def _isolated_subscription(user, subscription_id):
 
 def create_object_portal(*, user, subscription_id, return_url):
     """Open billing details for the payer using a trusted return URL."""
-    from .config import central_payments_enabled
-    if central_payments_enabled():
-        if not getattr(user, "is_authenticated", False):
-            raise PermissionError("authentication_required")
-        sub = ObjectSubscription.objects.filter(pk=subscription_id, payer=user,
-            subject__app=load_billing_config().app).first()
-        if not sub:
-            raise PermissionError("forbidden")
-        from .central_payments import CentralPaymentClient, CentralUnavailable
-        result = CentralPaymentClient(sub.subject.app).portal(str(user.pk), sub.stripe_subscription_id, return_url)
-        if not isinstance(result.get("url"), str) or not result["url"]:
-            raise CentralUnavailable("invalid portal response")
-        return result["url"]
     sub, _ = _isolated_subscription(user, subscription_id)
     customer_id = sub.stripe_customer_id
     provider = _stripe()
@@ -75,22 +62,3 @@ def create_object_portal(*, user, subscription_id, return_url):
     })
     return provider.billing_portal.Session.create(customer=customer_id, configuration=config.id,
                                                    return_url=return_url).url
-
-
-def cancel_object_at_term_end(*, user, object_key, authorize):
-    """Request cancellation with subject authority; delivery changes local state."""
-    if not getattr(user, "is_authenticated", False) or not callable(authorize) or authorize(user, object_key) is not True:
-        raise PermissionError("object_not_authorized")
-    sub = ObjectSubscription.objects.filter(subject__app=load_billing_config().app,
-        subject__object_key=object_key, blocks_purchase=True).first()
-    if not sub:
-        raise LookupError("subscription_not_found")
-    from .models import Contract
-    contract = Contract.objects.filter(app=sub.subject.app, stripe_object_id=sub.stripe_subscription_id,
-        published_price__isnull=False).first()
-    if not contract:
-        raise ValueError("central_contract_required")
-    from .central_payments import CentralPaymentClient
-    CentralPaymentClient(sub.subject.app).cancel_at_term_end(sub.stripe_subscription_id, str(user.pk))
-
-

@@ -11,7 +11,7 @@ def test_published_system_check_never_queries_catalogue(tmp_path, settings, monk
     settings.DCM_BILLING_FILE = tmp_path / "billing.yaml"
     settings.DCM_BILLING_FILE.write_text(yaml.safe_dump({"app": "sample", "catalogue": "published", "token_rates": {}}))
     settings.ENV_TYPE = "production"
-    settings.BCO_PAYMENTS_URL = settings.BCO_PAYMENTS_TOKEN = settings.BCO_PAYMENTS_ENVIRONMENT = ""
+    settings.BCO_PAYMENTS_URL = settings.BCO_PAYMENTS_ENVIRONMENT = ""
     def unavailable(app):
         raise ProgrammingError("catalogue table missing")
     monkeypatch.setattr("django_core_micha.billing.offer_catalogue.load_published_plans", unavailable)

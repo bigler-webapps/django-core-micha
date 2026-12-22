@@ -4,13 +4,11 @@ from unittest.mock import Mock
 import pytest
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser
-from django.test import RequestFactory, override_settings
 
 from django_core_micha.billing.config import Plan
-from django_core_micha.billing.models import BillingCustomer, ObjectBillingSubject, ObjectCheckoutAttempt, ObjectSubscription
+from django_core_micha.billing.models import ObjectBillingSubject, ObjectCheckoutAttempt
 from django_core_micha.billing.object_access import object_access_state
 from django_core_micha.billing.object_checkout import start_object_checkout, update_object_attempt
-from django_core_micha.billing.views import portal
 
 
 @pytest.mark.django_db(transaction=True)
@@ -62,18 +60,3 @@ def test_access_denies_anonymous_and_unauthorized():
     for candidate, authorize in ((AnonymousUser(), lambda u, k: True), (user, lambda u, k: False)):
         with pytest.raises(PermissionError):
             object_access_state(user=candidate, object_key="film", authorize=authorize)
-
-
-@pytest.mark.django_db
-def test_personal_portal_rejects_other_apps_unknown_customer(monkeypatch):
-    user = get_user_model().objects.create_user(username="portal-other-app")
-    BillingCustomer.objects.create(user=user, stripe_customer_id="cus_personal")
-    subject = ObjectBillingSubject.objects.create(app="other", object_key="film")
-    ObjectSubscription.objects.create(subject=subject, payer=user, plan_key="film", stripe_subscription_id="sub")
-    create = Mock(return_value=SimpleNamespace(url="https://stripe.test"))
-    monkeypatch.setattr("django_core_micha.billing.stripe_service._stripe", lambda: SimpleNamespace(billing_portal=SimpleNamespace(Session=SimpleNamespace(create=create))))
-    request = RequestFactory().post("/")
-    request.user = user
-    with override_settings(DCM_BILLING_APP="cinema"):
-        assert portal(request).status_code == 409
-    create.assert_not_called()

@@ -1,16 +1,13 @@
 from datetime import timedelta
 from types import SimpleNamespace
-import json
 import pytest
 from django.contrib.auth import get_user_model
 from django.core import mail
-from django.http import Http404
-from django.test import RequestFactory, override_settings
+from django.test import override_settings
 from django.utils import timezone
 from django_core_micha.billing.models import Purchase, Subscription, TeamPackage, TokenEntry
 from django_core_micha.billing.services import access_state, grant_tokens, credit_purchase, debit_tokens, reverse_debit
 from django_core_micha.billing.stripe_service import process_stripe_event
-from django_core_micha.billing.views import withdrawal_execute, withdrawal_preview
 from django_core_micha.billing.withdrawal import withdraw
 
 pytestmark=pytest.mark.django_db
@@ -53,8 +50,6 @@ def test_refund_failure_can_retry_and_other_user_is_hidden(monkeypatch):
         p.refresh_from_db(); assert p.status=="active"
         withdraw(p)
     assert len(calls["refund"])==2 and calls["refund"][0]["idempotency_key"]==calls["refund"][1]["idempotency_key"]
-    stranger=user(3); rf=RequestFactory(); req=rf.get("/withdrawal/1/preview/"); req.user=stranger
-    with pytest.raises(Http404): withdrawal_preview(req,p.pk)
 
 def test_team_and_token_package_execution_and_zero_refund_skips_stripe(monkeypatch):
     u=user(4); now=timezone.now(); pkg=TeamPackage.objects.create(owner=u,plan_key="team",seats=2,starts_at=now-timedelta(days=1),ends_at=now+timedelta(days=30),stripe_ref="team-ref")
@@ -63,14 +58,6 @@ def test_team_and_token_package_execution_and_zero_refund_skips_stripe(monkeypat
     calls=stripe_mock(monkeypatch)
     withdraw(team,now); withdraw(token,now)
     pkg.refresh_from_db(); assert pkg.ends_at==now and len(calls["refund"])==2
-
-def test_views_confirm_and_withdrawn_post_returns_stored_result(monkeypatch):
-    u=user(5); p=purchase(u); stripe_mock(monkeypatch)
-    rf=RequestFactory(); req=rf.post("/withdrawal/",data=json.dumps({"confirm":True}),content_type="application/json"); req.user=u
-    with override_settings(DCM_BILLING_APP="app"):
-        assert withdrawal_execute(req,p.pk).status_code==200
-        response=withdrawal_execute(req,p.pk)
-    assert json.loads(response.content)["already_withdrawn"] is True
 
 def test_reverse_debit_exactly_once_and_unknown_reference():
     u=user(6); credit_purchase(u,50,reference="bought"); debit_tokens(u,12,purpose="failed action",reference="action-1")

@@ -1,6 +1,7 @@
 """Small, bounded transport to BCO with an injectable test seam.
 
-The only request is the authenticated ``GET /api/app-config/`` with the app's enrollment bearer credential.
+The requests are the authenticated ``GET /api/app-config/`` and ``PUT /api/app-config/features/``, both with
+the app's enrollment bearer credential.
 """
 
 import json
@@ -27,8 +28,11 @@ class EnrollmentTransport:
             raise RuntimeError("invalid_policy_transport")
         return urljoin(base, path.lstrip("/"))
 
-    def _request(self, method, path, body=None, *, headers=None, with_etag=False):
-        """Return the JSON body; with ``with_etag`` return ``(body, etag)`` and ``(None, etag)`` for 304."""
+    def _request(self, method, path, body=None, *, headers=None, with_etag=False, allow_empty=False):
+        """Return the JSON body; with ``with_etag`` return ``(body, etag)`` and ``(None, etag)`` for 304.
+
+        With ``allow_empty`` an empty response body is ``None``.
+        """
         credential = getattr(settings, "DCM_AI_POLICY_ENROLLMENT_CREDENTIAL", "") or ""
         if not credential:
             raise RuntimeError("policy_not_configured")
@@ -45,7 +49,7 @@ class EnrollmentTransport:
                 body = response.read(1_048_577)
                 if len(body) > 1_048_576:
                     raise RuntimeError("policy_response_too_large")
-                payload = json.loads(body)
+                payload = None if allow_empty and not body.strip() else json.loads(body)
                 if with_etag:
                     return payload, _etag(getattr(response, "headers", None))
                 return payload
@@ -63,6 +67,10 @@ class EnrollmentTransport:
         """GET the app configuration; ``(None, etag)`` when the sent ETag is still current (304)."""
         return self._request("GET", "/api/app-config/", headers={"If-None-Match": etag} if etag else None,
                              with_etag=True)
+
+    def put_features(self, features):
+        """PUT the app's declared features ``[{key, label}]``."""
+        self._request("PUT", "/api/app-config/features/", {"features": features}, allow_empty=True)
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):

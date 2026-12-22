@@ -3,6 +3,7 @@ from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied
 
 from django_core_micha.billing.effective import require_purchase_permission, resolve_effective_billing
+from django_core_micha.billing.tests.central_fakes import declare_features, seed_entries, subscription_entry
 
 pytestmark = pytest.mark.django_db
 
@@ -10,7 +11,8 @@ pytestmark = pytest.mark.django_db
 @pytest.fixture(autouse=True)
 def billing_settings(settings):
     settings.DCM_BILLING_APP = "synthetic"
-    settings.DCM_BILLING_PLAN_FEATURES = lambda app, plan: {"chat"}
+    declare_features(settings, "chat")
+    seed_entries(subscription_entry("personal", features=["chat"]))
 
 
 def resolve(user):

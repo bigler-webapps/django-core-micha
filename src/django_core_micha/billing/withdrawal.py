@@ -172,8 +172,7 @@ def complete_withdrawal(purchase_pk, *, now, refund_cents, refund_id, calc=None,
 def withdraw(purchase, now=None):
     from .models import Contract
     if Contract.objects.filter(purchase=purchase, published_price__isnull=False).exists():
-        from .central_withdrawal import request_purchase_withdrawal
-        return request_purchase_withdrawal(purchase, now=now)
+        raise ValueError("central_contract_requires_bco")  # never refunded through Stripe
     now = now or timezone.now()
     with transaction.atomic():
         purchase = Purchase.objects.select_for_update().select_related("user").get(pk=purchase.pk)
