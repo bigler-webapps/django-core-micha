@@ -25,7 +25,8 @@
       "type": "T",
       "scope": "backend",
       "select": [
-        "src/django_core_micha/notifications/tests/test_email_items_layout.py"
+        "src/django_core_micha/notifications/tests/test_email_items_layout.py",
+        "src/django_core_micha/notifications/tests/test_delivery.py"
       ]
     },
     {
@@ -34,6 +35,16 @@
       "scope": "backend",
       "select": [
         "src/django_core_micha/notifications/tests/test_canonical_notification_api.py"
+      ]
+    },
+    {
+      "id": "DCM-NOTIF-36-T5",
+      "type": "T",
+      "scope": "backend",
+      "select": [
+        "tests/test_account_mails.py",
+        "tests/test_test_management_mail_capture.py",
+        "tests/test_invite_link_lifetime.py"
       ]
     }
   ]
