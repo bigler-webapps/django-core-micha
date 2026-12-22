@@ -81,7 +81,7 @@ def test_tool_steps_and_sources_return_with_the_history(user):
     from django_core_micha.assistant.views import TurnsView
 
     chat = _chat(user, "Tools")
-    turn = AssistantTurn.objects.create(chat=chat, sender=user, sequence=1, user_text="q", driver="openai_api",
+    turn = AssistantTurn.objects.create(chat=chat, sequence=1, user_text="q", driver="openai_api",
                                         model="gpt-4o-mini", state="generating")
     assert _finish(turn.pk, "answer", "completed", usage={"input_tokens": 5, "output_tokens": 5}, trace=[
         {"name": "search", "label": "Searching", "sources": [{"id": 1}]},

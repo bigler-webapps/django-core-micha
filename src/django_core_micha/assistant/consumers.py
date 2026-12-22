@@ -11,7 +11,7 @@ from django.core.exceptions import ObjectDoesNotExist
 from django.http import Http404
 from django_core_micha.auth.ws_permissions import BaseSecureConsumer, IsAuthenticatedWs, WsPermission
 
-from .hooks import can_access_scope, is_shared_scope, validate_client_context
+from .hooks import can_access_scope, validate_client_context
 from .access import can_view_chat
 from .limits import get_limit
 from .models import AssistantChat, AssistantTurn
@@ -42,7 +42,6 @@ class ChatConsumer(BaseSecureConsumer, AsyncJsonWebsocketConsumer):
         await self.send_json({"type":"history","chat_id":str(self.chat.pk),"turns":await sync_to_async(lambda: [turn_payload(t,self.chat,viewer=self.scope["user"]) for t in rows])(),
             "summary":await sync_to_async(summary_payload)(self.chat)})
         self.group_name = f"dcm_assistant_chat_{self.chat.pk}"
-        self.shared_group = bool(self.channel_layer and is_shared_scope(self.chat.scope))
         self._last_group_access = 0.0
         if self.channel_layer: await self.channel_layer.group_add(self.group_name,self.channel_name)
     async def _session_valid(self):
@@ -88,7 +87,8 @@ class ChatConsumer(BaseSecureConsumer, AsyncJsonWebsocketConsumer):
         async def execute():
             try:
                     async def emit(frame):
-                        if getattr(self, "channel_layer", None) and (self.shared_group or frame.get("type") == "chat"):
+                        # Only the owner's own sockets join the group: a title update reaches every open tab of the owner.
+                        if getattr(self, "channel_layer", None) and frame.get("type") == "chat":
                             await self.channel_layer.group_send(self.group_name,{"type":"chat.frame","frame":frame})
                         else:
                             await self._deliver_frame(frame)

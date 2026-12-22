@@ -125,6 +125,10 @@ def mcp_setup(settings, monkeypatch):
     ]
     settings.DCM_AI_POLICY_APP_ID = "cinevia"
     settings.DCM_AI_POLICY_ENVIRONMENT = "staging"
+    # Masking is Standard only: the MCP workload must be declared ready or every action is refused.
+    from django_core_micha.assistant.masking_modes import MaskingCapability, WorkloadMasking
+    settings.DCM_ASSISTANT_MASKING_CAPABILITY = MaskingCapability(
+        1, "cinevia", "staging", {name: WorkloadMasking(True) for name in ("chat", "completion", "mcp")})
 
     user = get_user_model().objects.create_user(username="mcp-user", password="test-password")
     return {"user": user, "calls": calls}

@@ -21,9 +21,12 @@ TOKEN = "[NAME_" + "a" * 32 + "]"
 
 class Session:
     valid = True
-    def __init__(self, user, chat=None):
+    def __init__(self, user, chat=None, *, workload=None, route=None):
         self.releases = []
         self.names = []
+        self.workload, self.route = workload, route
+    def mode(self):
+        return "standard"
     @property
     def active(self):
         return bool(self.releases)
@@ -126,7 +129,7 @@ def test_protected_one_shot_repair_excludes_previous_answer(setup, monkeypatch):
 
 def test_split_provider_token_restores_only_at_delivery(setup, monkeypatch, settings):
     user, chat = setup
-    settings.DCM_ASSISTANT_PROTECTED_CATEGORIES = {"person": ProtectedCategory("context")}
+    settings.DCM_ASSISTANT_PROTECTED_CATEGORIES = {"person": ProtectedCategory("context", {(): "free_text"})}
     monkeypatch.setattr(turns, "_make_driver", lambda *_: Driver())
     monkeypatch.setattr(turns, "build_turn_context", lambda *_, **__:
         ProtectedPayload("person", "release", "v1", "Alice Example"))

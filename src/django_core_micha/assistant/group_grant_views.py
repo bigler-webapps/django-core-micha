@@ -7,7 +7,7 @@ from rest_framework.views import APIView
 
 from .access import can_view_chat, is_creator
 from .group_grants import catalogue_with_scopes, normalize_effects, projection, save_selection
-from .hooks import _hook, is_shared_scope
+from .hooks import _hook
 from .models import AssistantChat
 
 
@@ -43,7 +43,7 @@ def problem(code, status):
 def private_chat(user, chat_id, lock=False):
     qs = AssistantChat.objects.select_for_update() if lock else AssistantChat.objects
     chat = qs.filter(pk=chat_id).first()
-    if chat is None or not can_view_chat(user, chat) or not is_creator(user, chat) or is_shared_scope(chat.scope):
+    if chat is None or not can_view_chat(user, chat) or not is_creator(user, chat):
         raise Http404
     return chat
 

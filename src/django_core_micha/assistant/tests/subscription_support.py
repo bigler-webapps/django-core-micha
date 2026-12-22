@@ -23,12 +23,16 @@ SYNTHETIC_NAME = "Synthetic Alice"
 APP_ID = "synthetic"
 
 
-def declare(settings, workloads, *, contract="modes"):
+def declare(settings, workloads):
     """Declare capability for the synthetic app: `workloads` maps a workload to a WorkloadMasking."""
     settings.DCM_AI_POLICY_APP_ID = APP_ID
     settings.DCM_AI_POLICY_ENVIRONMENT = "test"
-    settings.DCM_ASSISTANT_MASKING_CONTRACT = contract
     settings.DCM_ASSISTANT_MASKING_CAPABILITY = MaskingCapability(1, APP_ID, "test", workloads)
+
+
+def declare_standard(settings, workloads=("chat", "completion", "mcp")):
+    """Declare Standard masking ready for the paid API routes of the given workloads (MCP: its own route)."""
+    declare(settings, {name: WorkloadMasking(True) for name in workloads})
 
 
 def cli_ready(mode="standard", *, reviewed=True, route_modes=(), support=1, routes=("claude_cli",)):

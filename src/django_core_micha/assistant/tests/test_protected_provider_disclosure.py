@@ -16,6 +16,7 @@ from django_core_micha.assistant.hooks import AfterTurnResult, ToolSpec
 from django_core_micha.assistant.models import AssistantChat
 
 from .release_support import CLAUDE_MODEL, OPENAI_MODEL, install_release
+from .subscription_support import declare_standard
 
 SYNTHETIC_BIRTH_DATE = "31 April, fictional year 9999"
 SYNTHETIC_ACCOUNT = "fictional account number Z9"
@@ -78,17 +79,19 @@ class CapturingProvider:
 
 
 MODEL_OF = {openai_api.OpenAIDriver: OPENAI_MODEL, anthropic_api.AnthropicDriver: CLAUDE_MODEL}
+ROUTE_OF = {openai_api.OpenAIDriver: "openai_api", anthropic_api.AnthropicDriver: "anthropic_api"}
 
 
 @pytest.fixture
 def protected_setup(settings, monkeypatch, db):
-    """Stored release (both models priced, generous caps) plus the protected-category hooks; the drivers use the
-    real guard, so a test of a real driver sees real reservation rows for the users it creates."""
+    """Stored release (both models priced, generous caps) plus the protected-category hooks and a declared
+    Standard masking capability; the drivers use the real guard, so a test of a real driver sees real
+    reservation rows for the users it creates."""
     state = {"revision": 5, "release_allowed": True}
     install_release(settings, models=[OPENAI_MODEL, CLAUDE_MODEL], app_id="synthetic")
-    settings.DCM_AI_POLICY_APP_ID = "synthetic"
-    settings.DCM_AI_POLICY_ENVIRONMENT = "test"
-    category = ProtectedCategory("baseline", {("date",): "birth_date"})
+    declare_standard(settings)
+    # Standard masking masks the selected fields only: both fields the tests disclose are selected here.
+    category = ProtectedCategory("baseline", {("date",): "birth_date", ("bank_account_number",): "bank_account_number"})
     settings.DCM_ASSISTANT_PROTECTED_CATEGORIES = {"test-source": category}
     settings.DCM_ASSISTANT_PROTECTED_RELEASE_CHECK = lambda *_: state["release_allowed"]
     monkeypatch.setattr(disclosure, "_profile", lambda _: (category, MaskingProfile(
@@ -101,7 +104,7 @@ def protected_setup(settings, monkeypatch, db):
 def test_protects_initial_native_body_and_tool_continuation(driver_type, change, protected_setup):
     user = get_user_model().objects.create_user(username="protected-native")
     chat = Namespace(pk=202)
-    session = DisclosureSession(user, chat)
+    session = DisclosureSession(user, chat, workload="chat", route=ROUTE_OF[driver_type])
     original = ProtectedPayload("test-source", "seed-release", "seed-version", {"date": SYNTHETIC_BIRTH_DATE})
 
     def tool_result(*_):
@@ -223,7 +226,7 @@ def test_chat_bodies_are_protected_on_repair_and_replay(driver_name, driver_type
     elif followup == "revised":
         protected_setup["revision"] += 1
     elif followup.startswith("worker_"):
-        category = ProtectedCategory("context")
+        category = ProtectedCategory("context", {(): "free_text"})
         monkeypatch.setattr(disclosure, "_profile", lambda _: (category,
             MaskingProfile("context", 6, 1, {"person_name": False}, True)))
         monkeypatch.setattr(turns, "build_turn_context", lambda *_, **__:

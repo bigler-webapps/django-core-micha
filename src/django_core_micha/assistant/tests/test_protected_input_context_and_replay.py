@@ -24,7 +24,9 @@ def test_context_hook_including_raw_input_is_masked(chat_setup, settings, monkey
 
     def context_hook(chat, user, message, turn):
         received.append(message)
-        return ProtectedPayload("test-source", "context", "v1", {"date": "synthetic context", "message": message})
+        # Standard masking: the raw input echoed by the hook is protected only because its field is selected.
+        return ProtectedPayload("test-source", "context", "v1", {"date": "synthetic context", "message": message},
+                                {("date",): "birth_date", ("message",): "birth_date"})
 
     settings.DCM_ASSISTANT_TURN_CONTEXT = context_hook
     monkeypatch.setattr(turns, "build_turn_context", hooks.build_turn_context)
@@ -36,7 +38,7 @@ def test_context_hook_including_raw_input_is_masked(chat_setup, settings, monkey
     assert len(client.requests) == 1
     payload = json.dumps(client.requests)
     assert PRIVATE not in payload
-    assert "synthetic-context-marker" in payload
+    assert "synthetic-context-marker" not in payload and "synthetic context" not in payload
 
 
 def assert_followup_refused(chat, user, client):
@@ -59,7 +61,7 @@ def test_history_without_input_release_is_refused(chat_setup, monkeypatch):
     monkeypatch.setattr(turns, "_make_driver", lambda *_: openai_api.OpenAIDriver(client))
     row = async_to_sync(turns.run_turn)(chat, user, PRIVATE, emit)
     _, release = verified_input(row)
-    session = DisclosureSession(user, chat)
+    session = DisclosureSession(user, chat, workload="chat", route="openai_api")
     session.add_replay([release])
     async_to_sync(session.recheck)()
     row.protected_replay = [item for item in row.protected_replay if item != row.protected_input["release"]]

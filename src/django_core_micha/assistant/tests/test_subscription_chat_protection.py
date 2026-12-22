@@ -1,4 +1,4 @@
-"""T2: chat on the Claude subscription route (claude_cli) under the modes contract, synthetic data only.
+"""T2: chat on the Claude subscription route (claude_cli) under Standard masking, synthetic data only.
 
 A fake CLI process records what it is given; no binary, credential, provider or real data is involved.
 """
@@ -17,7 +17,7 @@ from django_core_micha.assistant.hooks import AfterTurnResult, ToolSpec
 from django_core_micha.assistant.masking_detector import MaskingDetector
 from django_core_micha.assistant.models import AssistantChat, AssistantSummary, AssistantTurn
 from django_core_micha.assistant.tests.subscription_support import FakeCli, Switch, cli_ready, declare, store_state
-from django_core_micha.assistant.tests.test_chat_field_selection import PRIVATE, selected  # noqa: F401
+from django_core_micha.assistant.tests.masking_support import PRIVATE, selected  # noqa: F401
 from django_core_micha.assistant.tests.test_chat_masking_modes import context_payload, spec
 from django_core_micha.assistant.tests.test_protected_input import chat_setup, emit, protected_setup  # noqa: F401
 from django_core_micha.billing.models import AICostRecord, AIReservation, AISettlement, TokenEntry
@@ -86,44 +86,22 @@ def test_standard_masks_the_selected_fields_and_keeps_the_rest(cli, monkeypatch)
     assert no_wallet_entries()
 
 
-def test_context_scans_every_string_of_message_and_context(cli, monkeypatch):
-    cli.declare("context")
-    cli.settings.DCM_ASSISTANT_PROTECTED_INPUT = spec(None)
-    monkeypatch.setattr(turns, "build_turn_context", context_payload())
-    cli.run(f"ask {PRIVATE}")
-    assert cli.fake.calls == 1 and PRIVATE not in cli.fake.sent()
-    # Context adds the message, the plain context and the unselected field; typed fields and keys never go.
-    detected = "\n".join(text for text, _ in cli.calls)
-    for expected in (f"ask {PRIVATE}", f"shell {PRIVATE}", f"note {PRIVATE}"):
-        assert expected in detected
-    assert "synthetic date" not in detected and "dob" not in detected and '"other"' not in detected
-
-
-def test_context_exclusions_skip_only_additional_detection(cli, monkeypatch):
-    cli.declare("context")
-    cli.settings.DCM_ASSISTANT_PROTECTED_INPUT = spec(None, exclude_message=True, exclude_context=(("raw",),))
-    monkeypatch.setattr(turns, "build_turn_context", context_payload((("other",),)))
-    cli.run(f"ask {PRIVATE}")
-    body = cli.body()
-    assert f"ask {PRIVATE}" in body and f"shell {PRIVATE}" in body and f"note {PRIVATE}" in body
-    assert body.count(PRIVATE) == 3  # the mandatory selected field is masked although everything else is excluded
-
-
-def test_routes_may_use_different_modes_on_one_workload(cli, monkeypatch):
-    # Paid API routes stay in Standard while the subscription route runs Context.
-    declare(cli.settings, {"chat": cli_ready("standard", routes=("openai_api", "claude_cli"),
-                                              route_modes=(("claude_cli", "context"),))})
-    cli.settings.DCM_ASSISTANT_PROTECTED_INPUT = spec(None)
-    monkeypatch.setattr(turns, "build_turn_context", context_payload())
-    cli.run(f"ask {PRIVATE}")
-    assert PRIVATE not in cli.fake.sent() and cli.calls
+@pytest.mark.parametrize("variant", ["workload_mode", "route_mode"])
+def test_a_context_declaration_is_refused_before_any_cli_call(cli, variant):
+    if variant == "workload_mode":
+        cli.declare("context")
+    else:
+        declare(cli.settings, {"chat": cli_ready("standard", routes=("openai_api", "claude_cli"),
+                                                  route_modes=(("claude_cli", "context"),))})
+    with pytest.raises(DriverError, match=REFUSED):
+        cli.run(f"ask {PRIVATE}")
+    assert cli.fake.calls == 0 and not cli.fake.argv
 
 
 # --- Ordinary turns on an explicitly declared route ----------------------------------------------------------
 
 def test_an_ordinary_turn_runs_with_tools_and_replay_when_the_route_is_declared(cli, monkeypatch):
     # No protected input, no protected data: the route still needs its explicit declaration and evidence.
-    # (Context needs a reviewed input declaration on every turn, so the ordinary case is Standard.)
     cli.declare("standard")
     cli.settings.DCM_ASSISTANT_PROTECTED_INPUT = lambda *_: None
     monkeypatch.setattr(turns, "tools_for_chat", lookup_tool(lambda *_: ({"plain": "ordinary text"}, [])))
@@ -143,16 +121,12 @@ def test_an_undeclared_route_refuses_an_ordinary_turn_before_disclosure(cli):
     with pytest.raises(DriverError, match=REFUSED):
         cli.run("ordinary question")
     assert cli.fake.calls == 0 and not cli.fake.argv
-    # The older contracts never routed ordinary CLI turns through capability resolution: unchanged.
-    cli.settings.DCM_ASSISTANT_MASKING_CONTRACT = "field_selection"
-    cli.run("ordinary question")
-    assert cli.fake.calls == 1
 
 
 # --- Unavailable capability or evidence --------------------------------------------------------------------
 
 @pytest.mark.parametrize("variant", ["switch_off", "not_a_superuser", "support_missing", "route_not_declared",
-                                     "not_reviewed", "chat_off", "capability_missing"])
+                                     "context_declared", "chat_off", "capability_missing"])
 def test_unavailable_route_refuses_before_any_cli_call(cli, variant):
     before = AICostRecord.objects.count()
     if variant == "switch_off":
@@ -164,9 +138,8 @@ def test_unavailable_route_refuses_before_any_cli_call(cli, variant):
         cli.declare("standard", support=0)
     elif variant == "route_not_declared":
         cli.declare("standard", routes=("openai_api",))
-    elif variant == "not_reviewed":
-        cli.declare("context", reviewed=False)
-        cli.settings.DCM_ASSISTANT_PROTECTED_INPUT = spec(None)
+    elif variant == "context_declared":
+        cli.declare("context")
     elif variant == "chat_off":
         declare(cli.settings, {"completion": cli_ready("standard")})
     else:
@@ -185,13 +158,6 @@ def test_a_missing_cli_runtime_makes_no_call_and_no_debit(cli, monkeypatch):
     assert cli.fake.calls == 0 and no_wallet_entries()
 
 
-def test_the_subscription_route_stays_refused_under_the_older_contract(cli):
-    cli.settings.DCM_ASSISTANT_MASKING_CONTRACT = "field_selection"
-    with pytest.raises(DriverError, match=REFUSED):
-        cli.run()
-    assert cli.fake.calls == 0
-
-
 def test_closing_the_route_between_turns_stops_the_next_turn(cli):
     cli.run("first")
     assert cli.fake.calls == 1
@@ -203,11 +169,8 @@ def test_closing_the_route_between_turns_stops_the_next_turn(cli):
 
 # --- Bridge tool results -----------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("mode", ["standard", "context"])
 @pytest.mark.parametrize("as_text", [False, True])
-def test_bridge_tool_result_gets_the_declared_minimum_protection(cli, monkeypatch, mode, as_text):
-    cli.declare(mode)
-    cli.settings.DCM_ASSISTANT_PROTECTED_INPUT = spec("birth_date" if mode == "standard" else None)
+def test_bridge_tool_result_gets_the_declared_minimum_protection(cli, monkeypatch, as_text):
     content = {"dob": "synthetic date", "public": f"public {PRIVATE}"}
     selection = FieldSelection("test-source", content={("dob",): "birth_date"}, exclude_content=(("public",),))
     monkeypatch.setattr(turns, "tools_for_chat", lookup_tool(
@@ -220,15 +183,6 @@ def test_bridge_tool_result_gets_the_declared_minimum_protection(cli, monkeypatc
     assert data["dob"] == "[MASKED]" and "synthetic date" not in cli.fake.sent()
     assert data["public"] == f"public {PRIVATE}"
     assert all("dob" not in text and "public" not in text for text, _ in cli.calls)
-
-
-def test_context_mode_detects_free_text_in_a_bridge_result(cli, monkeypatch):
-    cli.declare("context")
-    cli.settings.DCM_ASSISTANT_PROTECTED_INPUT = spec(None)
-    monkeypatch.setattr(turns, "tools_for_chat", lookup_tool(lambda *_: ({"plain": f"found {PRIVATE}"}, [])))
-    cli.fake.tool = ("lookup", {})
-    cli.run("ask")
-    assert PRIVATE not in json.dumps(cli.fake.tool_answers) and PRIVATE not in cli.fake.sent()
 
 
 def test_a_protected_payload_result_is_masked_before_the_bridge_answers(cli, monkeypatch):
@@ -315,8 +269,6 @@ def test_history_is_bound_to_the_subscription_route_it_ran_under(cli):
 
 
 def test_a_tool_for_another_source_is_withheld_from_the_cli(cli, monkeypatch):
-    cli.declare("context")
-    cli.settings.DCM_ASSISTANT_PROTECTED_INPUT = spec(None)
     other = FieldSelection("other-source", content={("dob",): "birth_date"})
     monkeypatch.setattr(turns, "tools_for_chat", lookup_tool(lambda *_: ({"dob": PRIVATE}, []), masking=(other,)))
     cli.fake.tool = ("lookup", {})
@@ -376,22 +328,6 @@ def test_the_second_turn_replays_masked_history_only(cli):
     second = json.loads(cli.fake.requests[1])
     assert second["history"][0] == {"role": "user", "content": "[MASKED]"}
     assert PRIVATE not in cli.fake.sent()
-
-
-@pytest.mark.parametrize("flip", [("standard", "context"), ("context", "standard")])
-def test_history_does_not_replay_across_modes(cli, flip):
-    first, second = flip
-    cli.declare(first)
-    cli.run(PRIVATE)
-    cli.declare(second)
-    frames = []
-
-    async def collect(frame):
-        frames.append(frame)
-    with pytest.raises(DriverError, match=REFUSED):
-        cli.run("follow-up", collect)
-    assert cli.fake.calls == 1
-    assert {"type": "notice", "code": "protected_history_unverified"} in frames
 
 
 def test_a_turn_made_protected_by_a_tool_result_is_not_replayed(cli, monkeypatch):
@@ -461,8 +397,7 @@ def test_a_summary_never_covers_protected_history(cli, monkeypatch):
 
 @pytest.mark.parametrize("failure", ["outage", "bad_span"])
 def test_detector_failures_refuse_before_disclosure(cli, monkeypatch, failure):
-    cli.declare("context")
-    cli.settings.DCM_ASSISTANT_PROTECTED_INPUT = spec(None)
+    cli.settings.DCM_ASSISTANT_PROTECTED_INPUT = spec("free_text")
 
     async def detect(_, text, types):
         if failure == "outage":

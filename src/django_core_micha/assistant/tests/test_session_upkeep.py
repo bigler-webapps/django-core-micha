@@ -62,8 +62,7 @@ def test_resumed_session_accumulates_input_tokens(monkeypatch,chat,user,tmp_path
     seen=[]
     class Driver:
         async def stream(self,**kwargs): seen.append(kwargs); yield {"type":"usage","usage":{"input_tokens":3}}; yield {"type":"session","session_id":"stored"}
-    with override_settings(DCM_ASSISTANT_CLI_ROOT=tmp_path,
-                           DCM_ASSISTANT_PROTECTED_TOOL_POLICY=_former_policy):
+    with override_settings(DCM_ASSISTANT_CLI_ROOT=tmp_path):
         _run(monkeypatch,chat,user,Driver(),[])()
     assert seen[0]["session_id"] == "stored"
     chat.refresh_from_db(); assert chat.session_tokens == 7
@@ -83,15 +82,8 @@ def test_history_budget_trims_oldest_turns_and_emits_notice(monkeypatch,user):
     assert len(seen["messages"]) < 7
 
 
-def _former_policy(_chat):
-    # The removed hook returned this policy when the old implementation was present.
-    from django_core_micha.assistant import hooks
-    policy = getattr(hooks, "ProtectedToolPolicy", None)
-    return policy(frozenset({"lookup"}), lambda *_: False) if policy else None
-
-
 @pytest.mark.parametrize("kind", ["anthropic", "openai"])
-def test_lookup_continues_with_former_policy_setting(monkeypatch, release, kind):
+def test_lookup_continues_across_rounds_until_access_is_lost(monkeypatch, release, kind):
     from django_core_micha.assistant import turns
     from django_core_micha.assistant.drivers import anthropic_api, openai_api
     from django_core_micha.assistant.drivers.base import DriverError
@@ -117,9 +109,8 @@ def test_lookup_continues_with_former_policy_setting(monkeypatch, release, kind)
     async def emit(_): pass
     async def run():
         return await turns.run_turn(chat, user, "question", emit)
-    with override_settings(DCM_ASSISTANT_PROTECTED_TOOL_POLICY=_former_policy):
-        with pytest.raises(DriverError, match="access_lost"):
-            async_to_sync(run)()
+    with pytest.raises(DriverError, match="access_lost"):
+        async_to_sync(run)()
     assert len(calls) == 3
     assert len(client.requests) == 3
     assert "authorized result 1" in str(client.requests[1])

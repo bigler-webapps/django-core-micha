@@ -19,11 +19,10 @@ pytestmark = pytest.mark.django_db
 
 
 @pytest.fixture(autouse=True)
-def settings_shared(release):
+def scope_permission(release):
     release(models=[model_row("m", efforts=["low"], default_effort="low"), CLAUDE_MODEL], operator_subscription=True)
     permitted = {"allowed": True}
-    with override_settings(DCM_ASSISTANT_SHARED_SCOPE=lambda s: s == "shared",
-                           DCM_ASSISTANT_SCOPE_PERMISSION=lambda u, s: permitted["allowed"] or u.username != "editor"):
+    with override_settings(DCM_ASSISTANT_SCOPE_PERMISSION=lambda u, s: permitted["allowed"] or u.username != "owner"):
         yield permitted
 
 
@@ -37,51 +36,39 @@ def editor(): return get_user_model().objects.create_user(username="editor", pas
 
 @pytest.fixture
 def chat(owner):
-    return AssistantChat.objects.create(owner=owner, scope="shared", selected_driver="openai_api", selected_model="m", selected_effort="low")
+    return AssistantChat.objects.create(owner=owner, scope="team-room", selected_driver="openai_api", selected_model="m", selected_effort="low")
 
 
-def test_shared_scope_turn_frames_are_published_to_the_chat_group(chat, owner, monkeypatch):
+def test_only_the_chat_update_frame_goes_through_the_owner_group(chat, owner, monkeypatch):
     c = ChatConsumer(); c.chat = chat; c.scope = {"user": owner}; c.task = None
-    c.send_json = AsyncMock(); c.shared_group = True; c.group_name = f"dcm_assistant_chat_{chat.pk}"
+    c.send_json = AsyncMock(); c.group_name = f"dcm_assistant_chat_{chat.pk}"
     c.channel_layer = NS(group_send=AsyncMock())
     async def fake_run_turn(chat_, user, message, emit, **kwargs):
         await emit({"type": "delta", "text": "hello"})
+        await emit({"type": "chat", "chat": {"title": "T"}})
     monkeypatch.setattr(consumers, "run_turn", fake_run_turn)
     async def go():
         await c.receive_json({"type": "send", "message": "q"})
         await c.task
     async_to_sync(go)()
-    c.channel_layer.group_send.assert_awaited_with(c.group_name, {"type": "chat.frame", "frame": {"type": "delta", "text": "hello"}})
-    c.send_json.assert_not_awaited()  # nothing goes straight to the sender: delivery is through the group
+    c.channel_layer.group_send.assert_awaited_once_with(
+        c.group_name, {"type": "chat.frame", "frame": {"type": "chat", "chat": {"title": "T"}}})
+    c.send_json.assert_awaited_once_with({"type": "delta", "text": "hello"})
 
 
-def test_owner_only_scope_keeps_direct_delivery(owner, monkeypatch):
-    plain = AssistantChat.objects.create(owner=owner, scope="", selected_driver="openai_api", selected_model="m")
-    c = ChatConsumer(); c.chat = plain; c.scope = {"user": owner}; c.task = None
-    c.send_json = AsyncMock(); c.shared_group = False
-    async def fake_run_turn(chat_, user, message, emit, **kwargs):
-        await emit({"type": "delta", "text": "mine"})
-    monkeypatch.setattr(consumers, "run_turn", fake_run_turn)
-    async def go():
-        await c.receive_json({"type": "send", "message": "q"})
-        await c.task
-    async_to_sync(go)()
-    c.send_json.assert_awaited_with({"type": "delta", "text": "mine"})
-
-
-def test_a_user_whose_scope_permission_is_revoked_stops_receiving_group_frames(chat, editor, settings_shared):
-    c = ChatConsumer(); c.scope = {"user": editor, "session": None}; c.send_json = AsyncMock(); c.close = AsyncMock()
+def test_an_owner_whose_scope_permission_is_revoked_stops_receiving_group_frames(chat, owner, scope_permission):
+    c = ChatConsumer(); c.scope = {"user": owner, "session": None}; c.send_json = AsyncMock(); c.close = AsyncMock()
     c._session_valid = AsyncMock(return_value=True); c.get_object = AsyncMock(return_value=chat); c._last_group_access = 0
     async_to_sync(c.chat_frame)({"frame": {"type": "delta", "text": "visible"}})
     c.send_json.assert_awaited_once()
-    settings_shared["allowed"] = False  # the app revokes the editor's scope access mid-turn
+    scope_permission["allowed"] = False  # the app revokes the scope access mid-turn
     c.send_json.reset_mock(); c._last_group_access = 0
     async_to_sync(c.chat_frame)({"frame": {"type": "delta", "text": "secret"}})
     c.send_json.assert_not_awaited()
     c.close.assert_awaited_with(code=4403)
 
 
-def test_shared_turn_reserves_spend_against_the_sender_not_the_creator(chat, owner, editor, monkeypatch):
+def test_a_turn_reserves_spend_against_the_owner(chat, owner, monkeypatch):
     from django_core_micha.assistant.drivers import openai_api
     class Responses:
         async def create(self, **kwargs):
@@ -92,12 +79,17 @@ def test_shared_turn_reserves_spend_against_the_sender_not_the_creator(chat, own
     monkeypatch.setattr(turns, "build_system_prompt", lambda c: "sys")
     monkeypatch.setattr(turns, "tools_for_chat", lambda c: [])
     monkeypatch.setattr(turns, "_make_driver", lambda name, credential: openai_api.OpenAIDriver(NS(responses=Responses())))
-    async def go(): return await turns.run_turn(chat, editor, "question", AsyncMock())
+    async def go(): return await turns.run_turn(chat, owner, "question", AsyncMock())
     final = async_to_sync(go)()
     reservation = AIGuardReservation.objects.get()
-    assert reservation.user_id == editor.pk and reservation.status == "settled"
-    assert not AIGuardReservation.objects.filter(user=owner).exists()
-    assert final.sender_id == editor.pk and AssistantTurn.objects.get(pk=final.pk).sender_id == editor.pk
+    assert reservation.user_id == owner.pk and reservation.status == "settled"
+    assert AssistantTurn.objects.get(pk=final.pk).state == "completed"
+
+
+def test_another_user_cannot_start_a_turn_in_the_chat(chat, editor):
+    with pytest.raises(turns.AccessLost):
+        turns._create_turn(chat.pk, editor.pk, "hello")
+    assert not AssistantTurn.objects.filter(chat=chat).exists()
 
 
 def test_context_rejection_never_reaches_run_turn(chat, owner, monkeypatch):
@@ -137,13 +129,7 @@ def test_completion_removes_the_cli_session_directory_the_driver_created(monkeyp
     assert created and not created[0].exists()
 
 
-def test_a_broken_shared_scope_hook_fails_closed():
-    from django_core_micha.assistant.hooks import is_shared_scope
-    with override_settings(DCM_ASSISTANT_SHARED_SCOPE="no.such.module.hook"):
-        assert is_shared_scope("shared") is False
-
-
-def test_creator_without_scope_permission_cannot_start_a_turn(chat, owner, settings_shared):
+def test_creator_without_scope_permission_cannot_start_a_turn(chat, owner, scope_permission):
     with override_settings(DCM_ASSISTANT_SCOPE_PERMISSION=lambda u, s: False):
         with pytest.raises(turns.AccessLost):
             turns._create_turn(chat.pk, owner.pk, "hello")
@@ -165,11 +151,11 @@ def test_a_hook_with_an_explicit_client_context_parameter_receives_it():
         assert build_turn_context(None, None, "m", None, client_context={"draft": 1}) == "legacy"
 
 
-def test_second_user_cannot_start_a_turn_while_another_runs(chat, owner, editor):
-    AssistantTurn.objects.create(chat=chat, sequence=1, user_text="running", sender=owner, driver="openai_api", model="m",
+def test_a_second_turn_cannot_start_while_one_runs(chat, owner):
+    AssistantTurn.objects.create(chat=chat, sequence=1, user_text="running", driver="openai_api", model="m",
                                  effort="low", heartbeat_at=__import__("django.utils.timezone", fromlist=["now"]).now())
     with pytest.raises(DriverError) as error:
-        turns._create_turn(chat.pk, editor.pk, "second")
+        turns._create_turn(chat.pk, owner.pk, "second")
     assert error.value.code == "turn_active"
 
 
@@ -191,7 +177,7 @@ def test_completion_removes_the_cli_session_directory_after_a_timeout(monkeypatc
     assert error.value.code == "timeout" and created and not created[0].exists()
 
 
-def test_unscoped_list_shows_only_own_chats_even_with_a_shared_chat_of_another_user(chat, owner, editor):
+def test_unscoped_list_shows_only_own_chats_even_with_a_chat_of_another_user(chat, owner, editor):
     from rest_framework.test import APIRequestFactory, force_authenticate
     from django_core_micha.assistant.views import ChatListCreateView
     mine = AssistantChat.objects.create(owner=editor, scope="", selected_driver="openai_api", selected_model="m")
@@ -206,20 +192,17 @@ def _patch_turns(monkeypatch, driver):
     monkeypatch.setattr(turns, "_make_driver", lambda *a: driver)
 
 
-def test_unsharing_a_scope_during_a_turn_cancels_a_non_creator_sender(chat, editor, monkeypatch):
+def test_revoking_the_scope_permission_during_a_turn_cancels_it(chat, owner, monkeypatch, scope_permission):
     class Hanging:
         async def stream(self, **kw):
+            scope_permission["allowed"] = False  # the app revokes the scope access while the turn runs
             yield {"type": "init"}
             await asyncio.Event().wait()
     _patch_turns(monkeypatch, Hanging())
-    calls = {"n": 0}
-    def shared(scope):
-        calls["n"] += 1
-        return calls["n"] < 3  # shared when the turn starts, owner-only at the first re-check
     async def go():
         with pytest.raises(turns.AccessLost):
-            await turns.run_turn(chat, editor, "hello", AsyncMock())
-    with override_settings(DCM_ASSISTANT_SHARED_SCOPE=shared, DCM_ASSISTANT_LIMITS={"access_recheck_seconds": 1}):
+            await turns.run_turn(chat, owner, "hello", AsyncMock())
+    with override_settings(DCM_ASSISTANT_LIMITS={"access_recheck_seconds": 1}):
         async_to_sync(go)()
     assert AssistantTurn.objects.get(chat=chat).state == "cancelled"
 
@@ -243,8 +226,8 @@ def test_oversized_repair_feedback_fails_the_turn_without_a_second_provider_call
     assert AssistantTurn.objects.get(chat=chat).state == "failed"
 
 
-def test_a_failing_session_recheck_withholds_the_group_frame_and_closes(chat, editor):
-    c = ChatConsumer(); c.scope = {"user": editor, "session": None}; c.send_json = AsyncMock(); c.close = AsyncMock()
+def test_a_failing_session_recheck_withholds_the_group_frame_and_closes(chat, owner):
+    c = ChatConsumer(); c.scope = {"user": owner, "session": None}; c.send_json = AsyncMock(); c.close = AsyncMock()
     c._session_valid = AsyncMock(side_effect=RuntimeError("store down")); c.get_object = AsyncMock(return_value=chat); c._last_group_access = 0
     async_to_sync(c.chat_frame)({"frame": {"type": "delta", "text": "secret"}})
     c.send_json.assert_not_awaited()

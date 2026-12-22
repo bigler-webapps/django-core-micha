@@ -1,4 +1,7 @@
-"""Trusted, workload-scoped masking capability and exclusions."""
+"""Trusted, workload-scoped masking capability and exclusions.
+
+Masking is Standard only: a workload that declares any other mode is refused (``mode_unsupported``).
+"""
 import json
 from dataclasses import dataclass
 
@@ -7,7 +10,7 @@ from django.utils.module_loading import import_string
 
 from .masking_detector import MaskingError
 
-STANDARD, CONTEXT, CAPABILITY_SCHEMA = "standard", "context", 1
+STANDARD, CAPABILITY_SCHEMA = "standard", 1
 SUBSCRIPTION_ROUTE, SUBSCRIPTION_SUPPORT = "claude_cli", 1
 WORKLOAD_ROUTES = {"chat": ("openai_api", "anthropic_api", SUBSCRIPTION_ROUTE),
                    "completion": ("openai_api", "anthropic_api", SUBSCRIPTION_ROUTE), "mcp": ("mcp",)}
@@ -20,6 +23,7 @@ IMPLICIT_ROUTES = {"chat": ("openai_api", "anthropic_api"),
 class WorkloadMasking:
     ready: bool = False
     mode: str = STANDARD
+    # Not read any more: it belonged to the removed Context mode. The field keeps declarations that set it valid.
     exclusions_reviewed: bool = False
     # None: the paid API routes (and MCP) of the workload, never the subscription route.
     # A tuple: only these routes are ready; `claude_cli` is ready only when named here.
@@ -107,7 +111,7 @@ def _resolve(workload, route):
         route_modes = entry.route_modes
         if (not isinstance(route_modes, tuple)
                 or any(type(pair) is not tuple or len(pair) != 2 or pair[0] not in WORKLOAD_ROUTES[workload]
-                       or pair[1] not in (STANDARD, CONTEXT) for pair in route_modes)
+                       or not isinstance(pair[1], str) for pair in route_modes)
                 or len({pair[0] for pair in route_modes}) != len(route_modes)
                 or (entry.routes is not None and any(pair[0] not in entry.routes for pair in route_modes))
                 or (entry.routes is None and any(pair[0] not in IMPLICIT_ROUTES[workload] for pair in route_modes))):
@@ -119,14 +123,16 @@ def _resolve(workload, route):
         if route == SUBSCRIPTION_ROUTE and entry.subscription_support != SUBSCRIPTION_SUPPORT:
             return None, "subscription_unsupported"
         mode = dict(route_modes).get(route, entry.mode)
-        if entry.mode not in (STANDARD, CONTEXT) or mode not in (STANDARD, CONTEXT) or (
-                workload == "completion" and mode == CONTEXT and route != SUBSCRIPTION_ROUTE):
+        if entry.mode != STANDARD or mode != STANDARD:
             return None, "mode_unsupported"
-        if mode == CONTEXT and entry.exclusions_reviewed is not True:
-            return None, "exclusions_unreviewed"
         return mode, None
     except Exception:
         return None, "capability_invalid"
+
+
+def capability_declared():
+    """True when the app declares a masking capability at all; such an app has every chat and completion resolved against it."""
+    return getattr(settings, "DCM_ASSISTANT_MASKING_CAPABILITY", None) is not None
 
 
 def resolve_workload_mode(workload, route):
@@ -137,15 +143,10 @@ def resolve_workload_mode(workload, route):
 
 
 def masking_capability_report(workload, route):
-    from .masking_contract import MODES, masking_contract
-    try:
-        contract = masking_contract()
-    except Exception:
-        contract = "invalid"
-    mode, reason = (None, "contract_not_modes") if contract != MODES else _resolve(workload, route)
+    mode, reason = _resolve(workload, route)
     # `ready` is technical capability only. The subscription route also needs a trusted per-call
     # grant (see subscription_route), which this report never evaluates or implies.
-    result = {"schema": CAPABILITY_SCHEMA, "contract": contract, "workload": workload,
+    result = {"schema": CAPABILITY_SCHEMA, "workload": workload,
               "route": route, "mode": mode, "ready": reason is None, "reason": reason}
     if route == SUBSCRIPTION_ROUTE:
         result["grant_required"] = True  # the report shape of every other route is unchanged

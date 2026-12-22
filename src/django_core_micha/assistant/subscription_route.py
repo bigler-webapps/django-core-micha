@@ -1,10 +1,12 @@
-"""The Claude subscription route (``claude_cli``): who may use it, and its per-call evidence under the modes contract.
+"""The Claude subscription route (``claude_cli``): who may use it, and its per-call evidence.
 
 The route is open exactly to superusers (billing group ``operator``) while the global ``operator_subscription``
-switch of the configuration state is on; ``route_open`` is that one rule. Under the modes contract every chat
-turn and every one-shot completion on this route additionally needs fresh evidence at each disclosure: the
-user is re-read from the database and the rule is evaluated again, so a deactivation, a lost superuser flag or
-a switched-off route ends the call. The evidence "revision" is a constant: it can only be present or absent.
+switch of the configuration state is on; ``route_open`` is that one rule, and it decides on the user's current
+database row, never on a user object that has been held for a while (an open WebSocket keeps its user for the
+life of the connection). Every chat turn and every one-shot completion on this route additionally needs fresh
+evidence at each disclosure: the user is re-read from the database and the rule is evaluated again, so a
+deactivation, a lost superuser flag or a switched-off route ends the call. The evidence "revision" is a
+constant: it can only be present or absent.
 """
 from asgiref.sync import sync_to_async
 
@@ -17,20 +19,19 @@ DRIVER = "claude_cli"
 REVISION = "operator-subscription"
 
 
+def _current_user(user):
+    """The user's current database row; the object itself when it is not a stored account. None: the account is gone."""
+    manager = getattr(type(user), "_default_manager", None)
+    pk = getattr(user, "pk", None)
+    if manager is None or pk is None:
+        return user
+    return manager.filter(pk=pk).first()
+
+
 def route_open(user):
-    """True when the subscription route is open to this user right now."""
-    return group_for(user) == "operator" and app_config.operator_subscription()
-
-
-def applies(driver):
-    """True when this driver is the subscription route under the modes contract."""
-    from .masking_contract import MODES, masking_contract
-    if driver != DRIVER:
-        return False
-    try:
-        return masking_contract() == MODES
-    except Exception:
-        return True
+    """True when the subscription route is open to this user right now (decided on the stored account)."""
+    current = _current_user(user)
+    return current is not None and group_for(current) == "operator" and app_config.operator_subscription()
 
 
 def _refuse():
@@ -49,21 +50,19 @@ def check_subscription_evidence(user, workload, chat=None, *, precreation=False)
         if user.is_active is not True:
             _refuse()
         if precreation:
-            from .hooks import can_access_scope, is_shared_scope
+            from .hooks import can_access_scope
             from .models import AssistantChat
             if (workload != "chat" or not isinstance(chat, AssistantChat) or not chat._state.adding
-                    or chat.owner_id != user.pk or not can_access_scope(user, chat.scope)
-                    or is_shared_scope(chat.scope)):
+                    or chat.owner_id != user.pk or not can_access_scope(user, chat.scope)):
                 _refuse()
         elif workload == "chat" and chat is not None:
-            # Ownership and scope are read fresh on every check: a transfer or a shared scope ends the grant.
+            # Ownership is read fresh on every check: a transfer ends the grant.
             from .models import AssistantChat
             chat = AssistantChat.objects.get(pk=chat.pk)
         if not route_open(user):
             _refuse()
         if workload == "chat":
-            from .hooks import is_shared_scope
-            if chat is None or chat.owner_id != user.pk or is_shared_scope(chat.scope):
+            if chat is None or chat.owner_id != user.pk:
                 _refuse()
         elif workload == "completion":
             if chat is not None:

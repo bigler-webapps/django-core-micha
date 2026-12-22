@@ -12,11 +12,7 @@ from django_core_micha.ai_policy.models import AIGuardReservation
 from django_core_micha.assistant.hooks import ToolResult, ToolSpec
 from django_core_micha.assistant.tool_validity import NOTICE, valid_references
 from django_core_micha.assistant.drivers import anthropic_api, openai_api
-from django_core_micha.assistant.tests.test_provider_execution import (  # noqa: F401
-    _AnthropicStream, released,
-)
-
-from .release_support import CLAUDE_MODEL, release, superuser  # noqa: F401
+from .release_support import CLAUDE_MODEL, AnthropicStream as _AnthropicStream, release, released, superuser  # noqa: F401
 
 
 @pytest.mark.parametrize("route", ["openai", "anthropic"])

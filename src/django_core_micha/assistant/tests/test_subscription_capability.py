@@ -68,23 +68,35 @@ def test_not_ready_and_other_target_refuse(settings):
     declare(settings, {"chat": cli_ready()})
     settings.DCM_AI_POLICY_ENVIRONMENT = "elsewhere"
     assert report("chat", "claude_cli")["reason"] == "target_mismatch"
-    declare(settings, {"chat": cli_ready()}, contract="field_selection")
-    assert report("chat", "claude_cli")["reason"] == "contract_not_modes"
 
 
-def test_paid_and_subscription_modes_are_independent_on_one_workload(settings):
-    declare(settings, {"chat": WorkloadMasking(True, "standard", True, (*API, "claude_cli"),
-                                               (("claude_cli", "context"),), 1)})
-    assert report("chat", "anthropic_api")["mode"] == "standard"
-    assert report("chat", "openai_api")["mode"] == "standard"
-    assert report("chat", "claude_cli")["mode"] == "context"
-    declare(settings, {"chat": WorkloadMasking(True, "context", True, (*API, "claude_cli"),
-                                               (("claude_cli", "standard"),), 1)})
-    assert (report("chat", "anthropic_api")["mode"], report("chat", "claude_cli")["mode"]) == ("context", "standard")
+def test_every_ready_route_runs_standard_masking_and_reports_no_contract(settings):
+    declare(settings, {"chat": WorkloadMasking(True, "standard", True, (*API, "claude_cli"), (), 1)})
+    for route in (*API, "claude_cli"):
+        assert report("chat", route)["mode"] == "standard"
+        assert "contract" not in report("chat", route)
+
+
+@pytest.mark.parametrize("workload", ["chat", "completion"])
+def test_a_context_declaration_is_unsupported_on_every_route(settings, workload):
+    declare(settings, {workload: WorkloadMasking(True, "context", True, (*API, "claude_cli"), (), 1)})
+    assert {route: report(workload, route)["reason"] for route in (*API, "claude_cli")} == {
+        route: "mode_unsupported" for route in (*API, "claude_cli")}
+    declare(settings, {workload: WorkloadMasking(True, "standard", True, (*API, "claude_cli"),
+                                                 (("claude_cli", "context"),), 1)})
+    assert report(workload, "claude_cli")["reason"] == "mode_unsupported"
+    assert report(workload, "anthropic_api")["reason"] is None
+
+
+def test_an_unknown_route_mode_is_unsupported(settings):
+    declare(settings, {"chat": WorkloadMasking(True, "standard", True, ("anthropic_api", "claude_cli"),
+                                               (("claude_cli", "other"),), 1)})
+    assert report("chat", "claude_cli")["reason"] == "mode_unsupported"
+    assert report("chat", "anthropic_api")["reason"] is None
 
 
 @pytest.mark.parametrize("route_modes", [
-    (("claude_cli", "other"),), (("claude_cli", "standard"), ("claude_cli", "context")), (("mcp", "standard"),),
+    (("claude_cli", "standard"), ("claude_cli", "context")), (("mcp", "standard"),),
     (("openai_api", "standard"),), "claude_cli", (("claude_cli",),), [("claude_cli", "standard")]])
 def test_invalid_route_modes_make_the_declaration_unusable(settings, route_modes):
     declare(settings, {"chat": WorkloadMasking(True, "standard", True, ("anthropic_api", "claude_cli"), route_modes, 1)})
@@ -97,21 +109,12 @@ def test_route_modes_cannot_name_a_route_outside_implicit_routes(settings):
     assert report("chat", "anthropic_api")["reason"] == "capability_invalid"
 
 
-def test_completion_context_exists_only_on_the_subscription_route(settings):
-    declare(settings, {"completion": WorkloadMasking(True, "context", True, (*API, "claude_cli"), (), 1)})
-    assert report("completion", "anthropic_api")["reason"] == "mode_unsupported"
-    assert report("completion", "claude_cli") ["mode"] == "context"
-    declare(settings, {"completion": WorkloadMasking(True, "context", False, ("claude_cli",), (), 1)})
-    assert report("completion", "claude_cli")["reason"] == "exclusions_unreviewed"
-    declare(settings, {"completion": WorkloadMasking(True, "standard", True, (*API, "claude_cli"),
-                                                     (("anthropic_api", "context"),), 1)})
-    assert report("completion", "anthropic_api")["reason"] == "mode_unsupported"
-
-
-def test_mcp_declarations_are_unchanged(settings):
-    declare(settings, {"mcp": WorkloadMasking(True, "context", True)})
-    assert report("mcp", "mcp")["mode"] == "context"
+def test_mcp_declares_standard_only(settings):
+    declare(settings, {"mcp": WorkloadMasking(True, "standard", True)})
+    assert report("mcp", "mcp")["mode"] == "standard"
     assert report("mcp", "claude_cli")["reason"] == "route_unsupported"
+    declare(settings, {"mcp": WorkloadMasking(True, "context", True)})
+    assert report("mcp", "mcp")["reason"] == "mode_unsupported"
 
 
 # ---- per-call evidence: a fresh re-read of the account, the chat and the route rule ---------------------------------
@@ -141,14 +144,11 @@ def test_a_chat_needs_its_object_and_a_completion_has_none(actor):
     refuses(actor.user, "unknown")
 
 
-def test_team_shared_and_foreign_chats_are_refused(actor, settings):
+def test_foreign_chats_are_refused(actor):
     foreign = AssistantChat.objects.create(owner=actor.other)
     refuses(actor.user, "chat", foreign)
-    shared = AssistantChat.objects.create(owner=actor.user, scope="team-room")
-    settings.DCM_ASSISTANT_SHARED_SCOPE = lambda scope: scope == "team-room"
-    refuses(actor.user, "chat", shared)
-    plain = AssistantChat.objects.create(owner=actor.user, scope="private-room")
-    assert check_subscription_evidence(actor.user, "chat", plain) == REVISION
+    own = AssistantChat.objects.create(owner=actor.user, scope="private-room")
+    assert check_subscription_evidence(actor.user, "chat", own) == REVISION
 
 
 def test_staff_flag_and_unauthenticated_callers_grant_nothing(actor):
@@ -171,12 +171,9 @@ def test_a_caller_without_authentication_state_is_not_authenticated(actor):
     assert check_subscription_evidence(actor.user, "completion") == REVISION
 
 
-def test_a_transfer_or_shared_scope_during_the_call_ends_the_grant(actor, settings):
+def test_a_transfer_or_deletion_during_the_call_ends_the_grant(actor):
     guard = SubscriptionGuard(actor.user, "chat", actor.chat, check_subscription_evidence(actor.user, "chat", actor.chat))
     assert async_to_sync(guard.ok)() is True
-    settings.DCM_ASSISTANT_SHARED_SCOPE = lambda scope: scope == "team-room"
-    AssistantChat.objects.filter(pk=actor.chat.pk).update(scope="team-room")
-    assert async_to_sync(guard.ok)() is False
     AssistantChat.objects.filter(pk=actor.chat.pk).update(scope="", owner=actor.other)
     assert async_to_sync(guard.ok)() is False
     AssistantChat.objects.filter(pk=actor.chat.pk).delete()

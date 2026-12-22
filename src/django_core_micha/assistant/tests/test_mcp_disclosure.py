@@ -1,4 +1,4 @@
-"""MCP egress masking and fail-closed coverage for protected app results."""
+"""MCP egress masking and fail-closed coverage for protected app results (Standard masking)."""
 
 import json
 
@@ -8,7 +8,7 @@ from rest_framework.test import APIClient
 
 from django_core_micha.ai_policy.masking import MaskingProfile
 from django_core_micha.assistant import disclosure, masking
-from django_core_micha.assistant.disclosure import ProtectedCategory, ProtectedPayload
+from django_core_micha.assistant.disclosure import FieldSelection, ProtectedCategory, ProtectedPayload
 from django_core_micha.assistant.drivers.base import DriverError, invoke_tool
 from django_core_micha.assistant.drivers.claude_cli import ClaudeCliDriver
 from django_core_micha.assistant.hooks import ToolSpec, tools_for_chat
@@ -22,7 +22,9 @@ SYNTHETIC_NAME = "Fictional Person Northstar"
 
 
 def setup_protected_action(mcp_setup, settings):
-    category = ProtectedCategory("context")
+    # Standard masking masks the fields the category selects: the summary is free text.
+    category = ProtectedCategory("context", {("summary",): "free_text"})
+    disclosure._cache.clear()
     settings.DCM_ASSISTANT_PROTECTED_CATEGORIES = {"people": category}
     settings.DCM_ASSISTANT_PROTECTED_RELEASE_CHECK = lambda *_: True
     settings.DCM_ASSISTANT_MCP_ACTIONS = ["read_record", "protected_record"]
@@ -73,7 +75,23 @@ def _issue_protected(mcp_setup, settings):
     return issued
 
 
-def test_context_value_is_masked_before_any_mcp_result_surface(mcp_setup, settings, monkeypatch):
+def _call_protected(issued, request_id):
+    return APIClient().post("/api/mcp/", {
+        "jsonrpc": "2.0", "id": request_id, "method": "tools/call",
+        "params": {"name": "protected_record", "arguments": {}},
+    }, format="json", secure=True, HTTP_AUTHORIZATION=f"Bearer {issued['token']}")
+
+
+def _replace_protected_tool(settings, handler, masking_rules=()):
+    settings.DCM_ASSISTANT_TOOL_REGISTRY = [
+        ToolSpec(t.name, t.label, t.description, t.input_schema,
+                 handler if t.name == "protected_record" else t.handler, effect=t.effect,
+                 masking=masking_rules if t.name == "protected_record" else t.masking)
+        for t in settings.DCM_ASSISTANT_TOOL_REGISTRY
+    ]
+
+
+def test_protected_value_is_masked_before_any_mcp_result_surface(mcp_setup, settings, monkeypatch):
     category = setup_protected_action(mcp_setup, settings)
     profile = MaskingProfile(
         "context", 8, 2, {"person_name": True}, True
@@ -81,15 +99,13 @@ def test_context_value_is_masked_before_any_mcp_result_surface(mcp_setup, settin
     monkeypatch.setattr(disclosure, "_profile", lambda _category: (category, profile))
     _fake_context_detector(monkeypatch)
     issued = _issue_protected(mcp_setup, settings)
-    response = APIClient().post("/api/mcp/", {
-        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-        "params": {"name": "protected_record", "arguments": {}},
-    }, format="json", secure=True, HTTP_AUTHORIZATION=f"Bearer {issued['token']}")
+    response = _call_protected(issued, 1)
 
     assert response.status_code == 200
     payload = response.json()["result"]
     assert payload["isError"] is False
     assert payload["structuredContent"]["citations"] == []
+    assert payload["structuredContent"]["result"]["amount"] == 42
     assert SYNTHETIC_NAME.encode() not in response.content
     assert "[NAME_" in response.content.decode()
     assert SYNTHETIC_NAME not in json.dumps(payload)
@@ -118,10 +134,7 @@ def test_protected_failures_return_no_raw_value_in_bytes_or_diagnostics(
         monkeypatch.setattr(masking.MaskingDetector, "detect", detector_failure)
     issued = _issue_protected(mcp_setup, settings)
 
-    response = APIClient().post("/api/mcp/", {
-        "jsonrpc": "2.0", "id": 2, "method": "tools/call",
-        "params": {"name": "protected_record", "arguments": {}},
-    }, format="json", secure=True, HTTP_AUTHORIZATION=f"Bearer {issued['token']}")
+    response = _call_protected(issued, 2)
 
     assert response.status_code == 200
     assert response.json()["result"]["isError"] is True
@@ -144,7 +157,7 @@ def test_regular_chat_projection_and_cli_protected_input_behavior_remain_unchang
     tool = next(tool for tool in tools_for_chat(chat) if tool.name == "protected_record")
     content, sources = async_to_sync(invoke_tool)(
         tool, mcp_setup["user"], chat, {}, "cloud",
-        disclosure=DisclosureSession(mcp_setup["user"], chat),
+        disclosure=DisclosureSession(mcp_setup["user"], chat, workload="chat", route="openai_api"),
     )
     assert SYNTHETIC_NAME not in content
     assert sources == []
@@ -179,48 +192,40 @@ def test_revocation_during_protected_processing_suppresses_the_result(
             "summary": f"Event notes mention {SYNTHETIC_NAME}.",
         }), [{"label": "Private", "reference": SYNTHETIC_NAME}]
 
-    settings.DCM_ASSISTANT_TOOL_REGISTRY = [
-        ToolSpec(tool.name, tool.label, tool.description, tool.input_schema,
-                 revoke_while_processing if tool.name == "protected_record" else tool.handler,
-                 effect=tool.effect)
-        for tool in settings.DCM_ASSISTANT_TOOL_REGISTRY
-    ]
-    response = APIClient().post("/api/mcp/", {
-        "jsonrpc": "2.0", "id": 3, "method": "tools/call",
-        "params": {"name": "protected_record", "arguments": {}},
-    }, format="json", secure=True,
-       HTTP_AUTHORIZATION=f"Bearer {issued['token']}")
+    _replace_protected_tool(settings, revoke_while_processing)
+    response = _call_protected(issued, 3)
 
     assert response.status_code == 200
     assert response.json()["result"]["isError"] is True
     assert SYNTHETIC_NAME.encode() not in response.content
 
 
-def test_unwrapped_contextual_citation_is_masked(mcp_setup, settings, monkeypatch):
+def test_selected_citation_field_of_an_unwrapped_result_is_masked(mcp_setup, settings, monkeypatch):
     category = setup_protected_action(mcp_setup, settings)
     profile = MaskingProfile('context', 8, 2, {'person_name': True}, True)
     monkeypatch.setattr(disclosure, '_profile', lambda _category: (category, profile))
     _fake_context_detector(monkeypatch)
+
     def plain(_user, _chat, _arguments, _trust_class):
         return 'Ordinary content', [{'note': f'Meeting with {SYNTHETIC_NAME}.'}]
-    settings.DCM_ASSISTANT_TOOL_REGISTRY = [
-        ToolSpec(t.name, t.label, t.description, t.input_schema, plain if t.name == 'protected_record' else t.handler,
-                 effect=t.effect)
-        for t in settings.DCM_ASSISTANT_TOOL_REGISTRY
-    ]
+    _replace_protected_tool(settings, plain,
+                            (FieldSelection("people", sources={("*", "note"): "free_text"}),))
     issued = _issue_protected(mcp_setup, settings)
-    response = APIClient().post('/api/mcp/', {
-        'jsonrpc': '2.0', 'id': 5, 'method': 'tools/call',
-        'params': {'name': 'protected_record', 'arguments': {}},
-    }, format='json', secure=True, HTTP_AUTHORIZATION=f"Bearer {issued['token']}")
+    response = _call_protected(issued, 5)
     assert response.json()['result']['isError'] is False
     assert SYNTHETIC_NAME.encode() not in response.content
     assert b'[NAME_' in response.content
 
 
-def test_missing_egress_profile_fails_closed(mcp_setup, settings):
+def test_missing_profile_of_a_selected_field_fails_closed(mcp_setup, settings):
     issued = authorize_and_issue_token(mcp_setup['user'], group_ids=['records'])[1]
-    settings.DCM_ASSISTANT_PROTECTED_CATEGORIES = {}
+    # The selection names a category the app never declared: no profile, so nothing is disclosed.
+    settings.DCM_ASSISTANT_MCP_ACTIONS = ['read_record']
+    settings.DCM_ASSISTANT_TOOL_REGISTRY = [
+        ToolSpec('read_record', 'Read record', 'Reads synthetic records', {'type': 'object'},
+                 lambda *_: ({'note': 'synthetic'}, []), effect='read',
+                 masking=(FieldSelection('undeclared', content={('note',): 'free_text'}),))
+    ]
     response = APIClient().post('/api/mcp/', {
         'jsonrpc': '2.0', 'id': 6, 'method': 'tools/call',
         'params': {'name': 'read_record', 'arguments': {}},
@@ -228,12 +233,17 @@ def test_missing_egress_profile_fails_closed(mcp_setup, settings):
     assert response.json()['result']['isError'] is True
     assert b'synthetic' not in response.content
 
+
 @pytest.mark.parametrize("shape", ["dict", "nested_list", "string"])
-def test_native_tool_content_is_masked_before_response_serialization(
+def test_selected_native_tool_content_is_masked_before_response_serialization(
         mcp_setup, settings, monkeypatch, shape):
     setup_protected_action(mcp_setup, settings)
-    paths = {"dict": ("contact",), "nested_list": ("*", "items", "*", "contact")}
-    category = ProtectedCategory("context", {paths[shape]: "email"} if shape in paths else {})
+    rules = {
+        "dict": {("contact",): "email", ("note",): "free_text"},
+        "nested_list": {("*", "items", "*", "contact"): "email", ("*", "items", "*", "note"): "free_text"},
+        "string": {(): "free_text"},
+    }[shape]
+    category = ProtectedCategory("context")
     profile = MaskingProfile("context", 8, 2, {"person_name": True, "email": True}, True)
     monkeypatch.setattr(disclosure, "_profile", lambda _category: (category, profile))
     email = "fictional.person@example.test"
@@ -258,16 +268,10 @@ def test_native_tool_content_is_masked_before_response_serialization(
     def plain(*_args):
         return values[shape], [{"email": email, "note": SYNTHETIC_NAME}]
 
-    settings.DCM_ASSISTANT_TOOL_REGISTRY = [
-        ToolSpec(t.name, t.label, t.description, t.input_schema,
-                 plain if t.name == "protected_record" else t.handler, effect=t.effect)
-        for t in settings.DCM_ASSISTANT_TOOL_REGISTRY
-    ]
+    _replace_protected_tool(settings, plain, (FieldSelection(
+        "people", content=rules, sources={("*", "email"): "email", ("*", "note"): "free_text"}),))
     issued = _issue_protected(mcp_setup, settings)
-    response = APIClient().post("/api/mcp/", {
-        "jsonrpc": "2.0", "id": 7, "method": "tools/call",
-        "params": {"name": "protected_record", "arguments": {}},
-    }, format="json", secure=True, HTTP_AUTHORIZATION=f"Bearer {issued['token']}")
+    response = _call_protected(issued, 7)
     assert response.json()["result"]["isError"] is False
     assert email.encode() not in response.content
     assert SYNTHETIC_NAME.encode() not in response.content

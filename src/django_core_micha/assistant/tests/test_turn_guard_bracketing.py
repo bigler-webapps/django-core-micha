@@ -364,7 +364,7 @@ def test_an_interrupted_turn_settles_the_request_it_still_holds(user):
 
     chat = AssistantChat.objects.create(owner=user, selected_driver="openai_api", selected_model=OPENAI_MODEL,
                                         selected_effort="medium")
-    turn = AssistantTurn.objects.create(chat=chat, sender=user, sequence=1, user_text="q", driver="openai_api",
+    turn = AssistantTurn.objects.create(chat=chat, sequence=1, user_text="q", driver="openai_api",
                                         model=OPENAI_MODEL, state="generating")
     ai_guard.reserve(user, reference=f"chat-turn:{turn.pk}:1", purpose="chat", model=OPENAI_MODEL,
                      max_input_tokens=1000, max_output_tokens=1000)

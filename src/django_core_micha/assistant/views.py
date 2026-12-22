@@ -12,8 +12,8 @@ from rest_framework.views import APIView
 from django_core_micha.ai_policy import app_config
 
 from . import model_choice
-from .hooks import can_access_scope, is_shared_scope
-from .access import can_view_chat, is_creator
+from .hooks import can_access_scope
+from .access import can_view_chat
 from .models import AssistantChat
 from .history import summary_payload
 from .pagination import InvalidCursor, decode_cursor, encode_cursor
@@ -85,7 +85,7 @@ class ChatListCreateView(APIView):
         context=_cursor_context("chats",request.user,archived=archived,limit=limit,scope=scope)
         qs=AssistantChat.objects.filter(owner=request.user,archived_at__isnull=not archived)
         if scope is not None:
-            qs=AssistantChat.objects.filter(scope=scope,archived_at__isnull=not archived) if is_shared_scope(scope) else qs.filter(scope=scope)
+            qs=qs.filter(scope=scope)
         if request.query_params.get("cursor"):
             try:
                 c=decode_cursor(request.query_params["cursor"],context); stamp=timezone.datetime.fromisoformat(c["updated_at"]); cid=uuid.UUID(c["id"])
@@ -150,8 +150,7 @@ class ChatDetailView(APIView):
             chat.selected_source_id,chat.selected_provider,chat.selected_family=resolved.source_id,resolved.provider,resolved.family
         chat.save(); return Response(payload(chat))
     def delete(self,request,chat_id):
-        chat=_chat(request.user,chat_id)
-        if not is_creator(request.user,chat): return _problem("forbidden",403)
+        chat=_chat(request.user,chat_id)  # a chat of another user is a 404 already
         delete_session(chat); chat.delete(); return Response(status=204)
 
 class TurnsView(APIView):

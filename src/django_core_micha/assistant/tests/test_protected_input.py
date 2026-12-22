@@ -24,7 +24,8 @@ PRIVATE = "birthday: 01.02.2000"
 
 @pytest.fixture
 def chat_setup(settings, monkeypatch, protected_setup):
-    settings.DCM_ASSISTANT_PROTECTED_INPUT = lambda *_: ProtectedInputSpec("test-source", "release", "v1")
+    # Standard masking: the message is masked only because its kind is selected here (the whole text is replaced).
+    settings.DCM_ASSISTANT_PROTECTED_INPUT = lambda *_: ProtectedInputSpec("test-source", "release", "v1", "birth_date")
     monkeypatch.setattr(turns, "tools_for_chat", lambda *_: [])
     monkeypatch.setattr(turns, "build_turn_context", lambda *_, **__: None)
     user = get_user_model().objects.create_user(username="input-protection")
@@ -60,13 +61,13 @@ def test_request_repair_and_replay_mask_input(chat_setup, monkeypatch, driver_ty
     row = async_to_sync(turns.run_turn)(chat, user, PRIVATE + " unique-first-turn booking date 2026-12-01", emit)
     row.refresh_from_db()
     assert PRIVATE in row.user_text and PRIVATE not in json.dumps(client.requests)
-    assert "2026-12-01" in json.dumps(client.requests)
-    assert row.protected_input["text"].startswith("[MASKED]")
+    assert "2026-12-01" not in json.dumps(client.requests)
+    assert row.protected_input["text"] == "[MASKED]"
     async_to_sync(turns.run_turn)(chat, user, "follow-up " + PRIVATE, emit)
     assert len(client.requests) == 3
     assert PRIVATE not in json.dumps(client.requests)
     assert row.protected_input["text"] in json.dumps(client.requests[-1])
-    assert "unique-first-turn" in json.dumps(client.requests[-1])
+    assert "unique-first-turn" not in json.dumps(client.requests[-1])
 
 
 @pytest.mark.parametrize("failure", ["legacy", "tamper", "summary", "revoked", "revised"])
@@ -115,13 +116,15 @@ def test_bad_protection_refuses_without_dispatch(chat_setup, settings, monkeypat
         protected_setup["release_allowed"] = False
     else:
         from django_core_micha.ai_policy.masking import MaskingProfile
-        from django_core_micha.assistant import masking
+        from django_core_micha.assistant import masking_detector
+        # A free-text message needs the detector: its failure refuses the turn.
+        settings.DCM_ASSISTANT_PROTECTED_INPUT = lambda *_: ProtectedInputSpec("test-source", "release", "v1", "free_text")
         category = settings.DCM_ASSISTANT_PROTECTED_CATEGORIES["test-source"]
         monkeypatch.setattr(disclosure, "_profile", lambda *_: (category,
-            MaskingProfile("baseline", 6, 1, {"person_name": False}, True)))
+            MaskingProfile("baseline", 6, 1, {"person_name": True}, True)))
         async def fail(*_):
             raise ValueError(PRIVATE)
-        monkeypatch.setattr(masking.MaskingDetector, "detect", fail)
+        monkeypatch.setattr(masking_detector.MaskingDetector, "detect", fail)
     frames = []
     async def collect(frame):
         frames.append(frame)
@@ -134,7 +137,7 @@ def test_bad_protection_refuses_without_dispatch(chat_setup, settings, monkeypat
 
 def test_unsupported_route_refuses_before_dispatch(chat_setup, settings, monkeypatch):
     # The subscription route (open to a superuser while the state's switch is on) takes no protected input
-    # outside the modes contract.
+    # unless the app declares it ready for that route; the capability of this fixture covers the paid routes only.
     user, chat = chat_setup
     install_release(settings, models=[OPENAI_MODEL, CLAUDE_MODEL], operator_subscription=True, app_id="synthetic")
     type(user).objects.filter(pk=user.pk).update(is_superuser=True)
@@ -291,8 +294,8 @@ def test_protected_input_names_display_replay_and_one_shot(chat_setup, settings,
     from django_core_micha.assistant.disclosure import ProtectedCategory
     from django_core_micha.assistant.tests.test_protected_turn_flow import Driver, Session, TOKEN
     user, chat = chat_setup
-    settings.DCM_ASSISTANT_PROTECTED_CATEGORIES = {"person": ProtectedCategory("context")}
-    settings.DCM_ASSISTANT_PROTECTED_INPUT = lambda *_: ProtectedInputSpec("person", "release", "v1")
+    settings.DCM_ASSISTANT_PROTECTED_CATEGORIES = {"person": ProtectedCategory("context", {(): "free_text"})}
+    settings.DCM_ASSISTANT_PROTECTED_INPUT = lambda *_: ProtectedInputSpec("person", "release", "v1", "free_text")
     monkeypatch.setattr(disclosure, "DisclosureSession", Session)
     monkeypatch.setattr("django_core_micha.ai_policy.masking.get_masking_profile", lambda _:
         SimpleNamespace(id="context", revision=1, version=1, types={"person_name": True}))

@@ -2,6 +2,10 @@
 
 Replay records contain provenance only. Name mappings are private delivery data and
 must not be included in a provider request or imported from replay.
+
+Masking is Standard only: protected payloads are masked field by field (see ``masking_selected``), and every
+session resolves its workload and route against the app's declared masking capability first. A session
+that cannot be resolved refuses, it never discloses unmasked.
 """
 import hashlib
 import json
@@ -107,16 +111,11 @@ class DisclosureSession:
         self._names = []
         self.workload, self.route = workload, route
         self._mode = None
-        self._context_spec = None
 
     def mode(self):
-        from .masking_contract import MODES, masking_contract
+        """The masking mode of this workload and route (always Standard); a refusal when it cannot be resolved."""
         from .masking_modes import resolve_workload_mode
         try:
-            if masking_contract() != MODES:
-                if self._mode is not None:
-                    raise ValueError
-                return None
             mode = resolve_workload_mode(self.workload, self.route)
             if self._mode is not None and self._mode != mode:
                 raise ValueError
@@ -125,70 +124,12 @@ class DisclosureSession:
         except Exception:
             raise DriverError("protected_content_unavailable") from None
 
-    def bind_context(self, input_spec):
-        from .masking_modes import CONTEXT, validate_exclusions
-        try:
-            if self.mode() != CONTEXT or type(input_spec) is not ProtectedInputSpec:
-                raise ValueError
-            validate_exclusions(input_spec.exclude_context)
-            self._context_spec = input_spec
-        except Exception:
-            raise DriverError("protected_content_unavailable") from None
-
-    @property
-    def context_bound(self):
-        return self._context_spec is not None
-
-    async def _split_surface(self, value, mask_shell, rules=None):
-        from .masking_selected import rules_overlap
-        nodes = []
-        def split(item, path=()):
-            if isinstance(item, ProtectedPayload):
-                nodes.append((path, item))
-                return None
-            if isinstance(item, dict):
-                return {k: split(v, path + (k,)) for k, v in item.items()}
-            if isinstance(item, (list, tuple)):
-                return [split(v, path + (i,)) for i, v in enumerate(item)]
-            return item
-        shell = split(value)
-        # A payload node is protected by its own category only. An outer mandatory rule that reaches
-        # the node or anything below it could not be applied, so the surface is refused.
-        for path, _payload in nodes:
-            node = tuple("*" if isinstance(part, int) else part for part in path)
-            if rules and rules_overlap({node: None}, rules):
-                raise ValueError
-        result = await mask_shell(shell)
-        for path, payload in nodes:
-            prepared = await self._prepare(payload)
-            if not path:
-                result = prepared
-            else:
-                parent = result
-                for part in path[:-1]:
-                    parent = parent[part]
-                parent[path[-1]] = prepared
-        return result
-
-    async def prepare_context_surface(self, value, exclusions=(), rules=None):
-        from .masking_modes import CONTEXT
-        try:
-            if self.mode() != CONTEXT or not self.context_bound:
-                raise ValueError
-            spec = self._context_spec
-            async def mask(shell):
-                return await self._prepare(ProtectedPayload(spec.category, spec.release_id,
-                    spec.source_version, shell, rules=rules or {}, exclusions=exclusions))
-            return await self._split_surface(value, mask, rules)
-        except Exception:
-            raise DriverError("protected_content_unavailable") from None
-
     async def prepare_tool_content(self, value, selections):
-        """Chat tool output under the modes contract: the tool's mandatory rules apply in both modes."""
-        from .masking_modes import CONTEXT, parse_structured, validate_exclusions
+        """Chat tool output: the tool's mandatory field rules are applied to the prepared value."""
+        from .masking_modes import parse_structured, validate_exclusions
         from .masking_selected import mask_selected, rules_overlap, selected_present
         try:
-            mode = self.mode()
+            self.mode()
             selections = tuple(selections)
             for index, one in enumerate(selections):
                 if any(rules_overlap({path: None}, one.content) for path in validate_exclusions(one.exclude_content)):
@@ -198,45 +139,19 @@ class DisclosureSession:
             original = value
             value, serialized = parse_structured(value)
             changed = contains_protected(value)
-            if mode == CONTEXT:
-                spec = self._context_spec
-                if (spec is None or len(selections) > 1
-                        or any(one.category != spec.category for one in selections)):
-                    raise ValueError
-                one = selections[0] if selections else None
-                result = await self.prepare_context_surface(
-                    value, exclusions=one.exclude_content if one else (), rules=one.content if one else None)
-            else:
-                result = await self._prepare(value)
-                for one in selections:
-                    if not one.content or not selected_present(result, one.content):
-                        continue
-                    _, profile = await sync_to_async(_profile)(one.category)
-                    result, _ = await mask_selected(result, profile, rules=one.content,
-                                                    exclusions=one.exclude_content, strict=True)
-                    changed = True
-                await self.recheck()
-                if not changed:
-                    return original
+            result = await self._prepare(value)
+            for one in selections:
+                if not one.content or not selected_present(result, one.content):
+                    continue
+                _, profile = await sync_to_async(_profile)(one.category)
+                result, _ = await mask_selected(result, profile, rules=one.content,
+                                                exclusions=one.exclude_content, strict=True)
+                changed = True
+            await self.recheck()
+            if not changed:
+                return original
             if serialized or not isinstance(result, str):
                 result = json.dumps(result, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
-            return result
-        except Exception:
-            raise DriverError("protected_content_unavailable") from None
-
-    async def mask_surface(self, value, *, category, rules, exclusions):
-        from .masking_modes import CONTEXT
-        from .masking_selected import mask_selected
-        try:
-            if self.mode() != CONTEXT:
-                raise ValueError
-            _, profile = await sync_to_async(_profile)(category)
-            async def mask(shell):
-                result, _ = await mask_selected(shell, profile, rules=rules, mode=CONTEXT,
-                                                exclusions=exclusions, strict=True)
-                return result
-            result = await self._split_surface(value, mask, rules)
-            await self.recheck()
             return result
         except Exception:
             raise DriverError("protected_content_unavailable") from None
@@ -285,27 +200,11 @@ class DisclosureSession:
         except Exception:
             raise DriverError("protected_content_unavailable") from None
 
-    async def prepare_context(self, value):
-        """Prepare a context and return the concrete paths of declared static text."""
-        try:
-            paths = []
-            result = await self._prepare(value, static_paths=paths)
-            return result, paths
-        except Exception:
-            raise DriverError("protected_content_unavailable") from None
-
-    async def _prepare(self, value, *, static_paths=None, path=()):
+    async def _prepare(self, value):
         if isinstance(value, ProtectedPayload):
-            from .masking import mask_value
-            from .masking_contract import MODES, LEGACY, masking_contract, selection_contract
             from .masking_modes import CAPABILITY_SCHEMA, validate_exclusions
             from .masking_selected import mask_selected
-            contract = masking_contract()
             mode = self.mode()
-            if contract != MODES and value.exclusions is not None:
-                raise ValueError
-            if contract == LEGACY and value.rules is not None:
-                raise ValueError
             if not isinstance(value.category, str) or not value.category:
                 raise ValueError
             if any(type(identifier) not in (str, int) or identifier == ""
@@ -322,22 +221,18 @@ class DisclosureSession:
             canonical = json.dumps(value.value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
             rules = config.fields if value.rules is None else value.rules
             field_types = tuple(sorted((rules or {}).items()))
-            exclusions = validate_exclusions(value.exclusions if value.exclusions is not None else config.exclusions) if contract == MODES else ()
+            exclusions = validate_exclusions(value.exclusions if value.exclusions is not None else config.exclusions)
             scope = (settings.DCM_AI_POLICY_APP_ID, settings.DCM_AI_POLICY_ENVIRONMENT,
                      getattr(self.user, "pk", None), getattr(self.chat, "pk", None), record,
-                     contract, field_types, hashlib.sha256(canonical.encode()).digest())
-            if contract == MODES:
-                scope += (mode, CAPABILITY_SCHEMA, tuple(sorted(exclusions)))
+                     field_types, hashlib.sha256(canonical.encode()).digest(),
+                     mode, CAPABILITY_SCHEMA, tuple(sorted(exclusions)))
             with _lock:
                 cached = _cache.get(scope)
                 if cached is not None:
                     _cache.move_to_end(scope)
             if cached is None:
-                if selection_contract(contract):
-                    masked, names = await mask_selected(value.value, profile, rules=rules,
-                        mode=mode or "standard", exclusions=exclusions, strict=contract == MODES)
-                else:
-                    masked, names = await mask_value(value.value, profile, fields=config.fields)
+                masked, names = await mask_selected(value.value, profile, rules=rules,
+                                                    exclusions=exclusions, strict=True)
                 # Round-trip both validates the output and prevents shared mutable cache state.
                 cached = (json.dumps(masked, ensure_ascii=False, allow_nan=False), dict(names))
                 with _lock:
@@ -348,40 +243,14 @@ class DisclosureSession:
             self._releases[record] = None
             self._names.append((record, dict(cached[1])))
             await self.recheck()
-            result = json.loads(cached[0])
-            if static_paths is not None and contract == LEGACY:
-                for field_path, kind in (config.fields or {}).items():
-                    if kind == "static_text":
-                        _collect_static_paths(result, field_path, path, static_paths)
-            return result
+            return json.loads(cached[0])
         if isinstance(value, dict):
-            return {key: await self._prepare(item, static_paths=static_paths, path=path + (key,))
-                    for key, item in value.items()}
-        if isinstance(value, list):
-            return [await self._prepare(item, static_paths=static_paths, path=path + (index,))
-                    for index, item in enumerate(value)]
-        if isinstance(value, tuple):
-            return [await self._prepare(item, static_paths=static_paths, path=path + (index,))
-                    for index, item in enumerate(value)]
+            return {key: await self._prepare(item) for key, item in value.items()}
+        if isinstance(value, (list, tuple)):
+            return [await self._prepare(item) for item in value]
         return value
 
 
 def open_session(user, chat=None, *, workload=None, route=None):
-    """Create a session; workload and route matter only under the modes contract."""
-    from .masking_contract import MODES, masking_contract
-    if masking_contract() == MODES:
-        return DisclosureSession(user, chat, workload=workload, route=route)
-    return DisclosureSession(user, chat)
-
-
-def _collect_static_paths(value, remaining, path, paths):
-    if not remaining:
-        if isinstance(value, str):
-            paths.append(path)
-        return
-    key, *tail = remaining
-    if isinstance(value, dict) and key in value:
-        _collect_static_paths(value[key], tail, path + (key,), paths)
-    elif isinstance(value, list) and key == "*":
-        for index, item in enumerate(value):
-            _collect_static_paths(item, tail, path + (index,), paths)
+    """Create a session for a workload and route; its mode resolves against the declared masking capability."""
+    return DisclosureSession(user, chat, workload=workload, route=route)

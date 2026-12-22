@@ -126,29 +126,18 @@ def test_cli_offers_tool_and_resumes_session(monkeypatch, tmp_path, user):
 
 
 @pytest.mark.parametrize("kind", ["anthropic", "openai"])
-def test_hosted_continuation_rechecks_access_before_provider_request(monkeypatch, user, kind):
-    from django_core_micha.assistant.execution import ExecutionSession
+def test_hosted_continuation_rechecks_access_before_provider_request(user, kind):
     client = Provider()
     driver = anthropic_api.AnthropicDriver(client) if kind == "anthropic" else openai_api.OpenAIDriver(client)
-    session = ExecutionSession()
-    session.reservation_attempted = True
-    session.container_id = "existing"
-    execution = NS(session=session, reserved_usd_micros=0, tool_version="code_execution", max_continuations=5)
     checks = []
     async def authorize():
         checks.append(True)
         return len(checks) == 1
-    # The initial dataset refresh is distinct from the final request-boundary check.
-    module = anthropic_api if kind == "anthropic" else openai_api
-    async def uploaded(*args): return ([], execution)
-    async def refreshed(*args): pass
-    monkeypatch.setattr(module, "_upload_execution_inputs", uploaded)
-    if kind == "openai": monkeypatch.setattr(module, "_upload_refreshed_execution_inputs", refreshed)
     calls = []
     tool = ToolSpec("lookup", "Lookup", "Lookup", {}, lambda *_: (calls.append(True) or "allowed", []))
     async def collect():
         return [event async for event in driver.stream(model="test", messages=[], tools=[tool], user=user,
-            chat=NS(pk=2), execution=execution, authorize=authorize)]
+            chat=NS(pk=2), authorize=authorize)]
     with pytest.raises(DriverError, match="access_lost"):
         async_to_sync(collect)()
     assert calls == [True]

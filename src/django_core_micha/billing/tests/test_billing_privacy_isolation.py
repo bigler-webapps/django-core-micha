@@ -8,7 +8,6 @@ from django.test import RequestFactory
 from django.utils import timezone
 
 from django_core_micha.assistant.masking_modes import MaskingCapability, WorkloadMasking
-from django_core_micha.assistant.models import AssistantConfig
 from django_core_micha.billing import stripe_service
 from django_core_micha.billing.installments import issue_due_installments
 from django_core_micha.billing.models import AnnualInstallment, PublishedPriceIdentity, Refund, Subscription
@@ -22,24 +21,19 @@ from django_core_micha.privacy.models import PrivacyChoice, PrivacyDecision, Pri
 @pytest.mark.parametrize("managed", [False, True])
 def test_sale_lifecycle_preserves_privacy_and_masking(annual, settings, monkeypatch, managed):
     if managed:
-        settings.DCM_ASSISTANT_MASKING_CONTRACT = "modes"
         settings.DCM_AI_POLICY_APP_ID = "sample"
         settings.DCM_AI_POLICY_ENVIRONMENT = "test"
         settings.DCM_ASSISTANT_MASKING_CAPABILITY = MaskingCapability(1, "sample", "test", {
             "chat": WorkloadMasking(True, "standard", True),
-            "completion": WorkloadMasking(True, "context", True),
+            "completion": WorkloadMasking(True, "standard", True),
         })
-    else:
-        settings.DCM_ASSISTANT_MASKING_CONTRACT = "legacy"
-    AssistantConfig.objects.create(pk=1, disabled_entries=["synthetic"], default_entry="example")
     receipt = PrivacyReceipt.objects.create(receipt_id="synthetic", app="sample", site="test")
     PrivacyChoice.objects.create(receipt=receipt, purpose_id="assistant", purpose_revision=1,
         state="refused", expires_at=timezone.now() + timedelta(days=1))
     PrivacyDecision.objects.create(receipt=receipt, purpose_id="assistant", purpose_revision=1,
         kind="refused", seq=1, locale="en", notice_version="1", channel="settings", request_id="synthetic")
-    privacy_models = (AssistantConfig, PrivacyReceipt, PrivacyChoice, PrivacyDecision)
+    privacy_models = (PrivacyReceipt, PrivacyChoice, PrivacyDecision)
     before = [list(model.objects.values()) for model in privacy_models]
-    contract_setting = settings.DCM_ASSISTANT_MASKING_CONTRACT
     capability = getattr(settings, "DCM_ASSISTANT_MASKING_CAPABILITY", None)
 
     from django_core_micha.billing.tests.central_fakes import FakeCentral
@@ -64,5 +58,4 @@ def test_sale_lifecycle_preserves_privacy_and_masking(annual, settings, monkeypa
                    refund_id="re_privacy", occurred_at=dt(2024, 3, 1).isoformat())
     assert apply_delivery(payload) == "applied"
     assert before == [list(model.objects.values()) for model in privacy_models]
-    assert settings.DCM_ASSISTANT_MASKING_CONTRACT == contract_setting
     assert getattr(settings, "DCM_ASSISTANT_MASKING_CAPABILITY", None) == capability

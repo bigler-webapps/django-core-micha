@@ -14,12 +14,13 @@ from django_core_micha.assistant.hooks import AfterTurnResult, ToolResult, ToolS
 from django_core_micha.assistant.models import AssistantChat, AssistantTurn
 from django_core_micha.assistant.tool_validity import NOTICE
 from django_core_micha.assistant.tests.test_cli_pre_init import _run_turn
-from django_core_micha.assistant.tests.test_provider_execution import _AnthropicStream, released  # noqa: F401
 from django_core_micha.assistant.tests.test_protected_provider_disclosure import (  # noqa: F401
     CapturingProvider, SYNTHETIC_ACCOUNT, SYNTHETIC_BIRTH_DATE, protected_setup,
 )
 
-from .release_support import CLAUDE_MODEL, OPENAI_MODEL, model_row, release, superuser  # noqa: F401
+from .release_support import (  # noqa: F401
+    CLAUDE_MODEL, OPENAI_MODEL, AnthropicStream as _AnthropicStream, model_row, release, released, superuser,
+)
 
 MODEL = 'synthetic-model'  # the model the ``released`` fixture releases and prices
 
@@ -111,6 +112,19 @@ def test_mixed_referenced_and_plain_results_only_revokes_referenced(released, se
     assert checks == [['ref-1'], ['ref-1']]
 
 
+@pytest.mark.parametrize('route', ['openai', 'anthropic'])
+def test_a_missing_hook_withholds_a_referenced_result_in_every_continuation(released, settings, route):
+    # The app declares no validity hook: a referenced result can never be shown to be valid, a plain one is unaffected.
+    settings.DCM_ASSISTANT_TOOL_RESULT_VALIDITY = None
+    client, provider = provider_with_two_continuations(route)
+    results = iter([ToolResult('first synthetic', [], 'ref-1'), ('public synthetic', [])])
+    run_provider(provider, lambda *_: next(results))
+    assert len(client.requests) == 3
+    assert outputs(client.requests[1], route) == [NOTICE]
+    assert outputs(client.requests[2], route) == [NOTICE, 'public synthetic']
+    assert 'first synthetic' not in json.dumps(client.requests)
+
+
 def cli_chat(release, username):
     """A chat of a superuser on the subscription route (``claude_cli``), the route being open in the release."""
     release(models=[CLAUDE_MODEL], operator_subscription=True)
@@ -133,7 +147,7 @@ def test_cli_stores_reference_without_tool_text(monkeypatch, settings, release):
     row.refresh_from_db()
     assert row.state == 'completed'
     assert row.tool_validity_references == ['ref-1']
-    for field in ('tool_validity_references', 'tool_trace', 'usage', 'execution_results'):
+    for field in ('tool_validity_references', 'tool_trace', 'usage'):
         assert 'synthetic secret text' not in json.dumps(getattr(row, field))
 
 
@@ -159,10 +173,35 @@ def test_cli_resumes_without_references_or_hook(monkeypatch, tmp_path, settings,
     assert no_validity_calls == []
 
 
+@pytest.mark.django_db
+def test_cli_rebuilds_instead_of_resuming_when_the_hook_is_missing(monkeypatch, tmp_path, settings, release):
+    user, chat = cli_chat(release, 'missing-hook-session')
+    chat.session_driver = 'claude_cli'
+    chat.session_reference = 'old-session'
+    chat.save()
+    AssistantTurn.objects.create(chat=chat, sequence=1, user_text='earlier', assistant_text='answer',
+                                 state='completed', driver='claude_cli', tool_validity_references=['ref'])
+    project = tmp_path / str(chat.pk) / 'config' / 'projects' / 'project'
+    project.mkdir(parents=True)
+    (project / 'old-session.jsonl').write_text('{}', encoding='utf-8')
+    seen = []
+    class Driver:
+        async def stream(self, **kwargs):
+            seen.append(kwargs)
+            yield {'type': 'delta', 'text': 'done'}
+    settings.DCM_ASSISTANT_CLI_ROOT = tmp_path
+    settings.DCM_ASSISTANT_TOOL_RESULT_VALIDITY = None
+    async_to_sync(_run_turn(turns, monkeypatch, Driver(), chat, user, []))()
+    # The stored reference cannot be rechecked: the session is not resumed and the history is rebuilt.
+    assert not seen[0]['session_id']
+    assert 'earlier' in json.dumps(seen[0]['messages'])
+
+
 @pytest.mark.parametrize('driver_type', [openai_api.OpenAIDriver, anthropic_api.AnthropicDriver])
 def test_protected_continuation_retains_masked_content(protected_setup, no_validity_calls, driver_type):
     user, chat = provider_user('protected-continuation'), NS(pk=202)
-    session = DisclosureSession(user, chat)
+    session = DisclosureSession(user, chat, workload='chat',
+                                route='openai_api' if driver_type is openai_api.OpenAIDriver else 'anthropic_api')
     prompt = ProtectedPayload('test-source', 'seed-release', 'seed-version', {'date': SYNTHETIC_BIRTH_DATE})
     tool = ToolSpec('lookup', 'Read records', '', {}, lambda *_: (
         ProtectedPayload('test-source', 'seed-release', 'seed-version',

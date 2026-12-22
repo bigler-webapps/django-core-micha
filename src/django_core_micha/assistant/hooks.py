@@ -109,21 +109,13 @@ def registered_tools(chat):
 def tools_for_chat(chat):
     tools = registered_tools(chat)
     allowed = None
-    if _hook("GROUP_CATALOGUE") is not None and not is_shared_scope(chat.scope):
+    if _hook("GROUP_CATALOGUE") is not None:
         from .group_grants import allowed_tools
         allowed = allowed_tools(chat, chat.owner)
     if allowed is None:
         # Without a private grant nothing can hold the `propose` effect.
         return [tool for tool in tools if tool.effect == EFFECT_READ]
     return [tool for tool in tools if tool.name in allowed]
-def is_shared_scope(scope):
-    if not scope:
-        return False
-    try:
-        fn = _hook("SHARED_SCOPE")
-        return bool(fn(scope)) if fn else False
-    except Exception:
-        return False
 
 def validate_client_context(chat, user, context):
     fn = _hook("CLIENT_CONTEXT")

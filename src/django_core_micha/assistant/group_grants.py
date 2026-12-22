@@ -243,13 +243,10 @@ def authorized_chat(chat_id, user):
 
 
 def _live_grant(chat, user):
-    """The live chat, its catalogue and the effective member ids; None when no private grant applies."""
-    from .hooks import is_shared_scope
+    """The live chat, its catalogue and the effective member ids; None when no grant applies."""
     if _hook("GROUP_CATALOGUE") is None:
         return None
     chat = authorized_chat(getattr(chat, "pk", None), user)
-    if is_shared_scope(chat.scope):
-        return None
     groups = catalogue(chat, chat._authorized_actor)
     return chat, groups, effective_ids(chat, groups)
 
@@ -295,12 +292,9 @@ def tool_authorization(chat_id, user, name):
 
 
 def allowed_objects(chat, user):
-    from .hooks import is_shared_scope
     if _hook("GROUP_CATALOGUE") is None:
         return None
     chat = authorized_chat(getattr(chat, "pk", None), user)
-    if is_shared_scope(chat.scope):
-        return None
     groups, scopes = catalogue_with_scopes(chat, chat._authorized_actor)
     objects = effective_objects(_chat_object_grants(chat, scopes), scopes)
     effective = effective_ids(chat, groups)

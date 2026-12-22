@@ -57,6 +57,24 @@ def release(settings, db):
     return install
 
 
+@pytest.fixture
+def released(release):
+    """The synthetic model released and priced, so the real guard admits the driver requests of a test."""
+    release(models=["synthetic-model"])
+
+
+class AnthropicStream:
+    """A fake Anthropic message stream: ``events`` to iterate, ``message`` as the final message."""
+    def __init__(self, events, message): self.events, self.message = events, message
+    async def __aenter__(self): return self
+    async def __aexit__(self, *_): return None
+    def __aiter__(self):
+        async def generate():
+            for event in self.events: yield event
+        return generate()
+    async def get_final_message(self): return self.message
+
+
 def superuser(username="operator-user"):
     return get_user_model().objects.create_user(username=username, password="secret", is_superuser=True,
                                                 is_active=True)

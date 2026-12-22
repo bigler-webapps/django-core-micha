@@ -1,4 +1,4 @@
-"""T3: one-shot completion on the Claude subscription route (claude_cli) under the modes contract.
+"""T3: one-shot completion on the Claude subscription route (claude_cli) under Standard masking.
 
 Synthetic data only; a fake CLI process records what it is given.
 """
@@ -17,7 +17,7 @@ from django_core_micha.assistant.drivers.base import DriverError
 from django_core_micha.assistant.masking_detector import MaskingDetector
 from django_core_micha.ai_policy.models import AIGuardReservation
 from django_core_micha.assistant.tests.subscription_support import FakeCli, Switch, cli_ready, declare, store_state
-from django_core_micha.assistant.tests.test_chat_field_selection import PRIVATE, selected  # noqa: F401
+from django_core_micha.assistant.tests.masking_support import PRIVATE, selected  # noqa: F401
 from django_core_micha.assistant.tests.test_protected_input import chat_setup, protected_setup  # noqa: F401
 from django_core_micha.billing.models import AICostRecord, AIReservation, AISettlement, TokenEntry
 
@@ -77,11 +77,17 @@ def test_standard_masks_mandatory_fields_and_leaves_ordinary_text(run):
     assert no_wallet_entries()
 
 
-def test_context_detects_every_string(run):
-    run.declare("context")
-    run.complete()
+def selected_only():
+    """A payload whose every field is selected by the category's rules (no unselected text carries the name)."""
+    return ProtectedPayload("test-source", "release", "v1", {"selected": PRIVATE, "date": "synthetic date"})
+
+
+def test_the_selected_free_text_field_goes_through_the_detector(run):
+    run.complete(selected_only())
+    prepared = json.loads(json.loads(run.fake.requests[0])["message"])
+    assert prepared == {"selected": "[MASKED]", "date": "[MASKED]"}
     assert PRIVATE not in run.fake.sent() and "synthetic date" not in run.fake.sent()
-    assert run.calls, "the detector ran"
+    assert [text for text, _ in run.calls] == [PRIVATE], "the detector saw exactly the selected free text"
 
 
 def test_completion_alone_runs_without_a_chat_object_and_an_undeclared_route_refuses(run):
@@ -101,18 +107,26 @@ def test_a_plain_prompt_still_needs_the_open_route(run):
     assert run.fake.calls == 1
 
 
-def test_context_completion_is_available_only_on_the_subscription_route(run):
-    run.declare("context", routes=("openai_api", "claude_cli"))
+@pytest.mark.parametrize("variant", ["workload_mode", "route_mode"])
+def test_a_context_declaration_is_refused_on_every_route(run, variant):
+    if variant == "workload_mode":
+        run.declare("context", routes=("openai_api", "claude_cli"))
+    else:
+        declare(run.settings, {"completion": cli_ready("standard", routes=("openai_api", "claude_cli"),
+                                                        route_modes=(("claude_cli", "context"),))})
     with pytest.raises(DriverError, match=REFUSED):
-        async_to_sync(completion.acomplete)(run.user, prompt=ProtectedPayload(
-            "test-source", "release", "v1", {"selected": PRIVATE}), model=OPENAI_MODEL, effort="low")
-    assert run.complete().text == "Synthetic answer"
+        run.complete()
+    assert run.fake.calls == 0
+    if variant == "workload_mode":
+        with pytest.raises(DriverError, match=REFUSED):
+            async_to_sync(completion.acomplete)(run.user, prompt=ProtectedPayload(
+                "test-source", "release", "v1", {"selected": PRIVATE}), model=OPENAI_MODEL, effort="low")
 
 
 # --- Unavailable capability or route -----------------------------------------------------------------------
 
 @pytest.mark.parametrize("variant", ["switch_off", "not_a_superuser", "support_missing", "route_not_declared",
-                                     "not_reviewed", "completion_off", "capability_missing"])
+                                     "context_declared", "completion_off", "capability_missing"])
 def test_unavailable_route_refuses_before_any_cli_call(run, variant):
     before = AICostRecord.objects.count()
     if variant == "switch_off":
@@ -123,8 +137,8 @@ def test_unavailable_route_refuses_before_any_cli_call(run, variant):
         run.declare("standard", support=0)
     elif variant == "route_not_declared":
         run.declare("standard", routes=("openai_api",))
-    elif variant == "not_reviewed":
-        run.declare("context", reviewed=False)
+    elif variant == "context_declared":
+        run.declare("context")
     elif variant == "completion_off":
         declare(run.settings, {"chat": cli_ready("standard")})
     else:
@@ -132,13 +146,6 @@ def test_unavailable_route_refuses_before_any_cli_call(run, variant):
     with pytest.raises(DriverError, match=REFUSED):
         run.complete()
     assert run.fake.calls == 0 and AICostRecord.objects.count() == before and no_wallet_entries()
-
-
-def test_the_older_contract_still_refuses_the_subscription_route(run):
-    run.settings.DCM_ASSISTANT_MASKING_CONTRACT = "field_selection"
-    with pytest.raises(DriverError, match=REFUSED):
-        run.complete()
-    assert run.fake.calls == 0
 
 
 # --- Lapse during the call, structured repair, retries -----------------------------------------------------
@@ -154,26 +161,11 @@ def test_a_lapse_before_transmission_sends_no_prompt(run):
     assert run.fake.requests == [] and no_wallet_entries()
 
 
-def test_context_completion_refuses_a_plain_text_prompt_and_accepts_a_declared_one(run):
-    run.declare("context")
-    with pytest.raises(DriverError, match=REFUSED):
-        run.complete("Synthetic question that names " + PRIVATE)
-    assert run.fake.calls == 0 and not run.calls
-    # Trusted system text stays exempt; the declared prompt is examined.
-    assert run.complete(system="Trusted instructions").text == "Synthetic answer"
-    assert run.fake.calls == 1 and run.calls
-    run.declare("standard")
+def test_standard_completion_does_not_scan_a_plain_text_prompt(run):
+    # Standard masks only what a rule selects: an undeclared plain prompt goes out as it is, trusted system text too.
     assert run.complete("Synthetic plain question").text == "Synthetic answer"
-
-
-def test_context_completion_refuses_a_prompt_that_mixes_a_payload_with_other_text(run):
-    run.declare("context")
-    payload = ProtectedPayload("test-source", "release", "v1", {"selected": PRIVATE})
-    for mixed in ({"document": payload, "additional_note": "Unchecked free text " + PRIVATE},
-                  [payload, "Unchecked free text " + PRIVATE]):
-        with pytest.raises(DriverError, match=REFUSED):
-            run.complete(mixed)
-    assert run.fake.requests == [] and not run.calls
+    assert run.complete("Synthetic plain question", system="Trusted instructions").text == "Synthetic answer"
+    assert run.fake.calls == 2 and not run.calls
 
 
 def test_a_release_lost_after_the_call_withholds_the_answer(run, protected_setup):  # noqa: F811
@@ -201,9 +193,9 @@ def test_a_lapse_before_the_repair_round_stops_the_second_call(run):
 
 
 def test_structured_repair_repeats_the_prepared_prompt_and_never_the_answer(run):
-    run.declare("context")
     run.fake.answers = ["first-answer-marker " + PRIVATE, '{"ok": true}']
-    result = run.complete(response_schema=SCHEMA)
+    # Only selected fields: the unselected text of the default payload is never scanned (Standard) and so may carry the name.
+    result = run.complete(selected_only(), response_schema=SCHEMA)
     assert result.data == {"ok": True} and run.fake.calls == 2
     assert all("first-answer-marker" not in request for request in run.fake.requests)
     assert PRIVATE not in run.fake.sent() and "synthetic date" not in run.fake.sent()
@@ -268,8 +260,6 @@ def test_the_ephemeral_directory_is_removed_after_a_refusal(run):
 
 @pytest.mark.parametrize("failure", ["outage", "bad_span"])
 def test_detector_failures_refuse_before_disclosure(run, monkeypatch, failure):
-    run.declare("context")
-
     async def detect(_, text, types):
         if failure == "outage":
             raise RuntimeError("synthetic detector outage")

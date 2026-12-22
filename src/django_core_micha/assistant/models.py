@@ -39,7 +39,6 @@ class AssistantTurn(models.Model):
     STATES = tuple((x,x) for x in ("generating","completed","failed","cancelled","interrupted"))
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     chat = models.ForeignKey(AssistantChat, on_delete=models.CASCADE, related_name="turns")
-    sender = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
     sequence = models.PositiveIntegerField()
     user_text = models.TextField()
     assistant_text = models.TextField(blank=True)
@@ -55,12 +54,10 @@ class AssistantTurn(models.Model):
     family = models.CharField(max_length=16, blank=True, default="")
     selection_id = models.CharField(max_length=64, blank=True, default="")
     policy_revision = models.PositiveBigIntegerField(null=True, blank=True)
-    operator_route_required = models.BooleanField(default=False)
     provider_started = models.BooleanField(default=False)
     usage_reported = models.BooleanField(default=False)
     billing_source = models.CharField(max_length=24, default="deployment")
     usage = models.JSONField(default=dict, blank=True)
-    execution_results = models.JSONField(default=list, blank=True)
     cost_usd_micros = models.BigIntegerField(default=0)
     context_tokens = models.PositiveIntegerField(default=0)
     tool_trace = models.JSONField(default=list, blank=True)
@@ -84,14 +81,6 @@ class AssistantSummary(models.Model):
     class Meta:
         constraints = [models.UniqueConstraint(fields=("chat", "up_to_sequence"), name="dcm_asst_summary_range_unique")]
         indexes = [models.Index(fields=("chat", "-up_to_sequence"), name="dcm_asst_summary_latest_idx")]
-
-class AssistantConfig(models.Model):
-    """Admin overrides of the assistant settings (one row, pk 1); absent until an admin writes."""
-    limit_usd_micros = models.PositiveBigIntegerField(null=True, blank=True)
-    disabled_entries = models.JSONField(default=list, blank=True)
-    default_entry = models.CharField(max_length=192, blank=True, default="")
-    updated_at = models.DateTimeField(auto_now=True)
-
 
 class MCPConnection(models.Model):
     """A user's immutable, app-scoped grant to one registered MCP client."""

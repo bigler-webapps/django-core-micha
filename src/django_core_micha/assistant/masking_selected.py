@@ -84,15 +84,14 @@ def _rules(rules, profile):
     return selected
 
 
-async def mask_selected(value, profile, *, rules, detector=None, mode="standard", exclusions=(), strict=False):
-    from .masking_modes import STANDARD, CONTEXT, validate_exclusions, is_excluded
-    if mode not in (STANDARD, CONTEXT):
-        raise MaskingError("invalid_masking_input")
+async def mask_selected(value, profile, *, rules, detector=None, exclusions=(), strict=False):
+    """Standard masking: only the explicitly selected fields are masked."""
+    from .masking_modes import validate_exclusions
     exclusions = validate_exclusions(exclusions)
     selected = _rules(rules, profile)
     if any(rules_overlap({path: None}, {rule: None}) for path in exclusions for rule in selected):
         raise MaskingError("invalid_masking_input")
-    if not selected and mode == STANDARD:
+    if not selected:
         return value, {}
     if (not isinstance(getattr(profile, "types", None), dict) or
             type(getattr(profile, "requires_detector", None)) is not bool):
@@ -114,35 +113,31 @@ async def mask_selected(value, profile, *, rules, detector=None, mode="standard"
             return
         next_parts = {rule[len(path)] for rule in selected
                       if len(rule) > len(path) and rule[:len(path)] == path}
-        if mode == CONTEXT and isinstance(item, str) and not next_parts:
-            if not is_excluded(path, exclusions):
-                items.append((item, False))
-            return
-        if not next_parts and mode != CONTEXT:
+        if not next_parts:
             return
         if isinstance(item, dict):
             if "*" in next_parts:
                 raise MaskingError("invalid_masking_input")
             for key, child in item.items():
-                if mode == CONTEXT or key in next_parts:
+                if key in next_parts:
                     collect(child, path + (key,))
         elif isinstance(item, list):
-            if next_parts and next_parts != {"*"}:
+            if next_parts != {"*"}:
                 raise MaskingError("invalid_masking_input")
             for child in item:
                 collect(child, path + ("*",))
-        elif next_parts:
+        else:
             raise MaskingError("invalid_masking_input")
 
     collect(value)
-    # Under modes a mandatory free_text value is always detected (strict); only unselected UUID-shaped
-    # text is skipped. Released contracts keep skipping every canonical UUID.
+    # With `strict` a mandatory free_text value is always detected; only unselected UUID-shaped
+    # text is skipped.
     def detect_item(item, mandatory):
         return bool(item) and ((strict and mandatory) or not _UUID.fullmatch(item))
 
     eligible = [item for item, mandatory in items if detect_item(item, mandatory)]
     per_item = []
-    if eligible and not profile.requires_detector and (strict or mode == CONTEXT):
+    if eligible and not profile.requires_detector and strict:
         raise MaskingError("invalid_masking_input")
     if eligible and profile.requires_detector:
         types = sorted(profile.types)
@@ -177,7 +172,7 @@ async def mask_selected(value, profile, *, rules, detector=None, mode="standard"
             return None
         if path in selected and selected[path] != "free_text":
             return replacement(item, selected[path])
-        if path in selected or (mode == CONTEXT and isinstance(item, str) and not is_excluded(path, exclusions)):
+        if path in selected:
             spans = [(m.start(), m.end(), k) for k, pattern in PATTERNS
                      if k in profile.types for m in pattern.finditer(item)]
             if "card_number" in profile.types:

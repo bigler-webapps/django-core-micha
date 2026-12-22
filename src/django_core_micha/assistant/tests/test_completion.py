@@ -109,3 +109,57 @@ def test_cli_session_directory_is_removed_after_error_or_timeout(monkeypatch, tm
             async_to_sync(completion.acomplete)(operator, prompt="p", model=CLAUDE_MODEL)
     assert drivers == ["claude_cli"]
     assert len(created) == 1 and not created[0].exists()
+
+
+def test_no_driver_offers_a_code_execution_tool():
+    import inspect
+
+    from django_core_micha.assistant.drivers import anthropic_api, base, claude_cli, openai_api
+
+    for module in (anthropic_api, base, claude_cli, openai_api):
+        source = inspect.getsource(module)
+        for marker in ("code_interpreter", "code_execution", "ExecutionSession", "execution_results", "execution_policy"):
+            assert marker not in source, (module.__name__, marker)
+
+
+def test_the_assistant_package_has_no_execution_module():
+    import importlib
+
+    for name in ("execution", "operator_route", "masking_contract", "rotation_confirmation"):
+        with pytest.raises(ImportError):
+            importlib.import_module(f"django_core_micha.assistant.{name}")
+
+
+@pytest.mark.parametrize("via", ["payload", "api"])
+def test_an_old_turn_with_execution_traces_still_renders(user, via):
+    """Turns written while in-app execution existed keep their text; their execution leftovers are ignored."""
+    from rest_framework.test import APIRequestFactory, force_authenticate
+
+    from django_core_micha.assistant.models import AssistantChat, AssistantTurn
+    from django_core_micha.assistant.turns import turn_payload
+    from django_core_micha.assistant.views import TurnsView
+
+    chat = AssistantChat.objects.create(owner=user)
+    turn = AssistantTurn.objects.create(
+        chat=chat, sequence=1, user_text="analyze", assistant_text="Synthetic result", state="completed",
+        usage={"input_tokens": 3, "output_tokens": 2, "execution_usd_micros": 30000, "execution_calls": 1},
+        usage_reported=True,
+        tool_trace=[{"name": "execute_code", "label": "Code", "sources": [{"label": "Synthetic source"}]}])
+    if via == "payload":
+        payload = turn_payload(AssistantTurn.objects.get(pk=turn.pk), chat, viewer=user)
+    else:
+        request = APIRequestFactory().get("/")
+        force_authenticate(request, user=user)
+        response = TurnsView.as_view()(request, chat_id=chat.pk)
+        assert response.status_code == 200
+        payload = response.data["results"][0]
+    assert payload["assistant_text"] == "Synthetic result" and payload["state"] == "completed"
+    assert payload["usage"]["input_tokens"] == 3
+    assert "execution_results" not in payload and "execution_usd_micros" not in payload["usage"]
+
+
+def test_the_removed_turn_columns_are_gone_from_the_model():
+    from django_core_micha.assistant.models import AssistantTurn
+
+    names = {field.name for field in AssistantTurn._meta.get_fields()}
+    assert not names & {"sender", "execution_results", "operator_route_required"}

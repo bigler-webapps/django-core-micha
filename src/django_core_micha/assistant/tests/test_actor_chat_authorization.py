@@ -52,7 +52,7 @@ def test_missing_foreign_and_archived_inputs_are_denied(setup_chat):
     assert calls == []
 
 
-def test_context_and_execution_use_live_chat_state(setup_chat):
+def test_context_and_tools_use_live_chat_state(setup_chat):
     owner, _, chat = setup_chat
     tool = hooks.ToolSpec("read", "Read", "Read", {}, lambda *args: ("ok", []), effect="read")
 
@@ -71,7 +71,7 @@ def test_context_and_execution_use_live_chat_state(setup_chat):
             async_to_sync(invoke_tool)(tool, owner, forged, {}, "cloud")
 
 
-def test_legacy_and_authorized_shared_chat_compatibility(setup_chat):
+def test_legacy_compatibility_and_no_access_for_another_user_in_a_former_shared_scope(setup_chat):
     owner, other, chat = setup_chat
     tool = hooks.ToolSpec("read", "Read", "Read", {}, lambda *args: ("legacy", []))
     with override_settings(DCM_ASSISTANT_GROUP_CATALOGUE=None,
@@ -81,13 +81,16 @@ def test_legacy_and_authorized_shared_chat_compatibility(setup_chat):
         assert group_grants.allowed_selectors(None, None) is None
     chat.scope = "shared"
     chat.save(update_fields=["scope"])
+    # Every chat is private: a user who may enter the scope still has no access to another user's chat.
     with override_settings(DCM_ASSISTANT_GROUP_CATALOGUE=groups,
-                           DCM_ASSISTANT_SHARED_SCOPE=lambda scope: scope == "shared",
                            DCM_ASSISTANT_SCOPE_PERMISSION=lambda user, scope: True,
-                           DCM_ASSISTANT_TURN_CONTEXT=lambda *args: "shared"):
-        assert group_grants.allowed_selectors(chat, other) is None
-        assert hooks.build_turn_context(chat, other, "", None) == "shared"
-        assert async_to_sync(invoke_tool)(tool, other, chat, {}, "cloud") == ("legacy", [])
+                           DCM_ASSISTANT_TURN_CONTEXT=lambda *args, **kwargs: "shared"):
+        with pytest.raises(PermissionDenied):
+            group_grants.allowed_selectors(chat, other)
+        with pytest.raises(PermissionDenied):
+            hooks.build_turn_context(chat, other, "", None)
+        with pytest.raises(DriverError, match="access_lost"):
+            async_to_sync(invoke_tool)(tool, other, chat, {}, "cloud")
 
 
 def test_stale_actor_object_is_reloaded_live(setup_chat):
@@ -103,17 +106,24 @@ def test_stale_actor_object_is_reloaded_live(setup_chat):
             async_to_sync(invoke_tool)(tool, owner, chat, {}, "cloud")
 
 
-def test_shared_discovery_does_not_reauthorize_owner(setup_chat):
+def test_tool_discovery_does_not_open_another_users_chat(setup_chat):
     owner, other, chat = setup_chat
-    chat.scope = "shared"
-    chat.save(update_fields=["scope"])
     tool = hooks.ToolSpec("read", "Read", "Read", {}, lambda *args: ("ok", []), effect="read")
+    # Every chat is private: even a user whom the scope permission lets in gets no tools for the owner's chat.
     with override_settings(DCM_ASSISTANT_GROUP_CATALOGUE=groups,
-                           DCM_ASSISTANT_SHARED_SCOPE=lambda scope: scope == "shared",
-                           DCM_ASSISTANT_SCOPE_PERMISSION=lambda user, scope: user.pk == other.pk,
+                           DCM_ASSISTANT_SCOPE_PERMISSION=lambda user, scope: True,
                            DCM_ASSISTANT_TOOLS_FOR_CHAT=lambda current: [tool]):
         assert hooks.tools_for_chat(chat) == [tool]
-        assert group_grants.allowed_tools(chat, other) is None
+        assert group_grants.allowed_tools(chat, owner) == {"read"}
+        with pytest.raises(PermissionDenied):
+            group_grants.allowed_tools(chat, other)
+        with pytest.raises(DriverError, match="access_lost"):
+            async_to_sync(invoke_tool)(tool, other, chat, {}, "cloud")
+        # The owner's own chat stops offering tools once it is archived.
+        chat.archived_at = timezone.now()
+        chat.save(update_fields=["archived_at"])
+        with pytest.raises(PermissionDenied):
+            hooks.tools_for_chat(chat)
 
 
 def test_empty_scope_legacy_tool_fallback_still_obeys_grants(setup_chat):
@@ -122,7 +132,6 @@ def test_empty_scope_legacy_tool_fallback_still_obeys_grants(setup_chat):
     with override_settings(DCM_ASSISTANT_GROUP_CATALOGUE=groups,
                            DCM_ASSISTANT_TOOLS_FOR_CHAT=lambda current: None,
                            DCM_ASSISTANT_TOOL_REGISTRY=[tool]):
-        assert not hooks.is_shared_scope("")
         assert hooks.tools_for_chat(chat) == [tool]
         group_grants.save_selection(chat, group_grants.catalogue(chat, owner), [])
         assert hooks.tools_for_chat(chat) == []

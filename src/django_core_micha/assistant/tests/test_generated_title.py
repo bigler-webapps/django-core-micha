@@ -31,7 +31,7 @@ def _release(release):
 def first_turn():
     user = get_user_model().objects.create_user(username="title-user")
     chat = AssistantChat.objects.create(owner=user, title="Question", selected_driver="openai_api", selected_model="slow", selected_effort="low")
-    turn = AssistantTurn.objects.create(chat=chat, sender=user, sequence=1, user_text="Question", assistant_text="Answer", state="completed", driver="openai_api", model="slow")
+    turn = AssistantTurn.objects.create(chat=chat, sequence=1, user_text="Question", assistant_text="Answer", state="completed", driver="openai_api", model="slow")
     return user, chat, turn
 
 
@@ -100,7 +100,7 @@ def test_completed_turn_socket_releases_and_broadcasts_one_chat(monkeypatch, fai
         return SimpleNamespace(text="Generated topic")
     monkeypatch.setattr(title, "acomplete", complete)
     c = consumers.ChatConsumer(); c.chat = chat; c.scope = {"user": user}; c.task = None
-    c.group_name = "group"; c.shared_group = False; c.send_json = AsyncMock(); c._session_valid = AsyncMock(return_value=True)
+    c.group_name = "group"; c.send_json = AsyncMock(); c._session_valid = AsyncMock(return_value=True)
     c.get_object = lambda: sync_to_async(AssistantChat.objects.filter(pk=chat.pk).first)()
     other = consumers.ChatConsumer(); other.scope = {"user": user}; other._last_group_access = 0
     other._session_valid = AsyncMock(return_value=True); other.get_object = c.get_object; other.send_json = AsyncMock()
@@ -141,17 +141,7 @@ def test_title_route_needs_a_released_fast_model_of_the_chat_family_with_a_crede
     user, chat, turn = first_turn
     release(models=models, default="slow")
     settings.OPENAI_API_KEY = key
-    assert title._route(chat, turn, user) == expected
-
-
-@pytest.mark.parametrize("granted,expected", [("fast", True), ("slow", False)])
-def test_title_never_replaces_an_operator_grant_by_another_model(first_turn, monkeypatch, granted, expected):
-    user, chat, turn = first_turn
-    resolved = SimpleNamespace(model=granted, effort="low")
-    monkeypatch.setattr(title, "recheck_operator_turn", lambda *args: resolved)
-    route = title._route(chat, turn, user)
-    assert (route == {"resolved": resolved, "effort": "low"}) is expected
-    assert expected or route is None
+    assert title._route(chat, user) == expected
 
 
 def test_real_completion_is_guarded_with_the_title_purpose_for_the_user(first_turn, monkeypatch):
@@ -190,7 +180,7 @@ def test_only_successful_automatic_first_turn_schedules_title(monkeypatch, case)
     user = get_user_model().objects.create_user(username="turn-" + case)
     chat = AssistantChat.objects.create(owner=user, selected_driver="openai_api", selected_model="slow", selected_effort="low")
     if case == "later":
-        AssistantTurn.objects.create(chat=chat, sender=user, sequence=1, state="completed", user_text="old", assistant_text="old")
+        AssistantTurn.objects.create(chat=chat, sequence=1, state="completed", user_text="old", assistant_text="old")
     if case == "user_title":
         chat.title, chat.title_source = "Mine", "user"
         chat.save(update_fields=["title", "title_source"])

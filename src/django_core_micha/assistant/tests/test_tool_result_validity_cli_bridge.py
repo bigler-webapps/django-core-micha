@@ -17,7 +17,7 @@ from .release_support import CLAUDE_MODEL, release  # noqa: F401
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize('mode', ['valid', 'revoked', 'raises', 'unreferenced'])
+@pytest.mark.parametrize('mode', ['valid', 'revoked', 'raises', 'unreferenced', 'missing'])
 def test_cli_bridge_checks_result_before_delivery(monkeypatch, tmp_path, release, mode):
     release(models=[CLAUDE_MODEL])
     user = get_user_model().objects.create_user(username='bridge-user')
@@ -46,10 +46,12 @@ def test_cli_bridge_checks_result_before_delivery(monkeypatch, tmp_path, release
     async def run():
         return [event async for event in driver.stream(prompt='p', model=CLAUDE_MODEL, tools=[tool], credential='token',
                 chat=NS(pk='chat'), user=user, validity_references=references)]
-    with override_settings(DCM_ASSISTANT_CLI_ROOT=tmp_path, DCM_ASSISTANT_TOOL_RESULT_VALIDITY=check):
+    # `missing`: the app declares no validity hook, so a referenced result can never be shown to be valid.
+    hook = None if mode == 'missing' else check
+    with override_settings(DCM_ASSISTANT_CLI_ROOT=tmp_path, DCM_ASSISTANT_TOOL_RESULT_VALIDITY=hook):
         async_to_sync(run)()
-    assert answers == [{'status': 'ok', 'content': NOTICE if mode in ('revoked', 'raises') else 'synthetic text'}]
+    assert answers == [{'status': 'ok', 'content': NOTICE if mode in ('revoked', 'raises', 'missing') else 'synthetic text'}]
     assert 'private-ref' not in json.dumps(answers)
     assert references == ([] if mode == 'unreferenced' else ['private-ref'])
-    assert checks == ([] if mode == 'unreferenced' else [['private-ref']])
+    assert checks == ([] if mode in ('unreferenced', 'missing') else [['private-ref']])
     assert list(AIGuardReservation.objects.values_list('status', flat=True)) == ['settled']

@@ -91,13 +91,13 @@ def test_invoke_tool_refuses_a_propose_tool_without_any_grant_context(setup):
         assert async_to_sync(invoke_tool)(registry[0], user, chat, {}, "cloud") == ("ok", [])
 
 
-def test_shared_chat_never_holds_propose(setup):
+def test_a_chat_in_a_former_shared_scope_follows_the_ordinary_grant(setup):
     user, chat, groups, registry = setup
     chat.scope = "shared"
     chat.save(update_fields=["scope"])
-    with override_settings(DCM_ASSISTANT_SHARED_SCOPE=lambda scope: scope == "shared",
-                           DCM_ASSISTANT_SCOPE_PERMISSION=lambda *_: True):
-        assert {tool.name for tool in hooks.tools_for_chat(chat)} == {"lookup", "extra"}
+    with override_settings(DCM_ASSISTANT_SCOPE_PERMISSION=lambda *_: True):
+        # The default grant holds `read` only, so the propose tool is neither offered nor allowed.
+        assert {tool.name for tool in hooks.tools_for_chat(chat)} == {"lookup"}
         assert group_grants.tool_authorization(chat.pk, user, "create")[0] is False
         assert group_grants.tool_authorization(chat.pk, user, "lookup")[0] is True
 

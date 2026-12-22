@@ -27,7 +27,7 @@ class CompletionResult:
 async def acomplete(user, *, prompt, system="", model=None, effort=None, purpose="completion",
                     response_schema=None, reference="", resolved=None):
     from . import disclosure as disclosure_module
-    from .disclosure import ProtectedPayload, contains_protected
+    from .disclosure import contains_protected
     protected =contains_protected(prompt) or contains_protected(system)
     if not protected and (not isinstance(prompt, str) or not prompt.strip()): raise DriverError("invalid_output")
     if not protected and len(prompt.encode("utf-8")) + len((system or "").encode("utf-8")) > get_limit("max_prompt_bytes"):
@@ -40,30 +40,25 @@ async def acomplete(user, *, prompt, system="", model=None, effort=None, purpose
             raise DriverError(getattr(exc, "code", str(exc))) from exc
     driver, model, effort, credential = resolved.driver, resolved.model, resolved.effort, resolved.credential
     if driver != "claude_cli" and not credential: raise DriverError("not_configured")
-    from .masking_contract import MODES, masking_contract
     disclosure = None
     guard = None
-    modes = False
     try:
-        if masking_contract() == MODES:
-            modes = True
+        from django.conf import settings
+        from .masking_modes import capability_declared
+        categories = bool(getattr(settings, "DCM_ASSISTANT_PROTECTED_CATEGORIES", {}))
+        if protected or categories or capability_declared():
+            # Standard masking: the workload and route must resolve against the declared capability, else the call is refused.
             disclosure = disclosure_module.open_session(user, workload="completion", route=driver)
-            # Context examines every eligible string, so the whole prompt must be one declared payload: plain
-            # text, or a container that mixes a payload with other strings, would bypass the detector and is
-            # refused. System text stays trusted.
-            if disclosure.mode() == "context" and not isinstance(prompt, ProtectedPayload):
-                raise ValueError
+            disclosure.mode()
     except Exception:
         raise DriverError("protected_content_unavailable") from None
-    if modes and driver == "claude_cli":
-        # The subscription route needs a trusted per-call grant, with or without protected content.
+    if driver == "claude_cli" and disclosure is not None:
+        # Under masking the subscription route needs a trusted per-call grant, with or without protected content.
         from .subscription_route import open_guard
         guard = await open_guard(user, "completion")
     if protected:
-        if driver not in ("openai_api", "anthropic_api") and not (modes and driver == "claude_cli"):
+        if driver not in ("openai_api", "anthropic_api", "claude_cli"):
             raise DriverError("protected_content_unavailable")
-        if disclosure is None:
-            disclosure = disclosure_module.open_session(user, workload="completion", route=driver)
         from .drivers.base import prepare_provider_text
 
         prompt = await prepare_provider_text(prompt, disclosure)

@@ -46,7 +46,7 @@ def test_live_intersection_offer_invocation_and_selectors():
         assert group_grants.tool_authorization(chat.pk, user, "one")[0] is True
 
 
-def test_owner_archive_shared_and_unregistered_contract():
+def test_owner_archive_private_and_unregistered_contract():
     owner = get_user_model().objects.create_user(username="live-owner")
     other = get_user_model().objects.create_user(username="live-other")
     chat = AssistantChat.objects.create(owner=owner)
@@ -56,7 +56,7 @@ def test_owner_archive_shared_and_unregistered_contract():
         request = getattr(factory, method)("/", data, format="json")
         force_authenticate(request, actor)
         return ChatGroupGrantsView.as_view()(request, chat_id=chat.pk)
-    with override_settings(DCM_ASSISTANT_GROUP_CATALOGUE=lambda *_: groups, DCM_ASSISTANT_SHARED_SCOPE=lambda scope: scope == "shared", DCM_ASSISTANT_SCOPE_PERMISSION=lambda user, scope: True):
+    with override_settings(DCM_ASSISTANT_GROUP_CATALOGUE=lambda *_: groups, DCM_ASSISTANT_SCOPE_PERMISSION=lambda user, scope: True):
         payload = {"group_ids": ["a", "unknown"], "grant_revision": "0", "catalogue_revision": "ignored"}
         assert call(other, "get").status_code == 404
         assert call(other, "put", payload).status_code == 404
@@ -67,14 +67,14 @@ def test_owner_archive_shared_and_unregistered_contract():
         assert stale.status_code == 409 and stale.data["code"] == "stale_grants"
         chat.refresh_from_db()
         assert chat.group_grants == ["a"]
+        # A scope that used to be shared changes nothing: the chat stays private to its owner.
         chat.scope = "shared"
         chat.save(update_fields=["scope"])
-        assert call(owner, "get").status_code == 404
-        assert call(owner, "put", payload).status_code == 404
+        assert call(owner, "get").status_code == 200
+        assert call(other, "get").status_code == 404
+        assert call(other, "put", payload).status_code == 404
         chat.refresh_from_db()
         assert chat.group_grants == ["a"]
-        assert group_grants.allowed_tools(chat, owner) is None
-        assert group_grants.allowed_selectors(chat, owner) is None
         chat.scope = ""
         chat.archived_at = timezone.now()
         chat.save(update_fields=["scope", "archived_at"])

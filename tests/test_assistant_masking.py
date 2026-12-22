@@ -1,73 +1,74 @@
 import asyncio
 import pytest
 from django_core_micha.ai_policy.masking import MaskingProfile
-from django_core_micha.assistant.masking import mask_value, MaskingError
+from django_core_micha.assistant.masking_detector import MaskingError
+from django_core_micha.assistant.masking_selected import mask_selected
 
 
-def run(value, profile, **kwargs):
-    return asyncio.run(mask_value(value, profile, **kwargs))
+def run(value, profile, rules, **kwargs):
+    return asyncio.run(mask_selected(value, profile, rules=rules, **kwargs))
 
 
 def baseline():
     return MaskingProfile("baseline", 1, 1, {k: False for k in ("birth_date", "iban", "bank_account_number", "card_number")}, False)
 
 
-def test_typed_nested_aliases_and_operational_values():
+def test_only_the_selected_field_is_masked_whatever_the_other_keys_are_called():
     value = {"rows": [{"date": "secret date", "bank_iban": "synthetic", "booking_date": "2026-01-01", "amount": 45}],
-             "metadata": {"name": "title"}, "bank_name": "bank", "birthdate_id": "id"}
-    masked, mapping = run(value, baseline(), fields={("rows", "*", "date"): "birth_date"})
-    assert masked["rows"][0] == {"date": "[MASKED]", "bank_iban": "[MASKED]", "booking_date": "2026-01-01", "amount": 45}
+             "metadata": {"name": "title"}, "bank_name": "bank", "birthdate_id": "id", "birthday": {"nested": "sensitive"}}
+    masked, mapping = run(value, baseline(), {("rows", "*", "date"): "birth_date"})
+    assert masked["rows"][0] == {"date": "[MASKED]", "bank_iban": "synthetic", "booking_date": "2026-01-01", "amount": 45}
     assert masked["metadata"]["name"] == "title" and masked["bank_name"] == "bank" and masked["birthdate_id"] == "id"
+    assert masked["birthday"] == {"nested": "sensitive"}
     assert not mapping
-    for alias in ("birthday", "birthday_date", "dateOfBirth", "Geburtstag", "Geburtsdatum"):
-        assert run({alias: {"nested": "sensitive"}}, baseline())[0][alias] == "[MASKED]"
 
 
-def test_lexical_and_explicit_override():
-    masked, _ = run({"text": "birthday: 01.02.2000; date 01.02.2000", "iban": "keep"}, baseline(), fields={("iban",): "currency"})
+def test_deterministic_patterns_only_apply_inside_selected_text():
+    value = {"text": "birthday: 01.02.2000; date 01.02.2000", "other": "birthday: 01.02.2000", "iban": "keep"}
+    masked, _ = run(value, baseline(), {("text",): "free_text"})
     assert "birthday: 01.02.2000" not in masked["text"] and "date 01.02.2000" in masked["text"]
-    assert masked["iban"] == "keep"
+    assert masked["other"] == "birthday: 01.02.2000" and masked["iban"] == "keep"
 
 
 def test_detector_restoration_overlaps_and_failure():
     profile = MaskingProfile("context", 2, 1, {"person_name": True, "address": False}, True)
+    rules = {(): "free_text"}
     class Detector:
         async def detect(self, text, types):
             return {"schema": 1, "spans": [{"start": 0, "end": 3, "type": "person_name"}]}
-    masked, mapping = run("Eva lives here", profile, detector=Detector())
+    masked, mapping = run("Eva lives here", profile, rules, detector=Detector())
     assert len(mapping) == 1 and mapping[masked.split()[0]] == "Eva"
     class Overlap:
         async def detect(self, text, types):
             return {"schema": 1, "spans": [{"start": 0, "end": 3, "type": "person_name"}, {"start": 2, "end": 5, "type": "address"}]}
-    masked, mapping = run("Eva lives here", profile, detector=Overlap())
+    masked, mapping = run("Eva lives here", profile, rules, detector=Overlap())
     assert masked.startswith("[MASKED]") and not mapping
     class Bad:
         async def detect(self, text, types): raise RuntimeError("sensitive")
     with pytest.raises(MaskingError, match="masking_unavailable"):
-        run("Eva", profile, detector=Bad())
+        run("Eva", profile, rules, detector=Bad())
 
 
-def test_card_dynamic_keys_and_collision():
-    masked, _ = run({"Visa 4111 1111 1111 1111": "safe", "text": "Visa 4111 1111 1111 1111"}, baseline())
-    assert "4111" not in str(masked)
+def test_card_numbers_in_selected_text_and_untouched_keys():
+    value = {"Visa 4111 1111 1111 1111": "safe", "text": "Visa 4111 1111 1111 1111"}
+    masked, _ = run(value, baseline(), {("text",): "free_text"})
     assert masked["text"] == "Visa [MASKED]"
-    assert "4111 1111 1111 1112" in run("4111 1111 1111 1112", baseline())[0]
-    with pytest.raises(MaskingError):
-        run({"4111 1111 1111 1111": 1, "5555 5555 5555 4444": 2}, baseline())
+    assert masked["Visa 4111 1111 1111 1111"] == "safe"  # keys are structure and never masked
+    assert "4111 1111 1111 1112" in run("4111 1111 1111 1112", baseline(), {(): "free_text"})[0]
 
 
-def test_context_key_names_are_not_restorable():
+def test_keys_are_never_sent_to_the_detector_or_restorable():
     profile = MaskingProfile("context", 1, 1, {"person_name": True}, True)
+    calls = []
     class Detector:
         async def detect(self, text, types):
-            start = text.find("Synthetic Person")
-            spans = [{"start": start, "end": start + len("Synthetic Person"), "type": "person_name"}] if start >= 0 else []
-            return {"schema": 1, "spans": spans}
-    masked, names = run({"Synthetic Person": "safe"}, profile, detector=Detector())
-    assert masked == {"[MASKED]": "safe"} and names == {}
+            calls.append(text)
+            return {"schema": 1, "spans": []}
+    masked, names = run({"Synthetic Person": "safe"}, profile, {("Synthetic Person",): "free_text"}, detector=Detector())
+    assert masked == {"Synthetic Person": "safe"} and names == {} and calls == ["safe"]
 
 
-def test_same_fields_distinguish_individual_and_organisation_payees():
+def test_selected_fields_distinguish_individual_and_organisation_payees():
     profile = MaskingProfile("context", 1, 1, {"person_name": False, "address": False, "iban": False}, True)
     class Detector:
         async def detect(self, text, types):
@@ -75,17 +76,17 @@ def test_same_fields_distinguish_individual_and_organisation_payees():
 
     row = {"beneficiary_name": "Synthetic Name", "beneficiary_address": "Synthetic Square", "bank_iban": "opaque"}
     personal = {("beneficiary_name",): "person_name", ("beneficiary_address",): "address"}
-    individual, _ = run(row, profile, fields=personal, detector=Detector())
-    organisation, _ = run(row, profile, detector=Detector())
-    assert individual == dict.fromkeys(row, "[MASKED]")
-    assert organisation == {**row, "bank_iban": "[MASKED]"}
+    individual, _ = run(row, profile, personal, detector=Detector())
+    organisation, _ = run(row, profile, {}, detector=Detector())
+    assert individual == {**row, "beneficiary_name": "[MASKED]", "beneficiary_address": "[MASKED]"}
+    assert organisation == row
 
 
-def test_invalid_structured_values_and_operational_scalars_fail_closed():
+def test_invalid_structured_values_fail_closed():
     with pytest.raises(MaskingError):
-        run({"amount": {"raw": "secret"}}, baseline(), fields={("amount",): "amount"})
+        run({"data": float("nan")}, baseline(), {("data",): "free_text"})
     with pytest.raises(MaskingError):
-        run({"data": float("nan")}, baseline())
+        run({"data": {"raw": "secret"}}, baseline(), {("data",): "free_text"})
 
 
 def test_detector_transport_validation(settings, monkeypatch):

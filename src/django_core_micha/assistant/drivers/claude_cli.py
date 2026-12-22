@@ -81,13 +81,15 @@ class ClaudeCliDriver:
         billing = pop_billing(kwargs)
         disclosure = kwargs.get("disclosure")
         authorize = kwargs.get("authorize")
-        # Under the modes contract the caller hands in a resolved session whose mode, releases and
-        # grants are rechecked here; every other protected input stays refused.
-        modes = disclosure is not None and disclosure.mode() is not None
-        if ((disclosure is not None and disclosure.active and not modes) or contains_protected(prompt)
+        # The caller hands in a resolved masking session whose capability, releases and grants are rechecked here;
+        # wrapped (still unprepared) protected input never reaches the CLI without one.
+        masked = disclosure is not None
+        if masked:
+            disclosure.mode()
+        if (contains_protected(prompt)
                 or contains_protected(kwargs.get("messages")) or contains_protected(kwargs.get("system"))):
             raise DriverError("protected_content_unavailable")
-        if modes:
+        if masked:
             if not callable(authorize):
                 raise DriverError("protected_content_unavailable")
             # No resumed session and no persisted CLI state: it would outlive the checks below.
@@ -101,7 +103,7 @@ class ClaudeCliDriver:
                     raise DriverError("cancelled")
                 async with aclosing(self._guarded_run(billing=billing, prompt=prompt, model=model, tools=tools,
                         credential=credential, effort=effort, chat=chat, cancel_event=cancel_event, session_id=None,
-                        response_schema=response_schema, dir_id=dir_id, modes=True, **kwargs)) as frames:
+                        response_schema=response_schema, dir_id=dir_id, masked=True, **kwargs)) as frames:
                     async for frame in frames:
                         if frame.get("type") != "session":
                             yield frame
@@ -111,7 +113,7 @@ class ClaudeCliDriver:
         # Closed deterministically: an early close of this stream must settle or release the request at once.
         async with aclosing(self._guarded_run(billing=billing, prompt=prompt, model=model, tools=tools,
                 credential=credential, effort=effort, chat=chat, cancel_event=cancel_event, session_id=session_id,
-                response_schema=response_schema, dir_id=getattr(chat, "pk", "adhoc"), modes=False, **kwargs)) as frames:
+                response_schema=response_schema, dir_id=getattr(chat, "pk", "adhoc"), masked=False, **kwargs)) as frames:
             async for frame in frames:
                 yield frame
 
@@ -135,12 +137,12 @@ class ClaudeCliDriver:
             raise
 
     async def _run(self, *, prompt, model, tools, credential, effort, chat, cancel_event, session_id,
-                   response_schema, dir_id, modes, call, **kwargs):
+                   response_schema, dir_id, masked, call, **kwargs):
         binary = shutil.which("claude")
-        if not binary or (not credential and not modes):
+        if not binary or (not credential and not masked):
             raise DriverError("not_configured")
-        disclosure = kwargs.get("disclosure") if modes else None
-        authorize = kwargs.get("authorize") if modes else None
+        disclosure = kwargs.get("disclosure") if masked else None
+        authorize = kwargs.get("authorize") if masked else None
         root, config, sessions = _session_dirs(dir_id, True)
         names = [t.name for t in tools]
         bridge_config = root / "bridge.json"
@@ -214,7 +216,7 @@ class ClaudeCliDriver:
             start_new_session=(os.name != "nt"), limit=get_limit("max_output_bytes"))
         async def stderr_log():
             data = await proc.stderr.read()
-            if data and modes:
+            if data and masked:
                 # The CLI may echo protected text; only the size is diagnostic.
                 log.warning("Claude CLI stderr withheld (%d bytes)", len(data))
             elif data:
@@ -236,7 +238,7 @@ class ClaudeCliDriver:
                     prompt = json.dumps(payload, ensure_ascii=False)
                 except (TypeError, ValueError):
                     prompt += "\n\nAnswer with only a JSON object matching this schema:\n" + json.dumps(response_schema, ensure_ascii=False)
-            if modes:
+            if masked:
                 # The last gate before the text leaves this process: releases, capability and the grant must
                 # still hold after the asynchronous start-up steps above.
                 await disclosure.recheck()

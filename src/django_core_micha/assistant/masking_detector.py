@@ -2,16 +2,11 @@
 import asyncio
 import json
 import math
-import re
 import urllib.error
 import urllib.request
 from urllib.parse import urlsplit
 
 from django.conf import settings
-
-
-# URL-safe token, 16-128 characters (the detector issues secrets.token_urlsafe(32)).
-_CHALLENGE = re.compile(r"[A-Za-z0-9_-]{16,128}")
 
 
 class MaskingError(ValueError):
@@ -40,7 +35,7 @@ class MaskingDetector:
             raise MaskingError()
         return timeout
 
-    def _detect(self, text, types, *, challenge=None):
+    def _detect(self, text, types):
         try:
             from django_core_micha.ai_policy.masking import BASE, CONTEXT
 
@@ -60,10 +55,6 @@ class MaskingDetector:
             if len(body) > 131072:
                 raise ValueError()
             headers = {"Authorization": f"Bearer {credential}", "Content-Type": "application/json"}
-            if challenge is not None:
-                if not isinstance(challenge, str) or not _CHALLENGE.fullmatch(challenge):
-                    raise ValueError()
-                headers["X-Detector-Challenge"] = challenge
             request = urllib.request.Request(url + "/v1/detect", data=body, method="POST", headers=headers)
             opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
             with opener.open(request, timeout=timeout) as response:

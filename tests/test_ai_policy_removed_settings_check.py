@@ -45,6 +45,9 @@ def test_replaced_assistant_settings_set_together_give_one_error_each():
     assert all(any(name in error.msg for error in errors) for name in ASSISTANT_RELEASE_SETTINGS)
 
 
+# The settings removed by DCM-CHAT-47 are checked one by one in assistant/tests/test_removed_settings.py.
+
+
 def test_the_check_is_registered_by_the_app_and_silent_when_nothing_removed_is_set():
     assert removed_settings_check(None) == []
     assert removed_settings_check in registry.registered_checks

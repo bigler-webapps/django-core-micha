@@ -15,6 +15,11 @@ REMOVED_MODULES = {
     "django_core_micha.assistant.limit",
     "django_core_micha.billing.central_token_prices",
     "django_core_micha.billing.management.commands.sync_ai_prices",
+    "django_core_micha.assistant.execution",
+    "django_core_micha.assistant.operator_route",
+    "django_core_micha.assistant.masking_contract",
+    "django_core_micha.assistant.rotation_confirmation",
+    "django_core_micha.assistant.protected_context",
 }
 
 
@@ -56,7 +61,8 @@ def test_no_module_imports_a_removed_module():
 
 
 def test_the_removed_assistant_modules_no_longer_exist():
-    for name in ("catalogue", "availability", "limit"):
+    for name in ("catalogue", "availability", "limit", "execution", "operator_route", "masking_contract",
+                 "rotation_confirmation", "protected_context"):
         assert not (PACKAGE / "assistant" / f"{name}.py").exists()
         assert not (PACKAGE / "assistant" / name).exists()
 

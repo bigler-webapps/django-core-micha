@@ -4,8 +4,9 @@ import time
 import pytest
 
 from django_core_micha.ai_policy.masking import MaskingProfile
-from django_core_micha.assistant import masking
-from django_core_micha.assistant.masking import MaskingError, mask_value
+from django_core_micha.assistant import masking, masking_selected
+from django_core_micha.assistant.masking_detector import MaskingError
+from django_core_micha.assistant.masking_selected import mask_selected
 
 
 PROFILE = MaskingProfile("context", 1, 1, {"email": False}, True)
@@ -33,17 +34,28 @@ class Detector:
 
 
 def run(text, detector):
-    return asyncio.run(mask_value(text, PROFILE, detector=detector))
+    # The text is the one selected free-text field.
+    return asyncio.run(mask_selected(text, PROFILE, rules={(): "free_text"}, detector=detector))
 
 
-def test_single_call_at_limit_and_defaults(settings):
+@pytest.fixture
+def small_chunks(monkeypatch):
+    # The bounds are constants since DCM-CHAT-47; a test narrows them on the module.
+    monkeypatch.setattr(masking, "DETECTOR_CHUNK_CHARS", 200)
+
+
+def test_the_detector_bounds_are_constants():
+    assert (masking.DETECTOR_CHUNK_CHARS, masking.DETECTOR_TOTAL_TIMEOUT) == (1200, 30)
+
+
+def test_single_call_at_limit_and_defaults():
     detector = Detector()
     text = "x" * 1200
     assert run(text, detector) == (text, {})
     assert detector.calls == [(text, ["email"])]
 
 
-def test_long_text_cuts_at_whitespace_and_overlaps(settings):
+def test_long_text_cuts_at_whitespace_and_overlaps():
     text = ("abcd " * 565)
     detector = Detector()
     assert run(text, detector)[0] == text
@@ -54,8 +66,7 @@ def test_long_text_cuts_at_whitespace_and_overlaps(settings):
     assert calls[0][-1].isspace() and calls[1][-1].isspace()
 
 
-def test_cut_uses_whitespace_before_limit(settings):
-    settings.DCM_ASSISTANT_MASKING_DETECTOR_CHUNK_CHARS = 200
+def test_cut_uses_whitespace_before_limit(small_chunks):
     text = "x" * 150 + " " + "y" * 250
     detector = Detector()
     run(text, detector)
@@ -63,9 +74,8 @@ def test_cut_uses_whitespace_before_limit(settings):
     assert detector.calls[1][0].startswith(text[51:151])
 
 
-def test_duplicate_overlap_name_matches_single_detection(settings, monkeypatch):
-    settings.DCM_ASSISTANT_MASKING_DETECTOR_CHUNK_CHARS = 200
-    monkeypatch.setattr(masking.secrets, "token_hex", lambda _: "fixed")
+def test_duplicate_overlap_name_matches_single_detection(monkeypatch):
+    monkeypatch.setattr(masking_selected.secrets, "token_hex", lambda _: "fixed")
     name = "Alice Smith"
     text = "x" * 120 + name + "y" * 200
     profile = MaskingProfile("context", 1, 1, {"person_name": True}, True)
@@ -78,14 +88,14 @@ def test_duplicate_overlap_name_matches_single_detection(settings, monkeypatch):
                 spans.append({"start": start, "end": start + len(name), "type": "person_name"})
             return {"schema": 1, "spans": spans}
 
-    chunked = asyncio.run(mask_value(text, profile, detector=NameDetector()))
-    settings.DCM_ASSISTANT_MASKING_DETECTOR_CHUNK_CHARS = 400
-    single = asyncio.run(mask_value(text, profile, detector=NameDetector()))
+    monkeypatch.setattr(masking, "DETECTOR_CHUNK_CHARS", 200)
+    chunked = asyncio.run(mask_selected(text, profile, rules={(): "free_text"}, detector=NameDetector()))
+    monkeypatch.setattr(masking, "DETECTOR_CHUNK_CHARS", 400)
+    single = asyncio.run(mask_selected(text, profile, rules={(): "free_text"}, detector=NameDetector()))
     assert chunked == single == ("x" * 120 + "[NAME_fixed]" + "y" * 200, {"[NAME_fixed]": name})
 
 
-def test_unicode_edges_and_duplicate_overlap_merge(settings):
-    settings.DCM_ASSISTANT_MASKING_DETECTOR_CHUNK_CHARS = 200
+def test_unicode_edges_and_duplicate_overlap_merge(small_chunks):
     entity = "éva@example.org"
     text = "ü" * 105 + entity + "z" * 180 + entity + "q" * 50
     detector = Detector(entity)
@@ -95,8 +105,7 @@ def test_unicode_edges_and_duplicate_overlap_merge(settings):
     assert detector.calls[0][0][-100:] == detector.calls[1][0][:100]
 
 
-def test_entity_straddling_cut_detected_in_overlap(settings):
-    settings.DCM_ASSISTANT_MASKING_DETECTOR_CHUNK_CHARS = 200
+def test_entity_straddling_cut_detected_in_overlap(small_chunks):
     entity = "alice@example.org"
     text = "x" * 195 + entity + "y" * 200
     masked, _ = run(text, Detector(entity))
@@ -104,15 +113,13 @@ def test_entity_straddling_cut_detected_in_overlap(settings):
 
 
 @pytest.mark.parametrize("failure", ["error", "timeout", "malformed"])
-def test_failure_in_any_chunk_fails_closed(settings, failure):
-    settings.DCM_ASSISTANT_MASKING_DETECTOR_CHUNK_CHARS = 200
+def test_failure_in_any_chunk_fails_closed(small_chunks, failure):
     with pytest.raises(MaskingError, match="masking_unavailable"):
         run("x" * 400, Detector(failure=failure))
 
 
-def test_budget_exhaustion_stops_before_next_call(settings, monkeypatch):
-    settings.DCM_ASSISTANT_MASKING_DETECTOR_CHUNK_CHARS = 200
-    settings.DCM_ASSISTANT_MASKING_DETECTOR_TOTAL_TIMEOUT = 1
+def test_budget_exhaustion_stops_before_next_call(small_chunks, monkeypatch):
+    monkeypatch.setattr(masking, "DETECTOR_TOTAL_TIMEOUT", 1)
     times = iter([0, 0, 2])
     monkeypatch.setattr(masking, "monotonic", lambda: next(times))
     detector = Detector()
@@ -121,9 +128,8 @@ def test_budget_exhaustion_stops_before_next_call(settings, monkeypatch):
     assert len(detector.calls) == 1
 
 
-def test_stalled_detector_is_cancelled_within_budget(settings):
-    settings.DCM_ASSISTANT_MASKING_DETECTOR_CHUNK_CHARS = 200
-    settings.DCM_ASSISTANT_MASKING_DETECTOR_TOTAL_TIMEOUT = 1
+def test_stalled_detector_is_cancelled_within_budget(small_chunks, monkeypatch):
+    monkeypatch.setattr(masking, "DETECTOR_TOTAL_TIMEOUT", 1)
 
     class StalledDetector:
         async def detect(self, text, types):
@@ -133,19 +139,3 @@ def test_stalled_detector_is_cancelled_within_budget(settings):
     with pytest.raises(MaskingError, match="masking_unavailable"):
         run("x" * 400, StalledDetector())
     assert time.monotonic() - started < 5
-
-
-@pytest.mark.parametrize("setting,value", [
-    ("DCM_ASSISTANT_MASKING_DETECTOR_CHUNK_CHARS", 199),
-    ("DCM_ASSISTANT_MASKING_DETECTOR_CHUNK_CHARS", 4001),
-    ("DCM_ASSISTANT_MASKING_DETECTOR_CHUNK_CHARS", 200.5),
-    ("DCM_ASSISTANT_MASKING_DETECTOR_TOTAL_TIMEOUT", 0),
-    ("DCM_ASSISTANT_MASKING_DETECTOR_TOTAL_TIMEOUT", 121),
-    ("DCM_ASSISTANT_MASKING_DETECTOR_TOTAL_TIMEOUT", float("nan")),
-])
-def test_invalid_settings_fail_closed(settings, setting, value):
-    setattr(settings, setting, value)
-    detector = Detector()
-    with pytest.raises(MaskingError, match="masking_unavailable"):
-        run("text", detector)
-    assert not detector.calls

@@ -10,7 +10,6 @@ from django_core_micha.ai_policy.policy import DRIVER_PROVIDERS
 from . import model_choice
 from .completion import acomplete
 from .models import AssistantChat
-from .operator_route import recheck_operator_turn
 from .access import can_view_chat
 
 TITLE_TIER = "schnell"
@@ -20,17 +19,13 @@ def _lowest_effort(efforts):
     return min(efforts, key=app_config.EFFORTS.index)
 
 
-def _route(chat, turn, user):
+def _route(chat, user):
     """The title model: a released ``schnell`` model of the chat's provider family, at its lowest effort."""
-    operator = recheck_operator_turn(turn, user)
     provider = chat.selected_provider or DRIVER_PROVIDERS.get(chat.selected_driver)
     for row in app_config.models():
         if row["family"] != provider or row["tier"] != TITLE_TIER:
             continue
         effort = _lowest_effort(row["efforts"])
-        if operator is not None:
-            # A private operator grant may not be substituted with an ordinary route.
-            return {"resolved": operator, "effort": operator.effort} if operator.model == row["id"] else None
         try:
             model_choice.validate_selection(user, row["id"], effort)
         except ValueError:
@@ -46,7 +41,7 @@ async def generate_title(turn, user, fallback):
         chat = await sync_to_async(AssistantChat.objects.get)(pk=turn.chat_id)
         if chat.title_source != "automatic" or chat.title != fallback or not await sync_to_async(can_view_chat)(user, chat):
             return None
-        route = await sync_to_async(_route)(chat, turn, user)
+        route = await sync_to_async(_route)(chat, user)
         if not route:
             return None
         data = ("User: " + turn.user_text + "\n\nAssistant: " + turn.assistant_text)
