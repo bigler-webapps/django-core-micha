@@ -1,5 +1,10 @@
 # Changelog
 
+## 5.1.4 - 2026-12-22
+
+- DCM-BILL-39 (payment requests to BCO name their client). No migration.
+- Fixed: checkout, purchases, cancel and resume are sent with `User-Agent: django-core-micha/billing`. They went out with Python's default client name, which the Cloudflare zone in front of BCO refuses with 403 before the request reaches BCO.
+
 ## 5.1.3 - 2026-12-22
 
 - DCM-CHAT-48 (OpenAI requests of the core are not stored). No migration.
