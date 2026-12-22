@@ -91,7 +91,7 @@ def test_selling_state_without_the_billing_app_is_error_e002(monkeypatch):
     from django.apps import apps
 
     from django_core_micha.ai_policy.checks import selling_requires_billing_check
-    from tests.ai_config_support import SELLING, store_config
+    from django_core_micha.ai_policy.tests.ai_config_support import SELLING, store_config
 
     store_config(catalogue=SELLING)
     assert selling_requires_billing_check in registry.registered_checks
@@ -108,7 +108,7 @@ def test_non_selling_state_without_the_billing_app_passes(monkeypatch):
     from django.apps import apps
 
     from django_core_micha.ai_policy.checks import selling_requires_billing_check
-    from tests.ai_config_support import store_config
+    from django_core_micha.ai_policy.tests.ai_config_support import store_config
 
     store_config(catalogue=[])
     real = apps.is_installed

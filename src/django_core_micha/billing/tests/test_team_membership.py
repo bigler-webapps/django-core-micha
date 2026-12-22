@@ -13,7 +13,7 @@ from django_core_micha.billing.tests.purchase_support import (
 from django_core_micha.billing.tests.team_support import (
     invitation_to, join, paid_team, person, refusal, team_purchase, verify,
 )
-from tests.ai_config_support import store_config
+from django_core_micha.ai_policy.tests.ai_config_support import store_config
 
 pytestmark = pytest.mark.django_db
 

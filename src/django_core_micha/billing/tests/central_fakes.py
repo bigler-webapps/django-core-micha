@@ -8,7 +8,7 @@ def subscription_entry(product_id="personal", *, features=("chat",), tokens=100)
 
 def seed_entries(*entries, app_id="test-app", environment="test"):
     """Store an app configuration state whose catalogue holds ``entries``."""
-    from tests.ai_config_support import store_config
+    from django_core_micha.ai_policy.tests.ai_config_support import store_config
     return store_config(app_id=app_id, environment=environment, catalogue=list(entries))
 
 

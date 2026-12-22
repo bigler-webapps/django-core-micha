@@ -19,7 +19,7 @@ from django_core_micha.assistant.drivers.base import DEFAULT_MAX_OUTPUT_TOKENS, 
 from django_core_micha.assistant.drivers.openai_api import OpenAIDriver
 from django_core_micha.assistant.tests.release_support import CLAUDE_MODEL, OPENAI_MODEL, release  # noqa: F401
 from django_core_micha.billing.models import AICostRecord
-from tests.ai_config_support import caps as group_caps
+from django_core_micha.ai_policy.tests.ai_config_support import caps as group_caps
 
 pytestmark = pytest.mark.django_db
 

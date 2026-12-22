@@ -10,7 +10,7 @@ from rest_framework.test import APIClient
 
 from django_core_micha.ai_policy.ai_guard import AIUsageDenied, release, reserve, settle, usage_state
 from django_core_micha.ai_policy.checks import selling_requires_billing_check
-from tests.ai_config_support import SELLING, caps, store_config
+from django_core_micha.ai_policy.tests.ai_config_support import SELLING, caps, store_config
 
 pytestmark = [
     pytest.mark.django_db,

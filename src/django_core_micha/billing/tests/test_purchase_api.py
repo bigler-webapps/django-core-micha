@@ -9,7 +9,7 @@ from django_core_micha.billing.purchase_sync import sync_purchases
 from django_core_micha.billing.tests.purchase_support import (
     PREFIX, make_user, purchase, setup_central, use_billing_urls,
 )
-from tests.ai_config_support import PRICE
+from django_core_micha.ai_policy.tests.ai_config_support import PRICE
 
 pytestmark = pytest.mark.django_db
 

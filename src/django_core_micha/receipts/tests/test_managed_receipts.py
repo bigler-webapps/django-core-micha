@@ -4,7 +4,7 @@ from django.test import override_settings
 from django_core_micha.receipts import reader
 from django_core_micha.receipts.consent import grant
 from django_core_micha.receipts.errors import ReceiptError
-from tests.ai_config_support import store_config
+from django_core_micha.ai_policy.tests.ai_config_support import store_config
 
 from .test_receipts import fake_result, image_bytes, payload, user
 

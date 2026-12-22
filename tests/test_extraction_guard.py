@@ -11,7 +11,7 @@ from django_core_micha.billing.tests.team_support import join, paid_team, person
 from django_core_micha.extraction import service
 from django_core_micha.extraction.errors import REQUEST_FAILED, DocumentExtractionError, ExtractionDenied
 from django_core_micha.extraction.service import extract_document
-from tests.ai_config_support import store_config
+from django_core_micha.ai_policy.tests.ai_config_support import store_config
 from tests.test_extraction import _anthropic_client, _openai_client, _request
 
 pytestmark = pytest.mark.django_db

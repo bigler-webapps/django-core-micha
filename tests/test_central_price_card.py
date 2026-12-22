@@ -4,7 +4,7 @@ from django.contrib.auth import get_user_model
 from django_core_micha.ai_prices import get_price_basis, get_price_row
 from django_core_micha.billing.models import AICostRecord
 from django_core_micha.billing.services import record_ai_call
-from tests.ai_config_support import PRICE, store_config
+from django_core_micha.ai_policy.tests.ai_config_support import PRICE, store_config
 
 pytestmark = pytest.mark.django_db
 

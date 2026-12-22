@@ -9,7 +9,7 @@ from django.utils import timezone
 
 from django_core_micha.billing import central_payments
 from django_core_micha.billing.models import BillingTeam, BillingTeamMember, CentralPurchase
-from tests.ai_config_support import store_config
+from django_core_micha.ai_policy.tests.ai_config_support import store_config
 
 APP = "sample"
 CREDENTIAL = "synthetic-enrollment-credential"

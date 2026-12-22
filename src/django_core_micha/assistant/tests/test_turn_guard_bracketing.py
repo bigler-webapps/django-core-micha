@@ -23,7 +23,7 @@ from django_core_micha.assistant.drivers.openai_api import OpenAIDriver
 from django_core_micha.assistant.hooks import ToolSpec
 from django_core_micha.assistant.models import AssistantChat
 from django_core_micha.billing.models import AICostRecord
-from tests.ai_config_support import SELLING, caps as group_caps
+from django_core_micha.ai_policy.tests.ai_config_support import SELLING, caps as group_caps
 
 from .release_support import CLAUDE_MODEL, OPENAI_MODEL, release  # noqa: F401
 

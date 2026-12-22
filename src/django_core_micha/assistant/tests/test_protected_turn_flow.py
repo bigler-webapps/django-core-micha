@@ -13,7 +13,7 @@ from django_core_micha.assistant.drivers.base import DriverError
 from django_core_micha.assistant.drivers.openai_api import OpenAIDriver
 from django_core_micha.assistant.hooks import AfterTurnResult, ToolSpec
 from django_core_micha.assistant.models import AssistantChat
-from tests.ai_config_support import caps as group_caps
+from django_core_micha.ai_policy.tests.ai_config_support import caps as group_caps
 
 from .release_support import OPENAI_MODEL, install_release
 from .test_turn_guard_bracketing import Client

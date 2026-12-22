@@ -23,7 +23,7 @@ def test_completion_integration(monkeypatch, release):
 @pytest.mark.django_db
 def test_extraction_integration(monkeypatch):
     from django_core_micha.extraction import service
-    from tests.ai_config_support import store_config
+    from django_core_micha.ai_policy.tests.ai_config_support import store_config
     store_config()
     u=user()
     monkeypatch.setattr(service.openai_driver,"extract",lambda *a,**k:ExtractionResult("ok",{},TokenUsage(4,5,9)))

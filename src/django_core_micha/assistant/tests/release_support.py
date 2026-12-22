@@ -7,7 +7,7 @@ replace ``_make_driver`` never reach the guard; tests of the real drivers see re
 import pytest
 from django.contrib.auth import get_user_model
 
-from tests.ai_config_support import PRICE, caps as group_caps, store_config
+from django_core_micha.ai_policy.tests.ai_config_support import PRICE, caps as group_caps, store_config
 
 OPENAI_MODEL = "gpt-4o-mini"
 CLAUDE_MODEL = "claude-sonnet-5-5"

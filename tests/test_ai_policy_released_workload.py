@@ -4,7 +4,7 @@ import pytest
 from django.test import override_settings
 
 from django_core_micha.ai_policy.resolver import resolve_workload
-from tests.ai_config_support import store_config
+from django_core_micha.ai_policy.tests.ai_config_support import store_config
 
 pytestmark = pytest.mark.django_db
 

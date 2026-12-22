@@ -1,5 +1,10 @@
 # Changelog
 
+## 5.1.2 - 2026-12-22
+
+- DCM-BILL-38 (the shipped test helpers can be imported by an app). Test code only: no product code, no migration.
+- Fixed: `assistant.tests.release_support` and `subscription_support` (`FakeCli`) and `billing.tests.central_fakes` and `purchase_support` imported `tests.ai_config_support`, which was not part of the package, so an app got `ModuleNotFoundError`. The module now ships as `django_core_micha.ai_policy.tests.ai_config_support`.
+
 ## 5.1.1 - 2026-12-22
 
 - DCM-BILL-37 (three gaps of the 5.x billing core). No migration.

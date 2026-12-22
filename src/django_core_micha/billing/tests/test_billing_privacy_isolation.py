@@ -10,7 +10,7 @@ from django_core_micha.billing.purchase_sync import sync_purchases
 from django_core_micha.billing.tests.purchase_support import CATALOGUE, make_user, purchase, setup_central
 from django_core_micha.billing.views import checkout
 from django_core_micha.privacy.models import PrivacyChoice, PrivacyDecision, PrivacyReceipt
-from tests.ai_config_support import store_config
+from django_core_micha.ai_policy.tests.ai_config_support import store_config
 
 
 @pytest.mark.django_db(transaction=True)

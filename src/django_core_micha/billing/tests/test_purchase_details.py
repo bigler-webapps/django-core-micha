@@ -10,7 +10,7 @@ from django_core_micha.billing.services import token_balance
 from django_core_micha.billing.tests.purchase_support import (
     CATALOGUE, PREFIX, make_user, purchase, setup_central, use_billing_urls,
 )
-from tests.ai_config_support import PRICE, store_config
+from django_core_micha.ai_policy.tests.ai_config_support import PRICE, store_config
 
 pytestmark = pytest.mark.django_db
 

@@ -8,7 +8,7 @@ from django_core_micha.billing.services import grant_tokens, token_balance
 from django_core_micha.billing.team_service import bind
 from django_core_micha.billing.tests.purchase_support import TEAM_CATALOGUE, setup_central
 from django_core_micha.billing.tests.team_support import join, paid_team, person
-from tests.ai_config_support import PRICE, SELLING, caps, store_config
+from django_core_micha.ai_policy.tests.ai_config_support import PRICE, SELLING, caps, store_config
 
 pytestmark = pytest.mark.django_db
 

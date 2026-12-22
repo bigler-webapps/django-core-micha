@@ -18,7 +18,7 @@ from django_core_micha.assistant.drivers.base import DriverError
 from django_core_micha.assistant.drivers.claude_cli import ClaudeCliDriver, safe_environment
 from django_core_micha.assistant.models import AssistantChat, AssistantTurn
 from django_core_micha.assistant.turns import _finish, reconcile_interrupted
-from tests.ai_config_support import caps as group_caps
+from django_core_micha.ai_policy.tests.ai_config_support import caps as group_caps
 
 from .release_support import CLAUDE_MODEL, CREDENTIALS, OPENAI_MODEL, model_row, release, superuser  # noqa: F401
 

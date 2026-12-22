@@ -14,7 +14,7 @@ from django_core_micha.billing.team_service import dissolve
 from django_core_micha.billing.tests.purchase_support import (
     APP, TEAM, TEAM_CATALOGUE, make_user, purchase, setup_central, travel,
 )
-from tests.ai_config_support import store_config
+from django_core_micha.ai_policy.tests.ai_config_support import store_config
 
 pytestmark = pytest.mark.django_db
 

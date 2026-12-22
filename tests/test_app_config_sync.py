@@ -14,7 +14,7 @@ from django_core_micha.ai_policy.app_config import ConfigError, validate_config
 from django_core_micha.ai_policy.app_config_sync import sync_app_config
 from django_core_micha.ai_policy.models import AIConfigState
 from django_core_micha.ai_policy.transport import EnrollmentTransport
-from tests.ai_config_support import SELLING, caps, config_body
+from django_core_micha.ai_policy.tests.ai_config_support import SELLING, caps, config_body
 
 pytestmark = pytest.mark.django_db
 
