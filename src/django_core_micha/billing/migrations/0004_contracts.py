@@ -3,7 +3,11 @@ from django.conf import settings
 from django.db import migrations, models
 from django.db.models import Q
 from django.utils import timezone
-from django_core_micha.billing.models import _reference
+
+
+def _reference():
+    import secrets
+    return secrets.token_urlsafe(9)
 
 
 def backfill_contracts(apps, schema_editor):

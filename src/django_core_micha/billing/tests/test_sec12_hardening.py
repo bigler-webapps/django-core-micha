@@ -1,15 +1,13 @@
-from datetime import date, timedelta
+from datetime import timedelta
 from unittest.mock import Mock
 
 import pytest
 from django.contrib.auth import get_user_model
-from django.core import mail
 from django.core.cache import cache
 from django.test import RequestFactory
 from django.utils import timezone
 
-from django_core_micha.billing.declarations import _receipt_times, send_acknowledgement
-from django_core_micha.billing.models import CheckoutAttempt, Declaration, TokenEntry
+from django_core_micha.billing.models import CheckoutAttempt, TokenEntry
 from django_core_micha.billing.services import credit_purchase, debit_tokens, grant_tokens, reverse_debit, token_balance
 from django_core_micha.billing.views import checkout_attempt
 
@@ -18,39 +16,6 @@ pytestmark = pytest.mark.django_db
 
 def make_user(name):
     return get_user_model().objects.create_user(username=name, email=f"{name}@example.test", password="x")
-
-
-def test_acknowledgement_mail_repeats_no_submitted_text():
-    declaration = Declaration.objects.create(app="app", kind="cancellation", channel="public", name="NAMEMARKER7",
-        email="receipt@example.test", contract_hint="HINTMARKER7", cancellation_type="extraordinary",
-        requested_end_date=date(2031, 6, 30), reason="REASONMARKER7", message="MESSAGEMARKER7", status="received")
-    mail.outbox.clear()
-    assert send_acknowledgement(declaration.pk)
-    message = mail.outbox[0]
-    assert message.to == ["receipt@example.test"]
-    for text in ("NAMEMARKER7", "HINTMARKER7", "REASONMARKER7", "MESSAGEMARKER7", "2031-06-30", "receipt@example.test"):
-        assert text not in message.body
-    utc, zurich = _receipt_times(declaration.received_at)
-    for text in (declaration.reference, "Kündigung (ausserordentlich)", "cancellation (extraordinary)", f"{utc} / {zurich}"):
-        assert text in message.body
-    declaration.refresh_from_db()
-    assert declaration.ack_email_status == "sent" and declaration.ack_attempts == 1
-
-
-@pytest.mark.parametrize("kind,ctype,expected", [
-    ("withdrawal", "", ("Widerruf.", "withdrawal.")),
-    ("cancellation", "ordinary", ("Kündigung (ordentlich)", "cancellation (ordinary)")),
-    ("MARKERKIND9", "MARKERTYPE9", ("Erklärung.", "declaration.")),
-])
-def test_acknowledgement_kind_and_type_come_from_a_fixed_mapping(kind, ctype, expected):
-    declaration = Declaration.objects.create(app="app", kind=kind, channel="public", name="n", email="map@example.test",
-        cancellation_type=ctype, status="received")
-    mail.outbox.clear()
-    assert send_acknowledgement(declaration.pk)
-    body = mail.outbox[0].body
-    for text in expected:
-        assert text in body
-    assert "MARKERKIND9" not in body and "MARKERTYPE9" not in body
 
 
 def test_reverse_debit_restores_the_source_expiry_and_never_revives_expired_tokens():

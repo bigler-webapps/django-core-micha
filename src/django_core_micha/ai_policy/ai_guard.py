@@ -51,6 +51,8 @@ def reserve(user, *, reference, purpose, model, max_input_tokens=None, max_outpu
         raise ValueError("reference_and_purpose_required")
     if getattr(user, "pk", None) is None:
         raise ValueError("user_required")
+    if team is not None and not isinstance(team, str):
+        raise ValueError("team_must_be_a_project_reference")
     fingerprint = _fingerprint([user.pk, purpose, model, max_input_tokens, max_output_tokens,
                                 max_audio_seconds, team if isinstance(team, str) else team is not None])
     config = current_config()
@@ -78,12 +80,11 @@ def reserve(user, *, reference, purpose, model, max_input_tokens=None, max_outpu
         values = {"reference": reference, "user": user, "app": config.app_id, "month": month, "group": group,
                   "purpose": purpose, "model": model, "request_fingerprint": fingerprint, "price": entry}
         if group == "user" and config.sells():
-            if isinstance(team, str):
+            if team is not None:
                 payment = _reserve_for_project(user, team, tokens)
             else:
-                payment = _reserve_tokens(user, team, tokens, reference=reference, purpose=purpose,
-                    model=model, audio=guard_pricing.is_audio(entry), max_input_tokens=max_input_tokens,
-                    max_output_tokens=max_output_tokens, max_audio_seconds=max_audio_seconds)
+                _require_billing()
+                payment = _reserve_own_tokens(user, tokens)
             return AIGuardReservation.objects.create(reserved_tokens=tokens, **payment, **values)
         cap = cap_ledger.cap_micros(config.group_cap_usd(group))
         if not cap_ledger.hold(user, config.app_id, month, usd_micros, cap=cap):
@@ -131,34 +132,6 @@ def _reserve_for_project(user, project_ref, tokens):
     return {**_reserve_own_tokens(user, tokens), "pool_fallback": True}
 
 
-def _reserve_tokens(user, team, tokens, *, reference, purpose, model, audio, max_input_tokens,
-                    max_output_tokens, max_audio_seconds):
-    """Hold the token payment: a legacy team context through billing, otherwise the user's own balance."""
-    _require_billing()
-    if team is None:
-        return _reserve_own_tokens(user, tokens)
-    from django_core_micha.billing import team_billing
-    from django_core_micha.billing.metering import MeteringError
-    from django_core_micha.billing.metering_prices import UnpricedRoute
-    from django_core_micha.billing.services import InsufficientTokens
-    try:
-        if audio:
-            held = team_billing.reserve_team_duration(user, team, reference=reference, purpose=purpose,
-                model=model, max_audio_seconds=max_audio_seconds)
-        else:
-            held = team_billing.reserve_team_cost(user, team, reference=reference, purpose=purpose, model=model,
-                max_input_tokens=max_input_tokens, max_output_tokens=max_output_tokens)
-    except InsufficientTokens:
-        raise AIUsageDenied("insufficient_tokens") from None
-    except UnpricedRoute:
-        raise AIUsageDenied("unpriced_route") from None
-    except MeteringError as exc:
-        if str(exc) in ("member_limit", "team_exhausted"):
-            raise AIUsageDenied("insufficient_tokens") from None
-        raise
-    return {"mode": "team", "team_reservation_id": held.pk}
-
-
 def settle(reference, *, input_tokens=0, output_tokens=0, cache_read_tokens=0, cache_write_tokens=0,
            audio_seconds=None, usage_estimated=False):
     """Charge a call that reached the provider, once; a replay returns the first settlement unchanged.
@@ -185,8 +158,6 @@ def settle(reference, *, input_tokens=0, output_tokens=0, cache_read_tokens=0, c
         debited = 0
         if row.mode == "free":
             cap_ledger.settle(row.user, row.app, row.month, reserved=row.reserved_micros, actual=usd_micros)
-        elif row.mode == "team":
-            debited = _settle_team(row, usage, audio_seconds)
         elif row.mode == "pool":
             debited = _debit_pool(row, tokens)
         else:
@@ -222,19 +193,6 @@ def _debit_up_to_balance(owner, row, tokens):
     return amount
 
 
-def _settle_team(row, usage, audio_seconds):
-    from django_core_micha.billing import metering_settlement, team_billing
-    from django_core_micha.billing.models import AIReservation
-    package = team_billing.original_payer(AIReservation.objects.get(pk=row.team_reservation_id))
-    if audio_seconds is not None:
-        settlement = metering_settlement.settle_ai_duration(package, row.reference, audio_seconds=audio_seconds)
-    else:
-        settlement = metering_settlement.settle_ai_reservation(package, row.reference,
-            input_tokens=usage["input_tokens"], output_tokens=usage["output_tokens"],
-            cache_read_tokens=usage["cache_read_tokens"], cache_write_tokens=usage["cache_write_tokens"])
-    return settlement.tokens_debited
-
-
 def _record_metering(row, usage):
     """The billing app's cost record of the call; the guard's own tables already hold the charge."""
     if not _billing_installed():
@@ -263,12 +221,6 @@ def release(reference, *, reason):
             return row
         if row.mode == "free":
             cap_ledger.drop(row.user, row.app, row.month, reserved=row.reserved_micros)
-        elif row.mode == "team":
-            from django_core_micha.billing import team_billing
-            from django_core_micha.billing.metering import release_ai_reservation
-            from django_core_micha.billing.models import AIReservation
-            package = team_billing.original_payer(AIReservation.objects.get(pk=row.team_reservation_id))
-            release_ai_reservation(package, row.reference, reason=reason)
         AIGuardReservation.objects.filter(pk=row.pk).update(status="released", release_reason=str(reason)[:120],
                                                             resolved_at=timezone.now())
         row.refresh_from_db()

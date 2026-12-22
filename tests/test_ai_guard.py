@@ -4,7 +4,7 @@ from django_core_micha.ai_policy import ai_guard
 from django_core_micha.ai_policy.ai_guard import AIUsageDenied, price_card, release, reserve, settle, usage_state
 from django_core_micha.ai_policy.models import AIGuardReservation, UserBillingGroup
 from django_core_micha.billing.models import AICostRecord, TokenEntry
-from django_core_micha.billing.services import InsufficientTokens, grant_tokens, token_balance
+from django_core_micha.billing.services import grant_tokens, token_balance
 from tests.ai_config_support import PRICE, SELLING, caps, store_config
 
 pytestmark = pytest.mark.django_db
@@ -146,31 +146,22 @@ def test_reserving_a_reference_twice_holds_once_and_reuse_with_other_parameters_
         admit(user, "same", max_output_tokens=5)
 
 
-def test_team_routes_the_token_payment_to_reserve_team_cost(user, monkeypatch):
+@pytest.mark.parametrize("team", [object(), 7, b"project-1", ["project-1"]])
+def test_team_must_be_a_project_reference(user, team):
     store_config(catalogue=SELLING)
-    seen = {}
+    with pytest.raises(ValueError, match="^team_must_be_a_project_reference$"):
+        admit(user, "refused", team=team)
+    assert not AIGuardReservation.objects.exists()
 
-    class Held:
-        pk = 77
 
-    def fake_reserve(actor, context, **request):
-        seen.update(actor=actor, context=context, **request)
-        return Held()
-
-    monkeypatch.setattr("django_core_micha.billing.team_billing.reserve_team_cost", fake_reserve)
-    context = object()
-    row = admit(user, "team-1", team=context)
-    assert seen["actor"] == user and seen["context"] is context
-    assert (seen["reference"], seen["model"], seen["max_input_tokens"], seen["max_output_tokens"]) == ("team-1", "m-std", 1000, 1000)
-    assert (row.mode, row.team_reservation_id) == ("team", 77)
-    assert usage_state(user)["used_usd"] == 0.0
-
-    def exhausted(actor, context, **request):
-        raise InsufficientTokens("insufficient_tokens")
-
-    monkeypatch.setattr("django_core_micha.billing.team_billing.reserve_team_cost", exhausted)
-    assert denied(user, reference="team-2", team=context) == "insufficient_tokens"
-    assert not AIGuardReservation.objects.filter(reference="team-2").exists()
+def test_no_team_and_a_project_reference_outside_a_team_pay_with_own_tokens(user):
+    store_config(catalogue=SELLING)
+    grant_tokens(user, 100, reference="g", purpose="test")
+    for reference, team in (("no-team", None), ("in-project", "project-1")):
+        row = admit(user, reference, team=team)
+        assert (row.mode, row.pool_team_id, row.pool_fallback) == ("tokens", None, False)
+        assert settle(reference, **USAGE).tokens_debited == 6
+    assert token_balance(user) == 100 - 2 * 6
 
 
 def test_price_card_and_usage_state(user):
@@ -216,50 +207,6 @@ def test_own_token_settle_above_the_balance_records_the_overrun(user):
     grant_tokens(user, 10, reference="g2", purpose="test")
     admit(user, "fits")
     assert settle("fits", **USAGE).overrun_tokens == 0
-
-
-class _Held:
-    pk = 77
-
-
-def _fake_team_billing(monkeypatch):
-    from types import SimpleNamespace
-
-    from django_core_micha.billing import metering, metering_settlement, team_billing
-    from django_core_micha.billing.models import AIReservation
-
-    calls = {}
-    monkeypatch.setattr(team_billing, "reserve_team_cost", lambda actor, context, **request: _Held())
-    monkeypatch.setattr(team_billing, "original_payer", lambda reservation: "package")
-    monkeypatch.setattr(AIReservation, "objects", SimpleNamespace(get=lambda pk: SimpleNamespace(pk=pk)))
-
-    def fake_settle(package, reference, **usage):
-        calls["settle"] = (package, reference, usage)
-        return SimpleNamespace(tokens_debited=6)
-
-    def fake_release(package, reference, *, reason):
-        calls["release"] = (package, reference, reason)
-
-    monkeypatch.setattr(metering_settlement, "settle_ai_reservation", fake_settle)
-    monkeypatch.setattr(metering, "release_ai_reservation", fake_release)
-    return calls
-
-
-def test_settle_and_release_on_the_team_branch(user, monkeypatch):
-    store_config(catalogue=SELLING)
-    calls = _fake_team_billing(monkeypatch)
-    context = object()
-    admit(user, "team-settle", team=context)
-    row = settle("team-settle", **USAGE)
-    assert (row.mode, row.status, row.tokens_debited, row.overrun_tokens) == ("team", "settled", 6, 0)
-    package, reference, usage = calls["settle"]
-    assert (package, reference) == ("package", "team-settle")
-    assert (usage["input_tokens"], usage["output_tokens"]) == (1000, 1000)
-
-    admit(user, "team-release", team=context)
-    released = release("team-release", reason="blocked before dispatch")
-    assert released.status == "released"
-    assert calls["release"] == ("package", "team-release", "blocked before dispatch")
 
 
 def test_settle_replay_after_a_price_card_change_keeps_the_pinned_amounts_and_one_cost_record(user, django_user_model):

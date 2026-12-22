@@ -5,7 +5,6 @@ depends on one locks the person's user row first and the team row second.
 """
 import logging
 from dataclasses import dataclass
-from types import SimpleNamespace
 
 from allauth.account.models import EmailAddress
 from django.conf import settings
@@ -143,8 +142,7 @@ def _notify_account(team, address):
     """The existing invitation mail, only when an account has verified the address."""
     known = EmailAddress.objects.filter(email__iexact=address, verified=True, user__is_active=True).first()
     if known:
-        seat_invitations._notify(SimpleNamespace(pk=f"team-{team.pk}"),  # its own cooldown key
-                                 SimpleNamespace(pk=known.user_id, email=address))
+        seat_invitations._notify(team.pk, known.user_id, address)
 
 
 def _verified_in_team(team, address):

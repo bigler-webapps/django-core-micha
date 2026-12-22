@@ -1,42 +1,37 @@
 import hashlib
 from datetime import timedelta
-import pytest, yaml
+import pytest
 from django.contrib.auth import get_user_model
-from django.test import override_settings, Client
+from django.test import override_settings
 from django.utils import timezone
-from django.urls import path
-from django.conf import settings
-from django.test.utils import override_settings as os
 from django_core_micha.billing import views
-from django_core_micha.billing.models import TeamPackage, TeamSeat, Subscription, FreeAccess, AICostRecord, TokenEntry
+from django_core_micha.billing.models import TokenEntry, TrialActivation
+from django_core_micha.billing.purchase_sync import sync_purchases
 from django_core_micha.billing.services import (access_state, token_balance, grant_tokens, credit_purchase, debit_tokens, expire_tokens, InsufficientTokens, record_ai_call)
+from django_core_micha.billing.team_service import accept, invite, remove_member
+from django_core_micha.billing.tests.purchase_support import APP, TEAM_CATALOGUE, purchase, setup_central
+from django_core_micha.billing.tests.team_support import invitation_to, paid_team, person
 
 pytestmark=pytest.mark.django_db
 
 def user(email): return get_user_model().objects.create_user(username=email,email=email,password="x")
 
-def test_yaml_validated_and_rejects_duplicate(tmp_path):
-    cfg={"app":"maana","currency":"usd","plans":[{"key":"p_month","kind":"subscription","name":"Personal","amount_cents":100,"interval":"month","tax_code":"txcd_1"}],"token_rates":{"chat":2}}
-    file=tmp_path/"billing.yaml"; file.write_text(yaml.safe_dump(cfg),encoding="utf8")
-    with override_settings(DCM_BILLING_APP="maana",DCM_BILLING_FILE=str(file)):
-        from django_core_micha.billing.config import load_billing_config
-        assert load_billing_config().plans[0].key=="p_month"
-        cfg["plans"].append(dict(cfg["plans"][0])); file.write_text(yaml.safe_dump(cfg),encoding="utf8")
-        with pytest.raises(ValueError): load_billing_config()
+@pytest.fixture
+def central(monkeypatch,settings,tmp_path): return setup_central(monkeypatch,settings,tmp_path,catalogue=TEAM_CATALOGUE)
 
-def test_access_state_of_subscription_team_seat_and_free_access():
-    owner=user("a@example.com"); member=user("b@example.com"); now=timezone.now()
-    sub=Subscription.objects.create(user=owner,plan_key="m",stripe_subscription_id="sub_1",status="active",current_period_end=now+timedelta(days=5))
+def test_access_state_of_subscription_team_member_and_trial(central):
+    owner=person("owner"); member=person("member"); now=timezone.now()
+    central.purchases.append(purchase(owner,"sub-1")); sync_purchases()
     assert access_state(owner).status=="active" and access_state(owner).source=="subscription"
-    pkg=TeamPackage.objects.create(owner=owner,plan_key="team",seats=1,starts_at=now-timedelta(days=1),ends_at=now+timedelta(days=3),stripe_ref="team_1")
-    seat=TeamSeat.objects.create(package=pkg,user=member,state=TeamSeat.PENDING,active=False)
-    assert access_state(member).status=="read_only"  # an invitation grants nothing until the holder accepts
-    seat.state=TeamSeat.ACTIVE; seat.active=True; seat.save()
+    team=paid_team(central,owner)
+    invite(team,owner,member.email)
+    assert access_state(member).status=="read_only"  # an invitation grants nothing until the person accepts
+    accept(member,invitation_to(team,member).pk)
     assert access_state(member).source=="team"
-    TeamSeat.objects.filter(package=pkg,user=member).update(active=False,removed_at=timezone.now())
-    assert access_state(member).status=="read_only" and access_state(member).ends_at is not None
-    FreeAccess.objects.create(user=member,granted_by_label="ops",reason="trial")
-    assert access_state(member).source=="free"
+    remove_member(team,owner,member.pk)
+    assert access_state(member).status=="read_only"
+    TrialActivation.objects.create(user=member,app=APP,product_id="trial",ends_at=now+timedelta(days=1),tokens=0)
+    assert access_state(member).source=="trial"
 
 def test_token_grant_expiry_purchase_and_idempotent_debits():
     u=user("tokens@example.com"); now=timezone.now()
@@ -120,15 +115,15 @@ def test_trial_first_preserves_debit_retry_and_reference_conflict_semantics():
         debit_tokens(u,2,purpose="chat",reference="retry-debit",precedence="trial_first")
     trial.refresh_from_db(); assert trial.remaining==2
 
-def test_trial_first_keeps_personal_accounts_and_team_pools_isolated():
-    owner=user("pool-owner@example.com"); other=user("pool-other@example.com"); now=timezone.now()
-    package=TeamPackage.objects.create(owner=owner,plan_key="team",seats=1,starts_at=now,ends_at=now+timedelta(days=30),stripe_ref="trial-first-team")
+def test_trial_first_keeps_personal_accounts_and_team_pools_isolated(central):
+    owner=person("pool-owner"); other=person("pool-other")
+    team=paid_team(central,owner)
     owner_trial=grant_tokens(owner,2,reference="owner-trial",purpose="trial")
     other_trial=grant_tokens(other,3,reference="other-trial",purpose="trial")
-    pool_trial=grant_tokens(package,4,reference="pool-trial",purpose="trial")
+    pool_trial=grant_tokens(team,4,reference="pool-trial",purpose="trial")
 
     debit_tokens(owner,2,purpose="chat",reference="owner-only",precedence="trial_first")
-    debit_tokens(package,3,purpose="team-chat",reference="pool-only",precedence="trial_first")
+    debit_tokens(team,3,purpose="team-chat",reference="pool-only",precedence="trial_first")
     owner_trial.refresh_from_db(); other_trial.refresh_from_db(); pool_trial.refresh_from_db()
     assert (owner_trial.remaining,other_trial.remaining,pool_trial.remaining)==(0,3,1)
 

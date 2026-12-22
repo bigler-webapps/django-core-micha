@@ -126,13 +126,12 @@ def test_forward_repair_whole_tokens_is_atomic(settings, funded):
 
 @pytest.mark.django_db
 def test_metering_migration_matches_models():
-    call_command('makemigrations', 'dcm_billing', check=True, dry_run=True, verbosity=0)
+    call_command('makemigrations', 'dcm_billing', 'dcm_ai_policy', check=True, dry_run=True, verbosity=0)
 
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("baseline", ["0010_ai_metering", "0019_metering_allowance"])
-def test_team_upgrade_leaves_prior_holds_unbound(baseline):
-    from django_core_micha.billing.models import TeamBinding
+def test_upgrade_keeps_prior_holds_of_user_accounts(baseline):
     user = get_user_model().objects.create_user(username="prior-metering")
     target = [("dcm_billing", baseline)]
     try:
@@ -141,8 +140,6 @@ def test_team_upgrade_leaves_prior_holds_unbound(baseline):
         apps = executor.loader.project_state(target).apps
         account = apps.get_model("dcm_billing", "TokenAccount").objects.create(
             user_id=user.pk, fractional_carry_pico=41)
-        apps.get_model("dcm_billing", "TeamPackage").objects.create(owner_id=user.pk, plan_key="prior",
-            stripe_ref="previous-team", seats=2, starts_at=timezone.now(), ends_at=timezone.now())
         apps.get_model("dcm_billing", "AIReservation").objects.create(
             account_id=account.pk, reference="previous", status="reserved", reserved_pico=77,
             pinned_rates={}, hold_expires_at=timezone.now())
@@ -150,49 +147,3 @@ def test_team_upgrade_leaves_prior_holds_unbound(baseline):
         call_command("migrate", run_syncdb=True, verbosity=0)
     hold = AIReservation.objects.get(reference="previous")
     assert hold.account.fractional_carry_pico == 41 and hold.reserved_pico == 77
-    assert hold.binding_id is hold.team_member_id is hold.team_operation is None
-    from django_core_micha.billing.models import TeamPackage
-    legacy = TeamPackage.objects.get(stripe_ref="previous-team")
-    assert legacy.purchase_attempt_id is legacy.term_revision is None
-    assert not TeamBinding.objects.exists()
-
-@pytest.mark.django_db
-def test_team_claim_reservation_and_paid_term_history():
-    from datetime import timedelta
-    from uuid import uuid4
-    from django_core_micha.billing.models import CheckoutAttempt, TeamPackage
-    from django_core_micha.billing.team_terms import (
-        TeamClaimConflict, record_team_paid_term, release_team_claim, reserve_team_claim,
-    )
-    user = get_user_model().objects.create_user(username="claim-payer")
-    team = uuid4()
-    def attempt(ref, team_id=team):
-        return CheckoutAttempt.objects.create(user=user, app="maana", team_uuid=team_id,
-            team_environment="test", reference=ref, idempotency_key=ref,
-            plan_key="team_5", context="team_subscription", stripe_price_id="price")
-    first, competitor, other = attempt("first"), attempt("competing"), attempt("other", uuid4())
-    claim = reserve_team_claim(first)
-    assert reserve_team_claim(first).pk == claim.pk
-    assert reserve_team_claim(other).pk != claim.pk
-    with pytest.raises(TeamClaimConflict, match="pending"):
-        reserve_team_claim(competitor)
-    with pytest.raises(TeamClaimConflict, match="not_failed"):
-        release_team_claim(first)
-    now = timezone.now()
-    package = TeamPackage.objects.create(owner=user, plan_key="team_5", seats=5,
-        starts_at=now, ends_at=now + timedelta(days=60), stripe_ref="term-package")
-    args = dict(package=package, settlement_reference="settlement-1", starts_at=now,
-        ends_at=now + timedelta(days=30), interval="month", monthly_allowance=10000)
-    term = record_team_paid_term(first, **args)
-    assert record_team_paid_term(first, **args).pk == term.pk
-    with pytest.raises(TeamClaimConflict, match="settlement_mismatch"):
-        record_team_paid_term(first, **{**args, "monthly_allowance": 2})
-    with pytest.raises(TeamClaimConflict, match="term_exists"):
-        reserve_team_claim(competitor, now=now)
-    renewal = record_team_paid_term(first, **{**args, "settlement_reference": "settlement-2",
-        "starts_at": args["ends_at"], "ends_at": now + timedelta(days=60)})
-    assert renewal.checkout_attempt_id == first.pk and renewal.package_id == package.pk
-    other.status = "failed"
-    other.save(update_fields=["status"])
-    release_team_claim(other)
-    assert reserve_team_claim(attempt("replacement", other.team_uuid)).pk != claim.pk

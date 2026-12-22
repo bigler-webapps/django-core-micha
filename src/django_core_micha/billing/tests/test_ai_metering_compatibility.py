@@ -10,7 +10,7 @@ from django_core_micha.billing import fx, metering, metering_audit, metering_pri
 from django_core_micha.billing.tests.fx_support import seed_fx_snapshot
 from django_core_micha.billing.metering import reconcile_ai_reservations, release_ai_reservation, reserve_ai_cost
 from django_core_micha.billing.metering_settlement import reverse_ai_settlement, settle_ai_reservation
-from django_core_micha.billing.models import AICostRecord, AIReservation, AISettlement, FxRateSnapshot, Purchase, TokenAccount, TokenEntry
+from django_core_micha.billing.models import AICostRecord, AIReservation, AISettlement, CentralPurchase, FxRateSnapshot, TokenAccount, TokenEntry
 from django_core_micha.billing.services import InsufficientTokens, grant_tokens, record_ai_call
 
 pytestmark = pytest.mark.django_db
@@ -34,14 +34,14 @@ def test_metering_does_not_change_masking_or_purchase(settings):
     payload = {'provider': 'example', 'base': 'USD', 'quote_date': now.date().isoformat(), 'published_at': now.isoformat(), 'effective_at': now.isoformat(), 'revision': 1, 'rates': {'CHF': '0.9'}}
     seed_fx_snapshot(payload, now=now); check()
     def reserve(ref): return reserve_ai_cost(user, reference=ref, purpose='test', model='cheap', max_input_tokens=1, max_output_tokens=1)
-    with patch('django_core_micha.billing.stripe_service._stripe', side_effect=AssertionError('Stripe called')):
+    with patch('django_core_micha.billing.central_payments._transport', side_effect=AssertionError('payment service called')):
         reserve('one'); check()
         settlement = settle_ai_reservation(user, 'one', input_tokens=1, output_tokens=0); check()
         reserve('release'); release_ai_reservation(user, 'release', reason='failure'); check()
         reverse_ai_settlement(user, 'one', reason='failure'); check()
         hold = reserve('uncertain'); reconcile_ai_reservations(owner=user, now=hold.hold_expires_at + timedelta(seconds=1)); check()
         with pytest.raises(InsufficientTokens): reserve_ai_cost(user, reference='exhausted', purpose='test', model='cheap', max_input_tokens=2, max_output_tokens=1)
-    assert not Purchase.objects.exists() and not TokenEntry.objects.filter(kind='purchase').exists()
+    assert not CentralPurchase.objects.exists() and not TokenEntry.objects.filter(kind='purchase').exists()
     assert not TokenEntry.objects.filter(kind='adjustment').exclude(reference__startswith='ai-reversal:').exists()
     for module in (fx, metering, metering_audit, metering_prices, metering_settlement):
         assert 'django_core_micha.privacy' not in inspect.getsource(module)

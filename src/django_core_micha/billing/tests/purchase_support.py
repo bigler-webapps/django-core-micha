@@ -1,12 +1,13 @@
-"""Shared support of the central purchase tests: a fake payment transport, catalogue seeding and a URLconf."""
+"""Shared support of the central purchase tests: a fake payment transport, catalogue seeding, stored rows and a
+URLconf."""
 from datetime import timedelta
 
-import yaml
 from django.contrib.auth import get_user_model
 from django.urls import include, path
 from django.utils import timezone
 
 from django_core_micha.billing import central_payments
+from django_core_micha.billing.models import BillingTeam, BillingTeamMember, CentralPurchase
 from tests.ai_config_support import store_config
 
 APP = "sample"
@@ -103,12 +104,9 @@ class FakePayments:
         return [(method, path) for method, path, _, _ in self.calls]
 
 
-def setup_central(monkeypatch, settings, tmp_path, catalogue=CATALOGUE):
+def setup_central(monkeypatch, settings, _tmp_path, catalogue=CATALOGUE):
     """Configure an app on the central purchase path and return its fake payment service."""
-    billing_file = tmp_path / "billing.yaml"
-    billing_file.write_text(yaml.safe_dump({"app": APP, "catalogue": "published", "token_rates": {}}))
     settings.DCM_BILLING_APP = APP
-    settings.DCM_BILLING_FILE = billing_file
     settings.DCM_BILLING_FEATURES = FEATURES
     settings.DCM_AI_POLICY_BASE_URL = ""  # the stored configuration copy counts
     settings.DCM_AI_POLICY_ENROLLMENT_CREDENTIAL = CREDENTIAL
@@ -151,6 +149,23 @@ def purchase(user, purchase_id="p-1", *, kind="personal_monthly", status="active
             "tokens_per_period": tokens, "updated_at": stamp(timezone.now())}
     item.update(fields)
     return item
+
+
+def stored_purchase(user, purchase_id="p-1", *, app=APP, kind="personal_monthly", product_id=SUBSCRIPTION["id"],
+                    status="active", end=None):
+    """A purchase row as a sync run stores it, without a token grant; by default it ends in 30 days."""
+    end = end or timezone.now() + timedelta(days=30)
+    return CentralPurchase.objects.create(user=user, app=app, purchase_id=purchase_id, product_id=product_id,
+        kind=kind, status=status, period_start=end - timedelta(days=30), period_end=end)
+
+
+def stored_team(payer, *members, app=APP, purchase_id="team-1"):
+    """The stored rows of a running team purchase, without a pool grant."""
+    bought = stored_purchase(payer, purchase_id, app=app, kind="team_monthly", product_id=TEAM["id"])
+    team = BillingTeam.objects.create(payer=payer, purchase=bought)
+    for member in members:
+        BillingTeamMember.objects.create(team=team, user=member)
+    return team
 
 
 def travel(monkeypatch, delta):

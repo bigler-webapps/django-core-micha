@@ -2,7 +2,6 @@ import hashlib
 import json
 from datetime import timedelta
 from decimal import Decimal
-from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -17,7 +16,7 @@ from django_core_micha.billing.metering import (MeteringError, TOKEN_PICO, _fing
 from django_core_micha.billing.metering_prices import UnpricedRoute
 from django_core_micha.billing.metering_settlement import (
     reverse_ai_settlement, settle_ai_duration, settle_ai_reservation)
-from django_core_micha.billing.models import AICostRecord, AIReservation, AISettlement, TeamPackage, TokenAccount, TokenEntry
+from django_core_micha.billing.models import AICostRecord, AIReservation, AISettlement, TokenAccount, TokenEntry
 from django_core_micha.billing.services import InsufficientTokens, grant_tokens, record_ai_call
 
 pytestmark = pytest.mark.django_db
@@ -216,15 +215,6 @@ def test_same_reference_cannot_cross_units(settings, owner, duration_first):
 def test_duration_row_cannot_reserve_tokens(owner):
     with pytest.raises(UnpricedRoute, match="^unpriced_route$"):
         reserve_ai_cost(owner, reference="speech", purpose="chat", model="speech", max_input_tokens=1, max_output_tokens=1)
-
-
-def test_duration_team_context_refusal(settings, owner):
-    now = timezone.now()
-    team = TeamPackage.objects.create(owner=owner, plan_key="team", seats=1, starts_at=now,
-        ends_at=now + timedelta(days=2), stripe_ref="duration-team")
-    settings.DCM_BILLING_TEAM_CONTEXT = lambda request: None
-    with pytest.raises(MeteringError, match="^team_context_required$"):
-        reserve(team)
 
 
 def test_trial_first_and_expiry(owner):

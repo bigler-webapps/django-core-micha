@@ -9,7 +9,8 @@ from django_core_micha.billing.metering import (MeteringError, TOKEN_PICO, ai_ba
     reconcile_ai_reservations, release_ai_reservation, reserve_ai_cost)
 from django_core_micha.billing.metering_settlement import reverse_ai_settlement, settle_ai_reservation
 from django_core_micha.billing.metering_prices import UnpricedRoute
-from django_core_micha.billing.models import AIReservation, AISettlement, TeamPackage, TokenAccount, TokenEntry
+from django_core_micha.billing.models import (AIReservation, AISettlement, BillingTeam, CentralPurchase,
+    TokenAccount, TokenEntry)
 from django_core_micha.billing.services import InsufficientTokens, grant_tokens, record_ai_call
 
 pytestmark = pytest.mark.django_db
@@ -37,8 +38,9 @@ def test_carry_exact_settlement_and_isolation(setup):
     u = setup
     other = get_user_model().objects.create_user(username="other")
     now = timezone.now()
-    team = TeamPackage.objects.create(owner=u, plan_key="team", seats=1, starts_at=now,
-        ends_at=now + timedelta(days=3), stripe_ref="team-meter")
+    purchase = CentralPurchase.objects.create(user=u, app="sample", purchase_id="team-meter", product_id="team",
+        kind="team_monthly", status="active", period_start=now, period_end=now + timedelta(days=3))
+    team = BillingTeam.objects.create(payer=u, purchase=purchase)
     grant_tokens(other, 1, reference="other", purpose="test")
     grant_tokens(team, 1, reference="team", purpose="test")
     reserve(u, "a", 4, now); settle(u, "a", now)

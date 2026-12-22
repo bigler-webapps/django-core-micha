@@ -16,7 +16,7 @@ from django.conf import settings
 from django.core.exceptions import PermissionDenied
 from django.utils import timezone
 
-from .models import CentralPurchase, Subscription, TeamPackage, TeamSeat, TrialActivation
+from .models import CentralPurchase, TrialActivation
 from .purchase_catalogue import declared_features, entry, features_of
 
 LIMITS = ("monthly_tokens", "monthly_chf", "request_chf", "warning")
@@ -46,19 +46,6 @@ class EffectiveBilling:
     internal_usage: bool
 
 
-def _underlying_plan(user, now):
-    subscription = Subscription.objects.filter(user=user, status__in=("active", "trialing", "past_due"),
-        current_period_end__gt=now).order_by("-current_period_end", "-pk").first()
-    if subscription:
-        return subscription.plan_key
-    seat = TeamSeat.objects.filter(user=user, active=True, package__starts_at__lte=now,
-        package__ends_at__gt=now).select_related("package").order_by("-package__ends_at", "-pk").first()
-    if seat:
-        return seat.package.plan_key
-    package = TeamPackage.objects.filter(owner=user, starts_at__lte=now, ends_at__gt=now).order_by("-ends_at", "-pk").first()
-    return package.plan_key if package else "free"
-
-
 def _purchased_products(user, app, now):
     """Product ids of the active personal subscription, team purchase and trial, in this order."""
     from .team_service import entitling_team_purchase
@@ -80,7 +67,7 @@ def resolve_effective_billing(*, app, user, paid_plan=None, now=None):
         features = {item["key"] for item in declared_features()}
     else:
         features = {key for product_id in products for key in features_of(entry(product_id))}
-    plan = products[0] if products else _underlying_plan(user, now)
+    plan = products[0] if products else "free"
     return EffectiveBilling(group=group, plan=plan, features=frozenset(features),
         monthly_tokens=None, monthly_chf=None, request_chf=None, warning=None,
         purchase_allowed=group != "operator", expires_at=None, reason=None,

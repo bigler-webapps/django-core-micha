@@ -52,7 +52,6 @@ def _existing(account, reference, fingerprint):
 def reserve_ai_cost(owner, *, reference, purpose, model, max_input_tokens, max_output_tokens,
                     source_id="", precedence="expiration_first", now=None, feature=None, paid_plan=None):
     """Hold bounded cost on one locked account; retries retain original price and FX."""
-    _require_team_context(owner)
     return _reserve_cost(owner, reference=reference, purpose=purpose, model=model,
         max_input_tokens=max_input_tokens, max_output_tokens=max_output_tokens, source_id=source_id,
         precedence=precedence, now=now, feature=feature, paid_plan=paid_plan)
@@ -61,17 +60,9 @@ def reserve_ai_cost(owner, *, reference, purpose, model, max_input_tokens, max_o
 def reserve_ai_duration(owner, *, reference, purpose, model, max_audio_seconds,
                         source_id="", precedence="expiration_first", now=None, feature=None, paid_plan=None):
     """Hold a bounded duration workload on the existing account and ledger."""
-    _require_team_context(owner)
     return _reserve_cost(owner, reference=reference, purpose=purpose, model=model,
         max_audio_seconds=max_audio_seconds, unit="audio_second", source_id=source_id,
         precedence=precedence, now=now, feature=feature, paid_plan=paid_plan)
-
-
-def _require_team_context(owner):
-    from .models import TeamPackage
-    if isinstance(owner, TeamPackage) and (getattr(settings, "DCM_BILLING_TEAM_CONTEXT", None)
-            or TeamPackage.objects.filter(pk=owner.pk, purchase_attempt__isnull=False).exists()):
-        raise MeteringError("team_context_required")
 
 
 def _reserve_cost(owner, *, reference, purpose, model, max_input_tokens=None, max_output_tokens=None,

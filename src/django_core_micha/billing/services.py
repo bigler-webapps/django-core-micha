@@ -6,8 +6,7 @@ from django.conf import settings
 from django.db import transaction, IntegrityError
 from django.db.models import Sum
 from django.utils import timezone
-from .config import load_billing_config
-from .models import TokenAccount, TokenEntry, TokenDebitSource, Subscription, TeamSeat, FreeAccess, TeamPackage, AICostRecord, CentralPurchase, TrialActivation, BillingTeam
+from .models import TokenAccount, TokenEntry, TokenDebitSource, AICostRecord, CentralPurchase, TrialActivation, BillingTeam
 
 log=logging.getLogger(__name__)
 class InsufficientTokens(Exception): pass
@@ -17,44 +16,28 @@ class AccessState:
     source: str|None
     ends_at: object|None
 
+def subscription_access(row, now):
+    """``(runs_until, stopped_at)`` of one personal central subscription; at most one of the two is set."""
+    end=row.period_end
+    if row.status in CentralPurchase.ENTITLING and end and end>now: return end,None
+    if row.status=="pending": return None,None
+    # A refund or an early end stopped access when that state arrived, not at the period end.
+    stopped=row.refunded_at or (row.remote_updated_at if row.status=="ended" else None)
+    return None,min((value for value in (end,stopped) if value),default=None)
+
 def access_state(user):
     now=timezone.now(); candidates=[]; ends=[]
-    for s in Subscription.objects.filter(user=user):
-        if s.status in ("active", "trialing", "past_due") and s.current_period_end and s.current_period_end > now:
-            try:
-                from .installments import issue_due_installments
-                issue_due_installments(s, now)
-            except Exception as exc:
-                log.error("Installment catch-up failed (%s)", type(exc).__name__)
-        end=s.current_period_end
-        if end and s.status in ("active","trialing","past_due") and end>now: candidates.append((end,"subscription"))
-        elif s.ended_at: ends.append(s.ended_at)
-        elif end and end<=now and s.status in ("active","trialing","past_due","canceled","unpaid","incomplete_expired"): ends.append(end)
-    for seat in TeamSeat.objects.filter(user=user,state=TeamSeat.ACTIVE).select_related("package"):  # a pending invitation is neither a seat nor an ended one
-        p=seat.package
-        if seat.active and p.starts_at<=now<p.ends_at: candidates.append((p.ends_at,"team"))
-        elif not seat.active and seat.removed_at: ends.append(seat.removed_at)
-        elif seat.active and p.ends_at<=now: ends.append(p.ends_at)
-        elif not seat.active: ends.append(p.ends_at if p.ends_at<=now else now)
     app=getattr(settings,"DCM_BILLING_APP","")
     for row in CentralPurchase.objects.filter(user=user,app=app,kind="personal_monthly"):
-        end=row.period_end
-        if row.status in ("active","cancel_scheduled") and end and end>now: candidates.append((end,"subscription"))
-        elif row.status!="pending":
-            # A refund or an early end stopped access when that state arrived, not at the period end.
-            stopped=row.refunded_at or (row.remote_updated_at if row.status=="ended" else None)
-            known=[value for value in (end,stopped) if value]
-            if known: ends.append(min(known))
+        runs_until,stopped_at=subscription_access(row,now)
+        if runs_until: candidates.append((runs_until,"subscription"))
+        elif stopped_at: ends.append(stopped_at)
     from .team_service import entitling_team_purchase
     team_purchase=entitling_team_purchase(user,app,now)  # the payer's and every member's access
     if team_purchase: candidates.append((team_purchase.period_end,"team"))
     for trial in TrialActivation.objects.filter(user=user,app=app):
         if trial.ends_at>now: candidates.append((trial.ends_at,"trial"))
         else: ends.append(trial.ends_at)
-    free=FreeAccess.objects.filter(user=user,revoked_at__isnull=True).order_by("-granted_at").first()
-    if free: return AccessState("active","free",None)
-    revoked=FreeAccess.objects.filter(user=user,revoked_at__isnull=False).order_by("-revoked_at").values_list("revoked_at",flat=True).first()
-    if revoked: ends.append(revoked)
     if candidates:
         end,source=max(candidates,key=lambda row:row[0]); return AccessState("active",source,end)
     ended=max(ends,default=None)
@@ -62,10 +45,8 @@ def access_state(user):
     return AccessState("read_only",None,ended)
 
 def _account(owner, create=True):
-    """The account of a user, a legacy team package or a team pool."""
-    if isinstance(owner,TeamPackage): query={"team_package":owner}
-    elif isinstance(owner,BillingTeam): query={"team":owner}
-    else: query={"user":owner}
+    """The account of a user or a team pool."""
+    query={"team":owner} if isinstance(owner,BillingTeam) else {"user":owner}
     if create: return TokenAccount.objects.get_or_create(**query)[0]
     return TokenAccount.objects.filter(**query).first()
 def token_balance(owner):
@@ -165,11 +146,6 @@ def expire_tokens(now=None):
             amt=g.remaining; g.remaining=0; g.save(update_fields=("remaining",))
             TokenEntry.objects.get_or_create(account=g.account,kind="expiry",reference=f"expiry:{g.pk}",defaults={"amount":-amt,"purpose":"expired grant"}); count+=1
     return count
-def tokens_for(rate_name,units):
-    if type(units) is not int or units<0: raise ValueError("units must be a non-negative integer")
-    rates=load_billing_config().token_rates
-    if rate_name not in rates: raise KeyError(rate_name)
-    return units*rates[rate_name]
 
 def record_ai_call(*,user,provider,model,input_tokens=0,output_tokens=0,cache_tokens=0,cache_read_tokens=0,cache_write_tokens=0,purpose,reference="",extra_cost_usd_micros=0,source_id="",usage_reported=True,provider_cache_rates=False,audio_seconds=None):
     try:

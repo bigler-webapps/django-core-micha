@@ -53,7 +53,7 @@ class AIGuardReservation(models.Model):
     """One reservation per model call, keyed by its reference; settled or released exactly once."""
 
     STATUSES = (("reserved", "reserved"), ("settled", "settled"), ("released", "released"))
-    MODES = (("free", "free"), ("tokens", "tokens"), ("team", "team"), ("pool", "pool"))
+    MODES = (("free", "free"), ("tokens", "tokens"), ("pool", "pool"))
 
     reference = models.CharField(max_length=200, unique=True)
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
@@ -69,7 +69,6 @@ class AIGuardReservation(models.Model):
     price = models.JSONField(default=dict)
     reserved_micros = models.BigIntegerField(default=0)
     reserved_tokens = models.BigIntegerField(default=0)
-    team_reservation_id = models.BigIntegerField(null=True, blank=True)
     # The billing team whose pool pays a ``pool`` call; no foreign key, billing is an optional app.
     pool_team_id = models.BigIntegerField(null=True, blank=True)
     # True when the call is paid from own tokens because the team pool could not cover it.

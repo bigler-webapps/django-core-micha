@@ -7,7 +7,8 @@ from django.utils import timezone
 from django_core_micha.billing.tests.fx_support import seed_fx_snapshot
 from django_core_micha.billing.metering import reserve_ai_cost
 from django_core_micha.billing.metering_settlement import settle_ai_reservation, reverse_ai_settlement
-from django_core_micha.billing.models import AIReservation, AISettlement, AISettlementReversal, FxRateSnapshot, TeamPackage
+from django_core_micha.billing.models import (AIReservation, AISettlement, AISettlementReversal, BillingTeam,
+    CentralPurchase, FxRateSnapshot)
 from django_core_micha.billing.services import grant_tokens
 
 
@@ -19,8 +20,10 @@ def test_deleting_owner_cascades_metering_but_keeps_fx(settings, team):
     user = get_user_model().objects.create_user(username='deletion')
     owner = user
     if team:
-        owner = TeamPackage.objects.create(owner=user, plan_key='team', seats=1, starts_at=now,
-                                           ends_at=now + timedelta(days=1), stripe_ref='delete-team')
+        purchase = CentralPurchase.objects.create(user=user, app='sample', purchase_id='delete-team',
+            product_id='team', kind='team_monthly', status='active', period_start=now,
+            period_end=now + timedelta(days=1))
+        owner = BillingTeam.objects.create(payer=user, purchase=purchase)
     snapshot, _ = seed_fx_snapshot({'provider': 'test', 'base': 'USD', 'quote_date': now.date().isoformat(),
         'published_at': now.isoformat(), 'effective_at': now.isoformat(), 'rates': {'CHF': '1'}, 'revision': 1}, now=now)
     grant_tokens(owner, 1, reference='grant', purpose='test')

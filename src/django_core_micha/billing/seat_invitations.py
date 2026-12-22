@@ -38,14 +38,13 @@ def _run_detached(fn):
     threading.Thread(target=target, daemon=True).start()
 
 
-def _notify(package, target):
-    address = target.email
-    key = f"dcm-seat-invite:{package.pk}:{target.pk}"
+def _notify(team_id, user_id, address):
+    key = f"dcm-seat-invite:team-{team_id}:{user_id}"
 
     def send():
         try:
             if cache.get(key):
-                return  # mailed for this package and address within the cooldown
+                return  # mailed for this team and address within the cooldown
             send_mail(_SUBJECT, _BODY, getattr(settings, "DEFAULT_FROM_EMAIL", None), [address], fail_silently=False)
             cache.set(key, 1, timeout=_MAIL_COOLDOWN_SECONDS)  # only a delivered mail starts the cooldown
         except Exception:

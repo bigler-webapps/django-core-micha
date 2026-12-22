@@ -1,27 +1,10 @@
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timedelta
-from threading import Event
-from time import monotonic, sleep
-from types import SimpleNamespace
 
 import pytest
 from django.contrib.auth import get_user_model
-from django.db import DatabaseError, close_old_connections, connection, transaction
-from django.test import override_settings
-from django.utils import timezone
+from django.db import close_old_connections, connection
 
-from django_core_micha.billing.contracts import process_refund
-from django_core_micha.billing.declarations import (
-    _confirmation_token, confirm_public_declaration, create_owner_declaration,
-)
-from django_core_micha.billing.models import (
-    AICostRecord, Contract, ContractPayment, Declaration, Purchase, Refund,
-)
-from django_core_micha.billing.services import (
-    debit_tokens, grant_tokens, reverse_debit, token_balance,
-)
-from django_core_micha.billing.tests.team_sale_support import recurring_team_sale  # noqa: F401
-from django_core_micha.billing.tests.test_team_billing import recurring_access  # noqa: F401
+from django_core_micha.billing.services import grant_tokens
 
 pytestmark = pytest.mark.django_db
 
@@ -31,189 +14,10 @@ def owner():
     return get_user_model().objects.create_user(username="billing-lock-owner", email="owner@example.test")
 
 
-@pytest.fixture
-def contract(owner):
-    return Contract.objects.create(user=owner, app="app", kind="subscription", plan_key="plan", stripe_object_id="sub-lock")
-
-
-@pytest.mark.parametrize("has_purchase", [False, True])
-def test_owner_declaration_locks_contract_with_optional_purchase(owner, contract, has_purchase, monkeypatch):
-    if has_purchase:
-        contract.purchase = Purchase.objects.create(user=owner, kind="subscription", plan_key="plan",
-            stripe_object_id="purchase-lock", amount_paid_cents=100, currency="eur", purchased_at=timezone.now())
-        contract.save(update_fields=("purchase",))
-    monkeypatch.setattr("django_core_micha.billing.contracts.apply_cancellation", lambda declaration: declaration)
-    result = create_owner_declaration(contract, "cancellation")
-    assert result.contract_id == contract.pk
-    assert result.user_id == owner.pk
-
-
-def _assert_locked_by_another_transaction(model, pk):
-    """Probe an active transaction from a separate PostgreSQL connection."""
-    def probe():
-        close_old_connections()
-        try:
-            try:
-                with transaction.atomic():
-                    model.objects.select_for_update(nowait=True).get(pk=pk)
-            except DatabaseError as exc:
-                cause = exc.__cause__
-                return getattr(cause, "sqlstate", None) or getattr(cause, "pgcode", None)
-            return None
-        finally:
-            close_old_connections()
-
-    with ThreadPoolExecutor(max_workers=1) as executor:
-        assert executor.submit(probe).result(timeout=10) == "55P03"
-
-
 def _require_postgresql():
     if connection.vendor != "postgresql":
         pytest.skip("PostgreSQL row-lock semantics required")
 
-
-@pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize("first,second", [
-    ("preview", "preview"), ("reserve", "reserve"), ("preview", "reserve"),
-    ("scheduled", "preview"), ("scheduled", "reserve"),
-    ("preview", "scheduled"), ("reserve", "scheduled"),
-])
-def test_due_team_access_races_share_package_lock(recurring_access, monkeypatch, first, second):
-    from django_core_micha.billing import team_grants
-    from django_core_micha.billing.installment_schedule import boundary
-    from django_core_micha.billing.models import AIReservation, TokenEntry
-    from django_core_micha.billing.team_billing import reserve_team_cost, team_preview
-    from django_core_micha.billing.tests.test_team_billing import COST
-
-    _require_postgresql()
-    actor, context, term = recurring_access
-    now = boundary(term.starts_at, 3) + timedelta(days=1)
-    monkeypatch.setattr(timezone, "now", lambda: now)
-    entered, release = Event(), Event()
-    issuer_pid = []
-    original = team_grants.grant_tokens
-
-    def paused_grant(*args, **kwargs):
-        if not entered.is_set():
-            with connection.cursor() as cursor:
-                cursor.execute("SELECT pg_backend_pid()")
-                issuer_pid.append(cursor.fetchone()[0])
-            entered.set()
-            assert release.wait(10), "Test did not release the grant transaction"
-        return original(*args, **kwargs)
-
-    monkeypatch.setattr(team_grants, "grant_tokens", paused_grant)
-
-    def run(action):
-        close_old_connections()
-        try:
-            with connection.cursor() as cursor:
-                cursor.execute("SET lock_timeout = '8s'")
-            if action == "scheduled":
-                return team_grants.grant_due(term, now=now)
-            if action == "preview":
-                return team_preview(actor, context)
-            return reserve_team_cost(actor, context, **COST)
-        finally:
-            close_old_connections()
-
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        issuing = pool.submit(run, first)
-        try:
-            assert entered.wait(10), "First request did not reach the due grant"
-            competing = pool.submit(run, second)
-            blocked = False
-            deadline = monotonic() + 5
-            while monotonic() < deadline and not competing.done():
-                with connection.cursor() as cursor:
-                    cursor.execute("SELECT EXISTS (SELECT 1 FROM pg_stat_activity "
-                                   "WHERE %s = ANY(pg_blocking_pids(pid)))", [issuer_pid[0]])
-                    blocked = cursor.fetchone()[0]
-                if blocked:
-                    break
-                sleep(0.01)
-            assert blocked, "Competing request did not wait on the grant transaction"
-        finally:
-            release.set()
-        results = [issuing.result(timeout=10), competing.result(timeout=10)]
-    for action, result in zip((first, second), results):
-        if action == "preview":
-            assert result["available"] is True
-    grants = TokenEntry.objects.filter(kind="grant")
-    assert grants.count() == 2
-    assert token_balance(term.package) == 10000
-    assert list(term.installments.order_by("index").values_list("status", flat=True)) == [
-        "granted", "missed", "missed", "granted"]
-    assert grants.get(reference=f"team-term:{term.pk}:3").expires_at == boundary(term.starts_at, 4)
-    assert AIReservation.objects.count() == int("reserve" in (first, second))
-    if first == second == "reserve":
-        assert results[0].pk == results[1].pk
-    assert not TokenEntry.objects.filter(account__user__isnull=False).exists()
-
-
-@pytest.mark.django_db(transaction=True)
-def test_owner_declaration_locks_related_purchase(owner, contract, monkeypatch):
-    _require_postgresql()
-    purchase = Purchase.objects.create(user=owner, kind="subscription", plan_key="plan",
-        stripe_object_id="purchase-probe", amount_paid_cents=100, currency="eur", purchased_at=timezone.now())
-    contract.purchase = purchase
-    contract.save(update_fields=("purchase",))
-    create = Declaration.objects.create
-    probes = []
-
-    def create_with_probe(**kwargs):
-        _assert_locked_by_another_transaction(Purchase, purchase.pk)
-        probes.append(True)
-        return create(**kwargs)
-
-    monkeypatch.setattr(Declaration.objects, "create", create_with_probe)
-    monkeypatch.setattr("django_core_micha.billing.contracts.apply_cancellation", lambda declaration: declaration)
-    create_owner_declaration(contract, "cancellation")
-    assert probes == [True]
-
-
-@pytest.mark.django_db(transaction=True)
-def test_public_confirmation_locks_related_contract(contract, monkeypatch):
-    _require_postgresql()
-    declaration = Declaration.objects.create(app="app", kind="cancellation", channel="public",
-        contract=contract, status="awaiting_confirmation")
-    token = _confirmation_token(declaration)
-    declaration.save(update_fields=("confirm_token_hash", "confirm_expires_at"))
-    probes = []
-
-    def apply_with_probe(declaration):
-        _assert_locked_by_another_transaction(Contract, contract.pk)
-        probes.append(True)
-        return declaration
-
-    monkeypatch.setattr("django_core_micha.billing.contracts.apply_cancellation", apply_with_probe)
-    assert confirm_public_declaration(token) is not None
-    assert probes == [True]
-
-
-def test_public_confirmation_locks_optional_contract(contract, monkeypatch):
-    declaration = Declaration.objects.create(app="app", kind="cancellation", channel="public",
-        contract=contract, status="awaiting_confirmation")
-    token = _confirmation_token(declaration)
-    declaration.save(update_fields=("confirm_token_hash", "confirm_expires_at"))
-    monkeypatch.setattr("django_core_micha.billing.contracts.apply_cancellation", lambda declaration: declaration)
-    confirmed = confirm_public_declaration(token)
-    assert confirmed.confirmed_at is not None
-    assert confirmed.user_id == contract.user_id
-    assert confirm_public_declaration(token) is None
-
-
-def test_contract_refund_updates_payment_once(contract, monkeypatch):
-    payment = ContractPayment.objects.create(contract=contract, stripe_payment_intent_id="pi-lock",
-        amount_paid_cents=100, currency="eur")
-    refund = Refund.objects.create(contract=contract, payment=payment, amount_cents=100, currency="eur",
-        idempotency_key="refund-lock", due_by=timezone.now() + timedelta(days=14))
-    monkeypatch.setattr("django_core_micha.billing.stripe_service._stripe", lambda: SimpleNamespace(
-        Refund=SimpleNamespace(create=lambda **kwargs: {"id": "re-lock", "status": "succeeded"})))
-    assert process_refund(refund.pk).status == "succeeded"
-    assert process_refund(refund.pk).status == "succeeded"
-    payment.refresh_from_db()
-    assert payment.refunded_cents == 100
 
 @pytest.mark.django_db(transaction=True)
 def test_parallel_ai_holds_and_settlement(owner, settings):
@@ -249,4 +53,3 @@ def test_parallel_ai_holds_and_settlement(owner, settings):
         ids = list(pool.map(lambda _: run(lambda: settle_ai_reservation(owner, ref, input_tokens=1, output_tokens=0)).pk, range(6)))
     assert len(set(ids)) == 1 and AISettlement.objects.count() == 2
     assert TokenEntry.objects.filter(kind='debit').count() == 1
-

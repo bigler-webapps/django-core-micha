@@ -8,9 +8,10 @@ from django.utils import timezone
 from django_core_micha.billing.effective_usage import managed_policy
 from django_core_micha.billing.metering import reserve_ai_cost, release_ai_reservation
 from django_core_micha.billing.metering_settlement import settle_ai_reservation
-from django_core_micha.billing.models import CentralPurchase
+from django_core_micha.billing.models import CentralPurchase, TrialActivation
 from django_core_micha.billing.services import credit_purchase, token_balance
 from django_core_micha.billing.tests.central_fakes import declare_features, seed_entries, subscription_entry
+from django_core_micha.billing.tests.purchase_support import stored_purchase, stored_team
 
 pytestmark = pytest.mark.django_db
 
@@ -69,18 +70,6 @@ def test_purchased_product_resolves_plan_and_features(actor):
     assert policy.plan == "paid" and policy.features == {"chat", "paid"} and policy.monthly_chf is None
 
 
-def test_team_metering_does_not_apply_personal_policy(actor, settings):
-    from django_core_micha.billing.models import TeamPackage
-    now = timezone.now()
-    team = TeamPackage.objects.create(owner=actor, plan_key="team", seats=1,
-        starts_at=now - timedelta(days=1), ends_at=now + timedelta(days=1), stripe_ref="synthetic-team")
-    credit_purchase(team, 2, reference="team-purchase")
-    assert reserve(team, "team-hold").internal_usage is False
-    assert reserve(actor, "personal-hold").internal_usage is False
-    settings.DCM_BILLING_FEATURES = []
-    assert reserve(actor, "undeclared-hold").internal_usage is False
-
-
 def test_internal_hold_does_not_reserve_purchased_credit(actor):
     from django_core_micha.billing.services import debit_tokens
     make_operator(actor)
@@ -96,20 +85,23 @@ def test_retry_remains_idempotent(actor):
     assert reserve(actor, "retry").pk == hold.pk
 
 
-def test_underlying_plan_team_seat_owned_and_subscription(actor):
+def test_underlying_plan_trial_team_and_subscription(actor):
     from django_core_micha.billing.effective import resolve_effective_billing
-    from django_core_micha.billing.models import Subscription, TeamPackage, TeamSeat
     CentralPurchase.objects.filter(user=actor).delete()
     now = timezone.now()
-    other = get_user_model().objects.create_user(username="synthetic-owner")
-    owned = TeamPackage.objects.create(owner=actor, plan_key="owned", seats=1, starts_at=now-timedelta(days=1), ends_at=now+timedelta(days=1), stripe_ref="owned")
+    payer = get_user_model().objects.create_user(username="synthetic-owner")
+
     def plan():
-        return resolve_effective_billing(app="synthetic", user=actor, now=now).plan
-    assert plan() == "owned"
-    held = TeamPackage.objects.create(owner=other, plan_key="seat", seats=1, starts_at=now-timedelta(days=1), ends_at=now+timedelta(days=2), stripe_ref="held")
-    TeamSeat.objects.create(package=held, user=actor)
-    assert plan() == "seat"
-    Subscription.objects.create(user=actor, plan_key="paid", stripe_subscription_id="precedence", status="active", current_period_end=now+timedelta(days=1))
+        return resolve_effective_billing(app="synthetic", user=actor, now=timezone.now()).plan
+
+    assert plan() == "free"
+    TrialActivation.objects.create(user=actor, app="synthetic", product_id="trial",
+                                   ends_at=now + timedelta(days=1), tokens=0)
+    assert plan() == "trial"
+    team = stored_team(payer, actor, app="synthetic")
+    CentralPurchase.objects.filter(pk=team.purchase_id).update(period_end=timezone.now() + timedelta(days=10))
+    assert plan() == "team"
+    stored_purchase(actor, "precedence", app="synthetic", product_id="paid")  # ends later than the team
     assert plan() == "paid"
 
 

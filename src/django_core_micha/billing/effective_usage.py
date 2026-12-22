@@ -4,7 +4,7 @@ from django.core.exceptions import PermissionDenied
 from django.db.models import Sum
 
 from .effective import resolve_effective_billing
-from .models import AISettlement, TeamPackage
+from .models import AISettlement
 from .purchase_catalogue import declared_features
 
 TOKEN_PICO = 10**10
@@ -13,9 +13,6 @@ TOKEN_PICO = 10**10
 def managed_policy(owner, feature, paid_plan, now):
     # An app that declares no features is not checked, which preserves existing consumers.
     if not declared_features():
-        return None
-    # A team account has no unambiguous authenticated subject at this boundary.
-    if isinstance(owner, TeamPackage):
         return None
     policy = resolve_effective_billing(app=getattr(settings, "DCM_BILLING_APP", ""),
                                        user=owner, paid_plan=paid_plan, now=now)

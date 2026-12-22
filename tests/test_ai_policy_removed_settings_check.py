@@ -48,6 +48,39 @@ def test_replaced_assistant_settings_set_together_give_one_error_each():
 # The settings removed by DCM-CHAT-47 are checked one by one in assistant/tests/test_removed_settings.py.
 
 
+# The settings of the removed legacy payment path, written out: the list under test must not define its own expectation.
+LEGACY_PAYMENT_SETTINGS = (
+    "DCM_BILLING_FILE",
+    "STRIPE_SECRET_KEY",
+    "STRIPE_WEBHOOK_SECRET",
+    "DCM_BILLING_AUTOMATIC_TAX",
+    "DCM_BILLING_SUCCESS_URL",
+    "DCM_BILLING_CANCEL_URL",
+    "DCM_BILLING_CHECKOUT_CONTEXTS",
+    "DCM_BILLING_TEAM_CONTEXT",
+    "DCM_BILLING_PORTAL_RETURN_URL",
+    "DCM_BILLING_WITHDRAWAL_ENABLED",
+    "DCM_BILLING_DECLARATION_CONFIRM_URL",
+    "DCM_BILLING_CANCELLATION_URL",
+    "DCM_BILLING_REMINDER_ENABLED",
+    "DCM_BILLING_REMINDER_LANGUAGE_FALLBACK",
+)
+
+
+def test_the_legacy_payment_path_retired_exactly_these_fourteen_settings():
+    assert len(set(LEGACY_PAYMENT_SETTINGS)) == 14
+    assert {name for name, work_order in REMOVED_SETTINGS if work_order == "DCM-BILL-30"} == set(LEGACY_PAYMENT_SETTINGS)
+
+
+@pytest.mark.parametrize("value", [None, False, "", {}])
+@pytest.mark.parametrize("name", LEGACY_PAYMENT_SETTINGS)
+def test_a_legacy_payment_setting_is_an_error_whatever_its_value(name, value):
+    with override_settings(**{name: value}):
+        errors = removed_settings_check(None)
+    assert [error.id for error in errors] == ["dcm_ai_policy.E001"]
+    assert name in errors[0].msg
+
+
 def test_the_check_is_registered_by_the_app_and_silent_when_nothing_removed_is_set():
     assert removed_settings_check(None) == []
     assert removed_settings_check in registry.registered_checks
