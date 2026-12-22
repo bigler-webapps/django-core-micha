@@ -79,4 +79,6 @@ Register through `wo.py`. No version bump in this WO: dcm 4.0.0 is approved by t
 
 ## Gate record
 
+Gate #1 approved by the operator 2026-12-22 (BCO Expertenchat, answer "Beide freigeben und starten" to the handover question for BCO-AI-24 and DCM-BILL-33)
+
 ## Completion
