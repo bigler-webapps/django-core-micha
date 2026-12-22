@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "wo": "DCM-AUTH-18",
+  "criteria": [
+    {
+      "id": "DCM-AUTH-18-T1",
+      "type": "T",
+      "scope": "backend",
+      "select": "tests/test_social_signup.py"
+    },
+    {
+      "id": "DCM-AUTH-18-T2",
+      "type": "T",
+      "scope": "backend",
+      "select": "tests/test_account_without_password.py"
+    },
+    {
+      "id": "DCM-AUTH-18-T3",
+      "type": "T",
+      "scope": "backend",
+      "select": [
+        "tests/test_social_auto_connect.py",
+        "tests/test_authn_audit.py",
+        "tests/test_registration_throttles.py",
+        "src/django_core_micha/terms/tests/test_terms.py"
+      ]
+    }
+  ]
+}

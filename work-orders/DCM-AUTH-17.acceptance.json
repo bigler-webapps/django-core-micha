@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "wo": "DCM-AUTH-17",
+  "criteria": [
+    {
+      "id": "DCM-AUTH-17-T1",
+      "type": "T",
+      "scope": "backend",
+      "select": "tests/test_account_language.py"
+    },
+    {
+      "id": "DCM-AUTH-17-T2",
+      "type": "T",
+      "scope": "backend",
+      "select": [
+        "tests/test_account_mails.py",
+        "tests/test_registration_extension.py",
+        "tests/test_registration_context_serializer.py",
+        "tests/test_invite_link_lifetime.py"
+      ]
+    }
+  ]
+}
