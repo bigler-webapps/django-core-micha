@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "wo": "DCM-CHAT-48",
+  "criteria": [
+    {
+      "id": "DCM-CHAT-48-T1",
+      "type": "T",
+      "scope": "backend"
+    }
+  ]
+}
