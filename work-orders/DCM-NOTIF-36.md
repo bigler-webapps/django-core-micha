@@ -136,3 +136,4 @@ Notes by the Orchestrator
 - After the closing review round, one fix pass (the blocker: a group's thresholds were recorded on its first member only; line breaks in a mail subject; thresholds claimed for people without an address; missing tests) had a delta review (claude/haiku, engineering): 11 raised, 0 accepted.
 - Known limit: the other members of a group are recorded only after the send returns; a process that dies during a send leaves the record on the first member alone.
 - Tier 2: no security review.
+- Released: 5.2.0 is on PyPI (confirmed 2026-12-22; commits `226928f` and `59889df`, publish run 51126267009).
