@@ -71,10 +71,16 @@ USAGE_KEYS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write
 
 
 class RequestCounter:
-    """Counts the provider requests of one turn or completion, across tool-use rounds and driver re-runs."""
+    """The billing of one turn or completion, across tool-use rounds and driver re-runs.
 
-    def __init__(self):
+    It counts the provider requests, names the project whose team pool may pay them (``team``) and notes whether
+    one was paid from the user's own tokens because that pool could not cover it (``pool_fallback``).
+    """
+
+    def __init__(self, team=None):
         self.count = 0
+        self.team = team
+        self.pool_fallback = False
 
     def next(self):
         self.count += 1
@@ -118,6 +124,12 @@ class ModelCall:
         self.max_input_tokens, self.max_output_tokens = max_input_tokens, max_output_tokens
         self.sent = False
         self.done = False
+        self.fallback_counter = None  # set by ``open_call`` when own tokens are held because the pool is short
+
+    def _settled(self):
+        self.done = True
+        if self.fallback_counter is not None:
+            self.fallback_counter.pool_fallback = True
 
     async def settle(self, usage=None, *, reported=True):
         """Charge the reported usage; without a report the estimate is charged."""
@@ -130,7 +142,7 @@ class ModelCall:
         except Exception as exc:
             log.error("AI call could not be settled (%s)", type(exc).__name__)
             raise DriverError("accounting_unavailable") from exc
-        self.done = True
+        self._settled()
 
     async def release(self, reason):
         if self.done:
@@ -146,7 +158,7 @@ class ModelCall:
         try:
             if self.sent and not _definitively_unbilled(exc):
                 await _off_loop(_settle_now, self, None)
-                self.done = True
+                self._settled()
             else:
                 await self.release("provider_rejected" if self.sent else "not_sent")
         except Exception as accounting_exc:
@@ -159,7 +171,8 @@ async def open_call(user, model, *, reference, purpose, requests, max_input_toke
     call = ModelCall(user, model, f"{reference}:{requests.next()}", max_input_tokens, max_output_tokens)
     try:
         held = await _off_loop(ai_guard.reserve, user, reference=call.reference, purpose=purpose, model=model,
-                               max_input_tokens=max_input_tokens, max_output_tokens=max_output_tokens)
+                               max_input_tokens=max_input_tokens, max_output_tokens=max_output_tokens,
+                               team=requests.team)
         if getattr(held, "status", "reserved") != "reserved":
             # The guard returns the row of a reference it already knows: a second provider call under it would go unbilled.
             raise ValueError("ai_guard_reference_reused")
@@ -171,6 +184,8 @@ async def open_call(user, model, *, reference, purpose, requests, max_input_toke
     except Exception as exc:
         log.error("AI call could not be reserved (%s)", type(exc).__name__)
         raise DriverError("accounting_unavailable") from exc
+    if getattr(held, "pool_fallback", False):
+        call.fallback_counter = requests
     return call
 
 

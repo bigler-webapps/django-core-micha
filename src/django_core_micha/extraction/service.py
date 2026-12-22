@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from dataclasses import replace
 from typing import Any
 
 from .cost_guard import estimate_input_tokens
@@ -56,10 +57,13 @@ def extract_document(
     reference: str = "",
     purpose: str = "extraction",
     client: Any = None,
+    team: str | None = None,
     **provider_options: Any,
 ) -> ExtractionResult:
     """Reserve through ``ai_guard``, run one provider request, then settle (or release) the reservation.
 
+    ``team`` is the app's project reference as ``ai_guard.reserve`` takes it; the result's ``pool_fallback`` says
+    that the user's own tokens paid because the team pool could not cover the call.
     A denial raises ``ExtractionDenied`` carrying the guard's code; no provider call is made.
     """
     for removed, work_order in REMOVED_OPTIONS.items():
@@ -88,7 +92,8 @@ def extract_document(
     user = get_user_model().objects.filter(pk=user_id).first() if user_id is not None else None
     try:
         reservation = ai_guard.reserve(user, reference=reference, purpose=purpose, model=model,
-                                       max_input_tokens=input_estimate, max_output_tokens=output_estimate)
+                                       max_input_tokens=input_estimate, max_output_tokens=output_estimate,
+                                       team=team)
     except ai_guard.AIUsageDenied as denied:
         raise ExtractionDenied(denied.code) from denied
     if reservation.status != "reserved":
@@ -115,4 +120,4 @@ def extract_document(
         _settle(ai_guard, reference, None, input_estimate=input_estimate, output_estimate=output_estimate)
         raise
     _settle(ai_guard, reference, result, input_estimate=input_estimate, output_estimate=output_estimate)
-    return result
+    return replace(result, pool_fallback=True) if reservation.pool_fallback else result

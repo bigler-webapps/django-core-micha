@@ -5,8 +5,10 @@ from urllib.parse import quote
 import pytest
 from django.test import Client
 
+from django_core_micha.ai_policy.groups import set_group
 from django_core_micha.billing.purchase_sync import sync_purchases
-from django_core_micha.billing.team_service import accept, bind, invite, team_of
+from django_core_micha.billing.services import debit_tokens, grant_tokens
+from django_core_micha.billing.team_service import accept, bind, invite, source_balance, team_of
 from django_core_micha.billing.tests.purchase_support import (
     CATALOGUE, PREFIX, TEAM, TEAM_CATALOGUE, make_user, setup_central, use_billing_urls,
 )
@@ -301,3 +303,24 @@ def test_the_sources_list_is_checked_and_duplicates_collapse(team):
     for projects in ("a,,b", "a,", "%20a", "p" * 201, "a%00"):
         assert answer(team.payer, "get", f"team/sources/?projects={projects}") == refused("invalid_project", 400)
     assert call(team.payer, "get", "team/sources/?projects=a")["Cache-Control"] == "no-store"
+
+
+def test_the_public_paying_source_answers_like_the_sources_route(team):
+    member, outsider, privileged = person("member"), person("outsider"), person("privileged")
+    join(team, member)
+    join(team, privileged)
+    set_group(privileged, "privileged")
+    grant_tokens(outsider, 7, reference="own-outsider", purpose="test")
+    bind(team, team.payer, "a")
+
+    def check(user, project, source, balance):
+        expected = {"source": source, "balance": balance}
+        assert source_balance(user, project) == expected
+        assert answer(user, "get", f"team/sources/?projects={project}") == (200, {"sources": {project: expected}})
+
+    check(member, "a", "team_pool", 1000)
+    check(member, "b", "own_tokens", 0)
+    check(outsider, "a", "own_tokens", 7)
+    check(privileged, "a", "own_account", None)
+    debit_tokens(team, 1000, purpose="use", reference="drain")
+    check(member, "a", "own_tokens", 0)

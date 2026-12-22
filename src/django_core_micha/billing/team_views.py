@@ -166,17 +166,6 @@ def _requested_refs(value):
     return list(dict.fromkeys(refs))
 
 
-def _source(user, project_ref):
-    paying = team_service.paying_source(user, project_ref)
-    if paying.source == team_service.OWN_ACCOUNT:
-        return {"source": team_service.OWN_ACCOUNT, "balance": None}
-    if paying.team:
-        pool = token_balance(paying.team)
-        if pool > 0:  # an empty pool makes the guard fall back to own tokens
-            return {"source": team_service.TEAM_POOL, "balance": pool}
-    return {"source": team_service.OWN_TOKENS, "balance": token_balance(user)}
-
-
 @require_GET
 @_team_api
 def sources(request):
@@ -188,6 +177,6 @@ def sources(request):
     for ref in refs:
         case = ref in bound
         if case not in cases:
-            cases[case] = _source(request.user, ref)
+            cases[case] = team_service.source_balance(request.user, ref)
         result[ref] = cases[case]
     return {"sources": result}

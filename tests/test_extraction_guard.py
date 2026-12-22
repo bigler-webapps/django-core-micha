@@ -4,11 +4,15 @@ import pytest
 
 from django_core_micha.ai_policy import ai_guard
 from django_core_micha.ai_policy.models import AIGuardReservation
+from django_core_micha.billing.services import debit_tokens, grant_tokens, token_balance
+from django_core_micha.billing.team_service import bind
+from django_core_micha.billing.tests.purchase_support import TEAM_CATALOGUE, setup_central
+from django_core_micha.billing.tests.team_support import join, paid_team, person
 from django_core_micha.extraction import service
 from django_core_micha.extraction.errors import REQUEST_FAILED, DocumentExtractionError, ExtractionDenied
 from django_core_micha.extraction.service import extract_document
 from tests.ai_config_support import store_config
-from tests.test_extraction import _openai_client, _request
+from tests.test_extraction import _anthropic_client, _openai_client, _request
 
 pytestmark = pytest.mark.django_db
 
@@ -45,6 +49,29 @@ def test_a_successful_call_reserves_and_settles_once_per_reference(account, guar
     row = AIGuardReservation.objects.get(reference="extraction:one")
     assert row.status == "settled" and row.usage_estimated is False
     assert (row.usage["input_tokens"], row.usage["output_tokens"]) == (10, 5)
+
+
+@pytest.mark.parametrize("provider,fake_client", [("openai", _openai_client), ("anthropic", _anthropic_client)])
+@pytest.mark.parametrize("case,mode,fallback", [
+    ("member", "pool", False), ("short_pool", "tokens", True), ("outsider", "tokens", False)])
+def test_the_team_pool_of_the_project_pays_an_extraction(case, mode, fallback, provider, fake_client, monkeypatch,
+                                                         settings, tmp_path):
+    central = setup_central(monkeypatch, settings, tmp_path, catalogue=TEAM_CATALOGUE)
+    team = paid_team(central, person("payer"))
+    bind(team, team.payer, "project-1")
+    user = person("caller")
+    grant_tokens(user, 100, reference="own-caller", purpose="test")
+    if case != "outsider":
+        join(team, user)
+    if case == "short_pool":
+        debit_tokens(team, token_balance(team), purpose="use", reference="drain")
+
+    result = extract_document(_request(), user_id=user.pk, client=fake_client(), team="project-1",
+                              **{**CALL, "provider": provider})
+
+    row = AIGuardReservation.objects.get()
+    assert (row.mode, row.pool_team_id, row.pool_fallback) == (mode, team.pk if mode == "pool" else None, fallback)
+    assert result.pool_fallback is fallback
 
 
 def test_each_call_uses_its_own_reference(account):

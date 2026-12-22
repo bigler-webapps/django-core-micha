@@ -142,6 +142,16 @@ A project is identified by an opaque reference of the app (not empty, up to 200 
 
 The app passes the project reference to the guard: `ai_guard.reserve(user, reference=..., ..., team="<project_ref>")`. `team` is a string or `None`; anything else raises `ValueError("team_must_be_a_project_reference")`. The core decides from the user's membership and the team's bindings.
 
+For the calls the core makes itself the app passes the same reference this way. The reference of `team` and of the hook comes from the app's server side: the guard checks team membership and binding, not whether the user may work in that project, so an app never forwards a client's value without checking that access.
+
+| Call | How the project reaches the guard | Where the fallback shows |
+| --- | --- | --- |
+| `complete` / `acomplete` | argument `team` | `CompletionResult.pool_fallback` |
+| `extract_document` | argument `team` | `ExtractionResult.pool_fallback` |
+| Chat turn, title, summary | setting `DCM_ASSISTANT_BILLING_PROJECT` (assistant-chat.md) | turn JSON `pool_fallback` |
+
+`billing.team_service.source_balance(user, project_ref)` returns `{"source", "balance"}`, the answer `GET team/sources/` gives for that project; apps use it instead of repeating the rule. It is a snapshot: a call whose token maximum exceeds what is left of the pool after open reservations still falls back, and `pool_fallback` is the authoritative answer for that call. `read_receipts` takes no `team`; receipt reading is paid from the user's own tokens.
+
 A reservation has one of three modes: `free`, `tokens` or `pool`.
 
 | Situation | Source |
@@ -151,7 +161,7 @@ A reservation has one of three modes: `free`, `tokens` or `pool`.
 | No project, any other project, or not in the team that bound it | Own tokens: mode `tokens`, `pool_fallback` false |
 | `privileged` or `operator`, or an app that does not sell | No tokens: mode `free`, monthly USD cap (`monthly_cap_reached`) |
 
-One call has one source and is never split. With neither enough pool nor own tokens the call is denied `insufficient_tokens`. The app reads `pool_fallback` from the returned reservation to show a notice. The only per-person limit of a member is the group cap; there are no per-member ceilings.
+One call has one source and is never split. With neither enough pool nor own tokens the call is denied `insufficient_tokens`. To show a notice, the app reads `pool_fallback` from the returned reservation, or from the completion result, the extraction result or the turn JSON. The only per-person limit of a member is the group cap; there are no per-member ceilings.
 
 The pool covers a call when its token maximum fits the pool balance minus the open pool reservations. A hold is only the reservation row; `release` frees it. `settle` debits the pool the reservation was made against, at most its balance, with the ledger reference `ai-guard:<reference>`, also when the member has left or the team has dissolved since; a shortfall is recorded in `overrun_tokens`. A reference reused with another project is refused `ai_guard_reference_reused`.
 

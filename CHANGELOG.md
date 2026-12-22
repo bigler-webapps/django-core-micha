@@ -1,5 +1,9 @@
 # Changelog
 
+## 5.1.0 - 2026-12-22
+
+- DCM-BILL-36 (the team pool pays the core's own model calls): `complete`, `acomplete` and `extract_document` take an optional `team` (the app's project reference). The new optional setting `DCM_ASSISTANT_BILLING_PROJECT`, a hook `(user, chat) -> str | None`, names the project of a chat for its turns, titles and summaries; a hook that raises or returns another type ends the request with `accounting_unavailable` and no provider call. The turn JSON, `CompletionResult` and `ExtractionResult` carry `pool_fallback` (own tokens paid because the pool could not cover the call). `billing.team_service.source_balance(user, project_ref)` answers like `GET team/sources/`. An app that passes no `team` and sets no hook is charged as with 5.0.0. No migration.
+
 ## 5.0.0 - 2026-12-22
 
 Breaking release for app developers. It belongs together with `ui-core-micha` 5.0.0; there is no 4.x release. Pin both together and adapt the app in one step.

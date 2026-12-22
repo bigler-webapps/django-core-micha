@@ -23,9 +23,10 @@ class CompletionResult:
     usage: dict
     data: object = None
     usage_reported: bool = False
+    pool_fallback: bool = False  # own tokens paid a request because the team pool could not cover it
 
 async def acomplete(user, *, prompt, system="", model=None, effort=None, purpose="completion",
-                    response_schema=None, reference="", resolved=None):
+                    response_schema=None, reference="", resolved=None, team=None):
     from . import disclosure as disclosure_module
     from .disclosure import contains_protected
     protected =contains_protected(prompt) or contains_protected(system)
@@ -68,7 +69,7 @@ async def acomplete(user, *, prompt, system="", model=None, effort=None, purpose
         if len(prompt.encode("utf-8")) + len(system.encode("utf-8")) > get_limit("max_prompt_bytes"):
             raise DriverError("prompt_too_long")
     billing_reference = str(reference or f"completion:{uuid.uuid4()}")
-    billing_requests = RequestCounter()  # every provider request, repair rounds included, is its own reference
+    billing_requests = RequestCounter(team)  # every provider request, repair rounds included, is its own reference
     client = SimpleNamespace(pk=f"completion-{uuid.uuid4()}") if driver == "claude_cli" else None
     cleanup = None
     if client:
@@ -172,7 +173,7 @@ async def acomplete(user, *, prompt, system="", model=None, effort=None, purpose
             if disclosure is not None:
                 await disclosure.recheck()
         return CompletionResult(text, usage, structured_data if response_schema is None else data,
-            usage_reported=usage_reported)
+            usage_reported=usage_reported, pool_fallback=billing_requests.pool_fallback)
     except TimeoutError as exc: raise DriverError("timeout") from exc
     except DriverError as exc:
         if protected: raise DriverError("protected_content_unavailable") from None

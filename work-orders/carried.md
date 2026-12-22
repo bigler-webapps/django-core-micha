@@ -139,6 +139,7 @@ Accepted findings of a closing review pass that were deliberately not fixed. One
 | 2026-12-22 | DCM-BILL-34 | `src/django_core_micha/billing/tests/test_refunded_credits.py` (`test_the_older_of_two_debits_of_a_restored_credit_takes_the_kept_tokens`) | the test fails on a reversed sort but passes without `order_by("debit_id")`, because the database returns the rows in debit order; its setup comment claims more than that | nit |
 | 2026-12-22 | DCM-BILL-34 | `src/django_core_micha/billing/tests/test_request_sync.py` (`test_a_package_repeat_after_a_sync_credits_the_payment_and_starts_a_new_checkout`) | the old attempt's stored status `expired` is not asserted | nit |
 | 2026-12-22 | DCM-BILL-34 | `src/django_core_micha/billing/tests/test_team_name.py` | only refused names are tested; no accepted name with a combining accent, a plain emoji or a non-ASCII space pins that the filter is not too broad | nit |
+| 2026-12-22 | DCM-BILL-36 | `src/django_core_micha/assistant/tests/test_team_pool_payer.py` (`test_the_pool_pays_the_summary_of_a_turn`) | no test pins that a title or summary paid from own tokens leaves the turn's `pool_fallback` false (the behaviour `assistant-chat.md`, Team pool, states) | nit |
 
 ## Resolved
 

@@ -20,6 +20,7 @@ from django_core_micha.ai_policy import app_config
 
 from . import model_choice
 from .access import can_view_chat
+from .chat_billing import billing_project, turn_fell_back
 from django.core.exceptions import ObjectDoesNotExist
 from django.contrib.auth import get_user_model
 from .drivers.base import DriverError, RequestCounter
@@ -44,6 +45,9 @@ def reconcile_interrupted(chat=None, everything=False):
     ids = list(qs.values_list("pk", flat=True))
     count = qs.filter(pk__in=ids).update(state="interrupted", error_code="interrupted", finished_at=timezone.now())
     _settle_abandoned_requests(ids)
+    for turn_id in ids:
+        if turn_fell_back(turn_id):  # an interrupted turn never reaches ``_finish``, its usage is still empty
+            AssistantTurn.objects.filter(pk=turn_id, state="interrupted").update(usage={"pool_fallback": True})
     return count
 
 def _settle_abandoned_requests(turn_ids):
@@ -159,6 +163,8 @@ def _finish(turn_id, text, state, error="", usage=None, trace=None, session_id=N
         subscription = turn.billing_source == "subscription"  # a flat-rate route: no per-token cost to show
         normalized["cost_usd_micros"] = price_usage(turn.model, **normalized) if usage_reported and not subscription else 0
         normalized["context_tokens"] = max(0, int(context_tokens or 0))
+        if turn_fell_back(turn.pk):
+            normalized["pool_fallback"] = True
         turn.finished_at, turn.usage, turn.tool_trace = timezone.now(), normalized, trace or []
         turn.usage_reported = usage_reported
         turn.tool_validity_references = tool_validity_references or []
@@ -196,7 +202,7 @@ def _finish(turn_id, text, state, error="", usage=None, trace=None, session_id=N
 async def _finish_and_hook(*args, **kwargs):
     await sync_to_async(_finish)(*args, **kwargs)
 
-async def _summarize_if_needed(chat, user, message):
+async def _summarize_if_needed(chat, user, message, team=None):
     """Compact older completed turns when measured context crosses the configured limit."""
     previous = await sync_to_async(latest_summary)(chat)
     qs = chat.turns.filter(state="completed")
@@ -247,7 +253,7 @@ async def _summarize_if_needed(chat, user, message):
     summary_reference = f"summary:{chat.pk}:{cutoff}:{uuid.uuid4().hex}"
     try:
         result = await acomplete(user, prompt=prompt, system=system_text, model=model, effort=effort,
-            purpose="summary", reference=summary_reference)
+            purpose="summary", reference=summary_reference, team=team)
         usage = {key: max(0, int((result.usage or {}).get(key, 0) or 0)) for key in
                  ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")}
         usage_reported = getattr(result, "usage_reported", bool(result.usage))
@@ -337,6 +343,8 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
                 selected_source_id=turn.source_id, selected_provider=turn.provider, selected_family=turn.family)
         current = await sync_to_async(AssistantChat.objects.get)(pk=chat.pk)
         title_pending = turn.sequence == 1 and current.title_source == "automatic" and current.title == TITLE_DEFAULT
+        # One counter for the whole turn (tool rounds and repairs); a failing hook ends it before any provider call.
+        billing = RequestCounter(await sync_to_async(billing_project)(user, current))
         # Fail closed even if the server hook itself fails.
         try:
             input_spec = await sync_to_async(protected_input_spec)(current, user, turn)
@@ -458,7 +466,7 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
             prompt = await prepare_provider_text(prompt, disclosure)
             if not isinstance(prompt, str):
                 raise DriverError("protected_content_unavailable")
-        new_summary = None if protected else await _summarize_if_needed(current, user, message)
+        new_summary = None if protected else await _summarize_if_needed(current, user, message, billing.team)
         session_discarded = bool(new_summary and turn.driver == "claude_cli" and current.session_reference)
         summary = await sync_to_async(latest_summary)(current)
         summary_text = summary.text if summary else ""
@@ -544,7 +552,7 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
             "session_id": current.session_reference if session_file else None,
             "max_tool_calls": get_limit("max_tool_calls"),
             "billing_reference": f"chat-turn:{turn.pk}", "billing_purpose": "chat",
-            "billing_requests": RequestCounter()}  # one counter for the whole turn: tool rounds and repairs
+            "billing_requests": billing}
         if turn.driver == "claude_cli":
             kwargs["validity_references"] = tool_validity_references
         if disclosure and (turn.driver in ("openai_api", "anthropic_api") or on_subscription):
@@ -807,7 +815,7 @@ def turn_payload(turn, chat=None, *, viewer=None):
         "assistant_text": turn.assistant_text, "state": turn.state, "error_code": turn.error_code or None,
         "tool_steps": [{"name": item.get("name", ""), "label": item.get("label", "")} for item in turn.tool_trace],
         "sources": [source for item in turn.tool_trace for source in item.get("sources", [])],
-        "effort": turn.effort, "usage": public_usage}
+        "effort": turn.effort, "usage": public_usage, "pool_fallback": bool(usage.get("pool_fallback"))}
     if getattr(turn, "protected_replay", None) is not None:
         result["protected_response"] = True
         if viewer is not None:

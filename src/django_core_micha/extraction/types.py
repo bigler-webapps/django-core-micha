@@ -56,3 +56,4 @@ class ExtractionResult:
     raw_text: str
     raw_response: Any
     usage: TokenUsage
+    pool_fallback: bool = False  # own tokens paid because the team pool could not cover the call

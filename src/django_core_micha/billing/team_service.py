@@ -19,7 +19,7 @@ from . import seat_invitations
 from .effective import billing_group
 from .models import BillingTeam, BillingTeamInvitation, BillingTeamMember, BillingTeamProject, CentralPurchase
 from .purchase_catalogue import entry
-from .services import record_team_access_end, subscription_access
+from .services import record_team_access_end, subscription_access, token_balance
 
 log = logging.getLogger(__name__)
 
@@ -93,6 +93,22 @@ def paying_source(user, project_ref):
     if team and isinstance(project_ref, str) and team.projects.filter(project_ref=project_ref).exists():
         return PayingSource(TEAM_POOL, team)
     return PayingSource(OWN_TOKENS)
+
+
+def source_balance(user, project_ref):
+    """``{"source", "balance"}``: who pays for ``user`` in a project and what that source holds.
+
+    The answer of ``GET team/sources/``, for apps. ``source`` is ``team_pool``, ``own_tokens`` or ``own_account``
+    (balance ``None``). A pool without balance answers ``own_tokens``, as the guard then falls back to them.
+    """
+    paying = paying_source(user, project_ref)
+    if paying.source == OWN_ACCOUNT:
+        return {"source": OWN_ACCOUNT, "balance": None}
+    if paying.team:
+        pool = token_balance(paying.team)
+        if pool > 0:
+            return {"source": TEAM_POOL, "balance": pool}
+    return {"source": OWN_TOKENS, "balance": token_balance(user)}
 
 
 def team_name(team):
