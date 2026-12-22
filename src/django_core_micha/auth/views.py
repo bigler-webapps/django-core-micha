@@ -22,7 +22,11 @@ from rest_framework.exceptions import AuthenticationFailed, PermissionDenied, Va
 from allauth.mfa.models import Authenticator
 from allauth.account.models import EmailAddress
 
-from django_core_micha.invitations.mixins import InviteActionsMixin
+from django_core_micha.emails.email_texts import (
+    get_pending_registration_language,
+    get_request_language,
+)
+from django_core_micha.invitations.mixins import InviteActionsMixin, new_account_language
 from django_core_micha.invitations.access_codes import validate_access_code_or_error
 from django_core_micha.invitations.emails import (
     send_invite_or_reset_email,
@@ -273,7 +277,9 @@ class BaseUserViewSet(InviteActionsMixin, viewsets.ModelViewSet):
             email__iexact=email,
             defaults={"email": email, "verified": False, "primary": True},
         )
-        self._mark_invited_profile(user_obj, created=created)
+        language = get_pending_registration_language() if created else None
+        with new_account_language(user_obj, language):
+            self._mark_invited_profile(user_obj, created=created)
         return user_obj, created
 
     def apply_registration_context(self, user, registration_context: dict | None):
@@ -567,6 +573,9 @@ class BaseUserViewSet(InviteActionsMixin, viewsets.ModelViewSet):
                 input_data=extension_input,
             )
 
+        # The link carries the page's language: it may be opened in another browser.
+        language = get_request_language(request)
+
         # Sign the pending-registration token (no DB writes, no consumption).
         pending_token = create_pending_registration_token(
             email=email,
@@ -575,11 +584,14 @@ class BaseUserViewSet(InviteActionsMixin, viewsets.ModelViewSet):
             access_code=data.get("access_code") or None,
             qr_signup_token=qr_signup_token,
             registration_binding_ref=registration_binding_ref,
+            language=language,
         )
 
         base = request.build_absolute_uri("/").rstrip("/")
         confirm_url = f"{base}/signup/confirm/?token={pending_token}"
-        send_pending_registration_email(email=email, url=confirm_url)
+        # Without a language from the page, the mail is in the app's language.
+        mail_options = {"language": language} if language else {}
+        send_pending_registration_email(email=email, url=confirm_url, **mail_options)
 
         return Response(
             {
@@ -636,6 +648,9 @@ class BaseUserViewSet(InviteActionsMixin, viewsets.ModelViewSet):
         access_code = payload.get("access_code")
         qr_signup_token = payload.get("qr_signup_token")
         registration_binding_ref = payload.get("registration_binding_ref")
+        # From the link, not from this request. A link without one (also every
+        # link sent by an earlier version) gives the app's language.
+        language = get_pending_registration_language(payload.get("language"))
 
         if not email or not mode:
             return Response(
@@ -746,13 +761,14 @@ class BaseUserViewSet(InviteActionsMixin, viewsets.ModelViewSet):
                     defaults={"verified": True, "primary": True},
                 )
 
-                self._mark_invited_profile(user_obj, created=True)
-                self.apply_registration_context(user_obj, registration_context)
-                if registration_binding_ref:
-                    self.apply_registration_binding(
-                        user_obj,
-                        binding_ref=registration_binding_ref,
-                    )
+                with new_account_language(user_obj, language):
+                    self._mark_invited_profile(user_obj, created=True)
+                    self.apply_registration_context(user_obj, registration_context)
+                    if registration_binding_ref:
+                        self.apply_registration_binding(
+                            user_obj,
+                            binding_ref=registration_binding_ref,
+                        )
         except signing.SignatureExpired:
             return Response(
                 {"code": "Auth.QR_TOKEN_EXHAUSTED"},

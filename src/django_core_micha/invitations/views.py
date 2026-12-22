@@ -31,6 +31,11 @@ from django_core_micha.auth.throttles import (
     CoreScopedRateThrottle,
     PerAccessCodeScopedRateThrottle,
 )
+from django_core_micha.emails.email_texts import (
+    get_pending_registration_language,
+    get_request_language,
+)
+from .mixins import new_account_language
 from .models import AccessCode
 from .serializers import AccessCodeSerializer
 from .conf import ACCESS_CODE_REGISTRATION_ENABLED
@@ -201,28 +206,34 @@ class PasswordResetConfirmView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        had_password = user.has_usable_password()
+        # An invited account's password is empty, which Django counts as usable.
+        had_password = bool(user.password) and user.has_usable_password()
+        # A first password on an account nobody has used takes the page's language.
+        language = None
+        if user.last_login is None and not had_password:
+            language = get_pending_registration_language(get_request_language(request))
         user.set_password(new_pw)
         user.save()
 
-        # allauth EmailAddress sicherstellen + als verifiziert markieren
-        # (User hat Zugang zur Email bewiesen durch den Token-Link)
-        email_obj, _created = EmailAddress.objects.get_or_create(
-            user=user,
-            email__iexact=user.email,
-            defaults={"email": user.email.lower(), "primary": True},
-        )
-        if not email_obj.verified:
-            email_obj.verified = True
-            email_obj.save(update_fields=["verified"])
+        with new_account_language(user, language):
+            # allauth EmailAddress sicherstellen + als verifiziert markieren
+            # (User hat Zugang zur Email bewiesen durch den Token-Link)
+            email_obj, _created = EmailAddress.objects.get_or_create(
+                user=user,
+                email__iexact=user.email,
+                defaults={"email": user.email.lower(), "primary": True},
+            )
+            if not email_obj.verified:
+                email_obj.verified = True
+                email_obj.save(update_fields=["verified"])
 
-        template = "account/email/password_reset" if had_password else "account/email/password_set"
-        get_adapter(request).send_notification_mail(template, user)
+            template = "account/email/password_reset" if had_password else "account/email/password_set"
+            get_adapter(request).send_notification_mail(template, user)
 
-        registration_completed.send(
-            sender=self.__class__,
-            user=user,
-            request=request,
-        )
+            registration_completed.send(
+                sender=self.__class__,
+                user=user,
+                request=request,
+            )
 
         return Response({"code": self.success_code})

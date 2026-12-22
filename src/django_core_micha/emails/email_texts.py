@@ -1,5 +1,6 @@
 # Texts of the account mails: confirm registration, invitation, new password, sign-in recovery.
 from django.conf import settings
+from django.utils.translation.trans_real import parse_accept_lang_header
 
 
 SUPPORTED_LANGUAGES = ("de", "fr", "en")
@@ -36,10 +37,22 @@ def get_preferred_language(user) -> str:
     return lang
 
 
+def get_request_language(request) -> str | None:
+    """The language the page asks for (``Accept-Language``), if the mails exist in it."""
+    header = request.META.get("HTTP_ACCEPT_LANGUAGE", "")
+    for tag, priority in parse_accept_lang_header(header):
+        language = tag.split("-")[0].lower()
+        if priority > 0 and language in SUPPORTED_LANGUAGES:
+            return language
+    return None
+
+
 def get_pending_registration_language(language=None) -> str:
-    """There is no user yet: the given language, else settings.LANGUAGE_CODE, else English."""
-    lang = language or (getattr(settings, "LANGUAGE_CODE", "en") or "en")[:2].lower()
-    return lang if lang in SUPPORTED_LANGUAGES else "en"
+    """For an account that has no language yet: the given one if known, else
+    settings.LANGUAGE_CODE, else English."""
+    if language not in SUPPORTED_LANGUAGES:
+        language = (getattr(settings, "LANGUAGE_CODE", "en") or "en")[:2].lower()
+    return language if language in SUPPORTED_LANGUAGES else "en"
 
 
 def get_invite_link_ttl_days() -> int:

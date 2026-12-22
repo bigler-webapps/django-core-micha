@@ -25,9 +25,25 @@ entitlement during preparation. If preparation fails, raise a sanitized DRF
 `ValidationError` or an application error handled by the consumer. Never put
 the submitted value in an exception, log, URL, signed token, or client storage.
 
-Only the random `binding_ref` is added to the signed confirmation payload. The
-default serializer and hooks add no request fields and preserve the existing
-registration contract.
+Only the random `binding_ref` is added to the signed confirmation payload for
+the extension. The default serializer and hooks add no request fields and
+preserve the existing registration contract.
+
+## Language of a new account
+
+The signed confirmation payload has one more optional field, `language`
+(`de`, `fr` or `en`), independent of the extension. It is taken from the
+`Accept-Language` header of the registration request, so it holds when the link
+is opened in another browser. It is left out when the request names none of the
+three, and links signed by an earlier version do not have it; in both cases the
+mail and the account use `settings.LANGUAGE_CODE`, else English.
+
+At confirmation the language is stored in `user.profile.language`. A profile
+that exists when the user has been saved is set before
+`_mark_invited_profile`, `apply_registration_context` and
+`apply_registration_binding` run, so these hooks see it and may still change it.
+A profile that one of these hooks creates is set after them. A profile created
+later than that is not reached.
 
 ## Confirmation and lifecycle
 

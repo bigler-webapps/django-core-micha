@@ -17,13 +17,14 @@ def _account_message(*, html, **kwargs) -> EmailMessage:
     message.attach_alternative(html, "text/html")
     return message
 
-def send_pending_registration_email(*, email: str, url: str) -> None:
+def send_pending_registration_email(*, email: str, url: str, language: str | None = None) -> None:
     """S13: deliver the confirm-link for a pending-registration token.
 
     Unlike ``send_invite_or_reset_email`` this does not require a DB ``User``
     instance — the user does not exist yet at this point in the flow.
     """
-    subject, body = email_texts.render_pending_registration_email(email, url)
+    language = email_texts.get_pending_registration_language(language)
+    subject, body = email_texts.render_pending_registration_email(email, url, language)
 
     if getattr(settings, "ENV_TYPE", "") == "local":
         logger.info("[LOCAL] Pending-Registration-Mail an %s: %s", email, url)
@@ -37,7 +38,7 @@ def send_pending_registration_email(*, email: str, url: str) -> None:
         headers["Reply-To"] = reply_to
 
     message = _account_message(
-        html=render_account_mail_html("registration", url=url),
+        html=render_account_mail_html("registration", url=url, language=language),
         subject=subject,
         body=body,
         from_email=from_email,

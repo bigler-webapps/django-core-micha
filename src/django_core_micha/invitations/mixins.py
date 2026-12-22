@@ -1,6 +1,7 @@
 # django_core_micha/invitations/mixins.py
 import logging
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 
 from django.db import connections
 from django.contrib.auth import get_user_model
@@ -23,6 +24,7 @@ from django_core_micha.auth.permissions import (
 )
 from django_core_micha.auth.policy import get_policy_state
 from django_core_micha.auth.throttles import CoreScopedRateThrottle, _BodyKeyedScopedRateThrottle
+from django_core_micha.emails.email_texts import get_pending_registration_language
 from .serializers import InviteUserSerializer
 from .emails import send_invite_or_reset_email
 from .tokens import invite_token_generator
@@ -39,6 +41,34 @@ def _deliver_reset(user, url):
         logger.exception("Password reset delivery failed")
     finally:
         connections.close_all()
+
+
+def set_account_language(user, language: str) -> bool:
+    """Store the language in the profile; False if there is no profile that has one."""
+    profile = getattr(user, "profile", None)
+    if profile is None or not hasattr(profile, "language"):
+        return False
+    profile.language = language
+    profile.save(update_fields=["language"])
+    return True
+
+
+@contextmanager
+def new_account_language(user, language: str | None):
+    """Give a new account its language, around the steps that may create its profile.
+
+    Apps create the profile when the user is saved, or only in one of these steps.
+    A profile that exists beforehand is set first, so the steps see the language.
+    ``language`` is None for an account that is in use: it keeps its own.
+    """
+    if language is None:
+        yield
+        return
+    stored = set_account_language(user, language)
+    yield
+    if not stored and not set_account_language(user, language):
+        # user.profile can still hold the earlier "no profile" answer.
+        set_account_language(type(user)._default_manager.get(pk=user.pk), language)
 
 
 class InviteActionsMixin:
@@ -150,7 +180,10 @@ class InviteActionsMixin:
             defaults={"email": email, "verified": False, "primary": True},
         )
 
-        self._mark_invited_profile(user_obj, created=created)
+        # A new account gets the app's language, not the inviting page's.
+        language = get_pending_registration_language() if created else None
+        with new_account_language(user_obj, language):
+            self._mark_invited_profile(user_obj, created=created)
         url = self._build_frontend_url(request, user_obj, is_new_user=True)
 
         send_invite_or_reset_email(

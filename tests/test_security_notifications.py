@@ -100,6 +100,16 @@ def test_reset_and_invite_password_notifications(user, has_password):
     assert expected in mail.outbox[0].subject
 
 
+def test_invitation_accepted_with_an_empty_password_notifies_password_set(user):
+    # An invited account has an empty password, which Django counts as usable.
+    get_user_model().objects.filter(pk=user.pk).update(password="")
+    user.refresh_from_db()
+    response = confirm(user, invite=True)
+    assert response.status_code == 200
+    assert len(mail.outbox) == 1
+    assert "Password Set" in mail.outbox[0].subject
+
+
 @pytest.mark.parametrize("existing", [True, False])
 def test_allauth_password_change_and_set(user, existing):
     if not existing:

@@ -1,5 +1,6 @@
 import hashlib
 import os
+import secrets
 import time
 
 import filetype
@@ -86,7 +87,8 @@ def sanitize_filename(original_name):
 
     ext_slug = slugify(ext)
 
-    hash_input = f"{original_name}-{time.time_ns()}".encode("utf-8", errors="replace")
+    # The random part: the clock alone repeats within one tick (about 16 ms on Windows).
+    hash_input = f"{original_name}-{time.time_ns()}-{secrets.token_hex(8)}".encode("utf-8", errors="replace")
     suffix = hashlib.sha256(hash_input).hexdigest()[:8]
 
     if ext_slug:

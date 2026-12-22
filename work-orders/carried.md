@@ -142,6 +142,11 @@ Accepted findings of a closing review pass that were deliberately not fixed. One
 | 2026-12-22 | DCM-BILL-36 | `src/django_core_micha/assistant/tests/test_team_pool_payer.py` (`test_the_pool_pays_the_summary_of_a_turn`) | no test pins that a title or summary paid from own tokens leaves the turn's `pool_fallback` false (the behaviour `assistant-chat.md`, Team pool, states) | nit |
 | 2026-12-22 | DCM-BILL-37 | `src/django_core_micha/ai_policy/ai_guard.py` (`_record_metering`) | a speech route is priced under `prices` only, so the cost record of its call has an empty `provider`; provider-grouped cost views cannot attribute it | nit |
 | 2026-12-22 | DCM-BILL-37 | `src/django_core_micha/assistant/tests/test_subscription_chat_rule.py` (`test_creating_a_chat_asks_the_rule_about_the_unsaved_draft`) | chat creation is only tested with a named model; the default selection of a draft (`default_selection(..., chat=draft)`) has no test with the rule | nit |
+| 2026-12-22 | DCM-AUTH-17 | `tests/test_safe_file_field.py` (`test_hash_makes_collisions_unlikely`) | no test holds `time.time_ns` constant, so removing the random part of the stored name in `validators/upload.py` fails only when two calls fall into one clock tick | defect |
+| 2026-12-22 | DCM-AUTH-17 | `tests/test_account_language.py` | one file of about 410 lines covers registration, invitation and acceptance with shared fake profiles | nit |
+| 2026-12-22 | DCM-AUTH-17 | `tests/test_account_language.py` | no test observes the registration binding hook running under the new account's language | nit |
+| 2026-12-22 | DCM-AUTH-17 | `tests/test_account_language.py` | a profile first created inside `_mark_invited_profile` is not tested | nit |
+| 2026-12-22 | DCM-AUTH-17 | `tests/test_account_language.py` | the new tests do not clear the cache or throttle state between tests | nit |
 
 ## Resolved
 

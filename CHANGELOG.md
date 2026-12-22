@@ -1,5 +1,16 @@
 # Changelog
 
+## 5.3.0 - 2026-12-22
+
+- DCM-AUTH-17 (a new account gets the language of the page or the app). No migration.
+- Changed: a registration takes the language of the page that asked for the mail (`Accept-Language`: German, French or English). The mail is in it and the account created by its link has it, also when the link is opened elsewhere. The signed link carries it in a new optional field; links already sent stay valid.
+- Changed: an account created by an invitation, and its mail, use the app's `LANGUAGE_CODE` instead of the profile default `en`. The core's base settings set `en-us`; an app that wants another language sets `LANGUAGE_CODE`.
+- Changed: setting the first password of an account that has never signed in (accepting an invitation) stores the language of that page. Accounts in use keep theirs.
+- Without a usable language in the request, a new account gets `LANGUAGE_CODE`, else English. Users without a profile, or with a profile without `language`, are unaffected. A profile that an app creates only after the registration or invitation request is not reached.
+- `send_pending_registration_email` and `create_pending_registration_token` take an optional `language`; `get_pending_registration_language` now answers an unknown language with the app's language instead of English. Code that replaces the sender (a test mail capture with `*, email, url`) has to accept `language`.
+- Fixed: accepting an invitation sends the "password set" notice, not "password reset".
+- Fixed: two uploads of the same file name within one clock tick no longer get the same stored name.
+
 ## 5.2.0 - 2026-12-22
 
 - Every app changes its mail look with this version (notification and account mails); set `NOTIFICATION_EMAIL_ACCENT` (colour) and `NOTIFICATION_EMAIL_LOGO_URL` (logo).

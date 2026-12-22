@@ -556,6 +556,7 @@ def create_pending_registration_token(
     access_code: str | None = None,
     qr_signup_token: str | None = None,
     registration_binding_ref: str | None = None,
+    language: str | None = None,
 ) -> str:
     """S13: sign a pending-registration payload (no DB user yet).
 
@@ -579,6 +580,9 @@ def create_pending_registration_token(
     # The raw application value must never be passed to this function.
     if registration_binding_ref:
         payload["registration_binding_ref"] = registration_binding_ref
+    # The language of the page that asked for the link; absent if it named none.
+    if language:
+        payload["language"] = language
     return signing.dumps(payload, salt=PENDING_REGISTRATION_SALT)
 
 
