@@ -62,22 +62,25 @@ def _default_workload(user, effort, route_open):
     raise ValueError("unavailable")
 
 
-def resolve(user, model=None, effort=None):
-    """The workload of a released model (the default model without one); ``ValueError(<code>)`` otherwise."""
-    route_open = subscription_route.route_open(user)
+def resolve(user, model=None, effort=None, *, chat=None):
+    """The workload of a released model (the default model without one); ``ValueError(<code>)`` otherwise.
+
+    ``chat`` is the chat the call works for: the app's subscription rule of that chat narrows the route.
+    """
+    route_open = subscription_route.route_open(user, chat)
     if model is None:
         return _default_workload(user, effort, route_open)
     return _for_model(user, _released_row(model, effort), effort, route_open)
 
 
-def validate_selection(user, model, effort):
+def validate_selection(user, model, effort, *, chat=None):
     """Check a model and effort choice before any provider call; returns the workload it resolves to."""
-    return resolve(user, model, effort)
+    return resolve(user, model, effort, chat=chat)
 
 
-def released_models(user):
+def released_models(user, *, chat=None):
     """The released models this user can run (credential configured), each with the route it would take."""
-    route_open = subscription_route.route_open(user)
+    route_open = subscription_route.route_open(user, chat)
     offered = []
     for item in app_config.models():
         try:
@@ -89,12 +92,12 @@ def released_models(user):
     return offered
 
 
-def default_selection(user, offered=None):
+def default_selection(user, offered=None, *, chat=None):
     """``{"model", "effort"}`` of the state's default model, or ``None`` when nothing can be offered.
 
     ``offered`` is the result of ``released_models(user)`` when the caller already holds it.
     """
-    offered = released_models(user) if offered is None else offered
+    offered = released_models(user, chat=chat) if offered is None else offered
     if not offered:
         return None
     default = app_config.default_model()

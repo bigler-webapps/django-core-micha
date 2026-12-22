@@ -104,15 +104,16 @@ class ChatListCreateView(APIView):
         if values is None: return _problem("invalid_request")
         model,effort=values
         selected={}
+        draft=AssistantChat(owner=request.user,scope=scope)  # the route rule of a chat applies before it is stored
         if model is None:
-            default=model_choice.default_selection(request.user)
+            default=model_choice.default_selection(request.user,chat=draft)
             if default:
                 model=default["model"]
                 effort=effort if "effort" in body else default["effort"]
             elif effort is not None:
                 return _problem("invalid_selection")
         if model:
-            try: resolved=model_choice.validate_selection(request.user,model,effort)
+            try: resolved=model_choice.validate_selection(request.user,model,effort,chat=draft)
             except ValueError as exc: return _problem(str(exc) if str(exc) in SELECTION_ERRORS else "invalid_selection")
             selected=dict(selected_driver=resolved.driver,selected_model=resolved.model,selected_effort=resolved.effort,
                 selected_source_id=resolved.source_id,selected_provider=resolved.provider,selected_family=resolved.family)
@@ -144,7 +145,7 @@ class ChatDetailView(APIView):
         if set(body)&{"model","effort"}:
             values=_selection_values(body,chat)
             if values is None: return _problem("invalid_request")
-            try: resolved=model_choice.validate_selection(request.user,*values)
+            try: resolved=model_choice.validate_selection(request.user,*values,chat=chat)
             except ValueError as exc: return _problem(str(exc) if str(exc) in SELECTION_ERRORS else "invalid_selection")
             chat.selected_driver,chat.selected_model,chat.selected_effort=resolved.driver,resolved.model,resolved.effort
             chat.selected_source_id,chat.selected_provider,chat.selected_family=resolved.source_id,resolved.provider,resolved.family

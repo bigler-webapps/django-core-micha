@@ -6,13 +6,17 @@ from asgiref.sync import async_to_sync
 from django.contrib.auth import get_user_model
 from django.test import override_settings
 
+from django_core_micha.ai_policy.models import AIGuardReservation
 from django_core_micha.assistant import completion, turns
 from django_core_micha.assistant.disclosure import ProtectedCategory, ProtectedPayload, Release
 from django_core_micha.assistant.drivers.base import DriverError
+from django_core_micha.assistant.drivers.openai_api import OpenAIDriver
 from django_core_micha.assistant.hooks import AfterTurnResult, ToolSpec
 from django_core_micha.assistant.models import AssistantChat
+from tests.ai_config_support import caps as group_caps
 
 from .release_support import OPENAI_MODEL, install_release
+from .test_turn_guard_bracketing import Client
 
 pytestmark = pytest.mark.django_db
 RECEIPT = Release("person", "release", "v1", "context", 1, 1)
@@ -154,6 +158,89 @@ def test_protected_turn_is_excluded_from_summary(setup, monkeypatch):
                                  assistant_text=TOKEN, protected_replay=[asdict(RECEIPT)])
     monkeypatch.setattr(turns, "_make_driver", lambda *args: pytest.fail("summary dispatched"))
     assert async_to_sync(turns._summarize_if_needed)(chat, user, "question") is None
+
+
+DETAIL = "Alice Example as quoted by the provider"
+REFUSED = "protected_content_unavailable"
+# A failed protected call: (what the provider request raises, the code the caller gets).
+FAILURES = [*(pytest.param(DriverError(code, DETAIL), code, id=code) for code in (
+                "not_served", "model_not_released", "monthly_cap_reached", "insufficient_tokens", "unpriced_route",
+                "accounting_unavailable", "quota_exceeded")),
+            pytest.param(DriverError("provider_error", DETAIL), REFUSED, id="provider-error"),
+            pytest.param(DriverError("invalid_output", DETAIL), REFUSED, id="unlisted-code"),
+            pytest.param(DriverError("access_lost", DETAIL), REFUSED, id="access-lost-code"),
+            pytest.param(RuntimeError(DETAIL), REFUSED, id="provider-exception")]
+
+
+class Failing:
+    def __init__(self, error, before=lambda: None):
+        self.error, self.before = error, before
+
+    async def stream(self, **kwargs):
+        self.before()
+        raise self.error
+        yield
+
+
+def _failing_protected_turn(setup, monkeypatch, driver, expected=DriverError):
+    user, chat = setup
+    monkeypatch.setattr(turns, "_make_driver", lambda *_: driver)
+    monkeypatch.setattr(turns, "build_turn_context",
+                        lambda *_, **__: ProtectedPayload("person", "release", "v1", "Alice Example"))
+    frames = []
+
+    async def emit(frame):
+        frames.append(frame)
+
+    with pytest.raises(expected) as caught:
+        async_to_sync(turns.run_turn)(chat, user, "question", emit)
+    return caught.value, chat.turns.get(), frames
+
+
+# A turn treats the ``access_lost`` code as a lost access (below), so that case is for completions only.
+@pytest.mark.parametrize("error,code", [case for case in FAILURES if case.id != "access-lost-code"])
+def test_a_failed_protected_turn_reports_only_refusal_reasons(setup, monkeypatch, error, code):
+    raised, row, frames = _failing_protected_turn(setup, monkeypatch, Failing(error))
+    assert (raised.code, str(raised)) == (code, code)
+    assert (row.state, row.error_code, row.assistant_text, row.tool_trace) == ("failed", code, "", [])
+    assert frames[-1]["type"] == "turn" and frames[-1]["turn"]["error_code"] == code
+    assert DETAIL not in str(frames)
+
+
+def test_a_lost_access_is_not_replaced_by_a_refusal_reason(setup, monkeypatch, settings):
+    valid = [True]
+    settings.DCM_ASSISTANT_TURN_VALIDITY = lambda *_: valid[0]
+    driver = Failing(DriverError("monthly_cap_reached", DETAIL), before=lambda: valid.__setitem__(0, False))
+    raised, row, _frames = _failing_protected_turn(setup, monkeypatch, driver, turns.AccessLost)
+    assert raised.code == "access_lost"
+    assert (row.state, row.error_code, row.assistant_text) == ("cancelled", REFUSED, "")
+
+
+@pytest.mark.parametrize("error,code", FAILURES)
+def test_a_failed_protected_completion_reports_only_refusal_reasons(setup, monkeypatch, error, code):
+    user, _ = setup
+    monkeypatch.setattr(completion, "_make_driver", lambda *_: Failing(error))
+    with pytest.raises(DriverError) as caught:
+        async_to_sync(completion.acomplete)(user, prompt=ProtectedPayload("person", "release", "v1", "Alice Example"),
+                                            model=OPENAI_MODEL, effort="low")
+    assert (caught.value.code, str(caught.value), caught.value.__cause__) == (code, code, None)
+
+
+def test_a_real_guard_refusal_reaches_a_protected_completion_and_turn(setup, monkeypatch, settings):
+    user, _ = setup
+    install_release(settings, models=[OPENAI_MODEL], caps=group_caps(0, 0, 0))
+    client = Client()
+    monkeypatch.setattr(completion, "_make_driver", lambda *_: OpenAIDriver(client))
+    with pytest.raises(DriverError) as caught:
+        async_to_sync(completion.acomplete)(user, prompt=ProtectedPayload("person", "release", "v1", "Alice Example"),
+                                            model=OPENAI_MODEL, effort="low")
+    assert caught.value.code == "monthly_cap_reached"
+
+    raised, row, frames = _failing_protected_turn(setup, monkeypatch, OpenAIDriver(client))
+    assert raised.code == "monthly_cap_reached"
+    assert (row.state, row.error_code, row.assistant_text) == ("failed", "monthly_cap_reached", "")
+    assert frames[-1]["type"] == "turn" and frames[-1]["turn"]["error_code"] == "monthly_cap_reached"
+    assert client.requests == [] and not AIGuardReservation.objects.exists()
 
 
 def test_ordinary_tool_and_after_turn_stay_available_with_protected_categories(setup, monkeypatch, settings):

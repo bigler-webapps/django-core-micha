@@ -140,6 +140,8 @@ Accepted findings of a closing review pass that were deliberately not fixed. One
 | 2026-12-22 | DCM-BILL-34 | `src/django_core_micha/billing/tests/test_request_sync.py` (`test_a_package_repeat_after_a_sync_credits_the_payment_and_starts_a_new_checkout`) | the old attempt's stored status `expired` is not asserted | nit |
 | 2026-12-22 | DCM-BILL-34 | `src/django_core_micha/billing/tests/test_team_name.py` | only refused names are tested; no accepted name with a combining accent, a plain emoji or a non-ASCII space pins that the filter is not too broad | nit |
 | 2026-12-22 | DCM-BILL-36 | `src/django_core_micha/assistant/tests/test_team_pool_payer.py` (`test_the_pool_pays_the_summary_of_a_turn`) | no test pins that a title or summary paid from own tokens leaves the turn's `pool_fallback` false (the behaviour `assistant-chat.md`, Team pool, states) | nit |
+| 2026-12-22 | DCM-BILL-37 | `src/django_core_micha/ai_policy/ai_guard.py` (`_record_metering`) | a speech route is priced under `prices` only, so the cost record of its call has an empty `provider`; provider-grouped cost views cannot attribute it | nit |
+| 2026-12-22 | DCM-BILL-37 | `src/django_core_micha/assistant/tests/test_subscription_chat_rule.py` (`test_creating_a_chat_asks_the_rule_about_the_unsaved_draft`) | chat creation is only tested with a named model; the default selection of a draft (`default_selection(..., chat=draft)`) has no test with the rule | nit |
 
 ## Resolved
 

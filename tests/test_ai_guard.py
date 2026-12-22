@@ -5,6 +5,9 @@ from django_core_micha.ai_policy.ai_guard import AIUsageDenied, price_card, rele
 from django_core_micha.ai_policy.models import AIGuardReservation, UserBillingGroup
 from django_core_micha.billing.models import AICostRecord, TokenEntry
 from django_core_micha.billing.services import grant_tokens, token_balance
+from django_core_micha.billing.team_service import bind
+from django_core_micha.billing.tests.purchase_support import TEAM_CATALOGUE, setup_central
+from django_core_micha.billing.tests.team_support import join, paid_team, person
 from tests.ai_config_support import PRICE, SELLING, caps, store_config
 
 pytestmark = pytest.mark.django_db
@@ -46,6 +49,78 @@ def test_each_denial_code_is_raised_in_its_situation(user):
     grant_tokens(user, 1, reference="g2", purpose="test")
     admit(user, "ok-1")
     assert denied(user, reference="ok-2") == "insufficient_tokens"  # the open reservation holds the 6 tokens
+
+
+# The shape the central configuration serves: a speech route is priced under ``prices``, never released under ``models``.
+AUDIO = {"usd_per_audio_second": 0.001, "tokens_per_audio_second": 2}
+SPEECH_PRICES = {"m-std": PRICE, "stt": AUDIO}
+NO_TOKEN_BOUNDS = {"max_input_tokens": None, "max_output_tokens": None}
+
+
+@pytest.mark.parametrize("payer,held", [("free", ("free", 60000, 0)), ("tokens", ("tokens", 0, 120)),
+                                        ("pool", ("pool", 0, 120))])
+def test_a_speech_route_served_under_prices_only_is_reserved_settled_and_released(
+        payer, held, monkeypatch, settings, tmp_path):
+    central = setup_central(monkeypatch, settings, tmp_path, catalogue=TEAM_CATALOGUE)
+    speaker, project = person("speaker"), None
+    if payer == "pool":
+        team = paid_team(central, person("payer"))
+        bind(team, team.payer, "project-1")
+        join(team, speaker)
+        project = "project-1"
+    store_config(catalogue=[] if payer == "free" else TEAM_CATALOGUE, prices=SPEECH_PRICES)
+    if payer == "tokens":
+        grant_tokens(speaker, 500, reference="g", purpose="test")
+
+    def speech(reference):
+        return reserve(speaker, reference=reference, purpose="transcription", model="stt", max_audio_seconds=60,
+                       team=project)
+
+    row = speech("spoken")
+    assert (row.mode, row.reserved_micros, row.reserved_tokens) == held
+    settled = settle("spoken", audio_seconds="42.5")
+    assert (settled.status, settled.settled_micros, settled.tokens_debited) == (
+        "settled", 42500 if payer == "free" else 0, 0 if payer == "free" else 85)
+    assert settle("spoken", audio_seconds="42.5").pk == settled.pk
+    record = AICostRecord.objects.get(reference="spoken")
+    assert (record.unit, str(record.audio_seconds), record.cost_usd_micros) == ("audio_second", "42.500", 42500)
+
+    speech("unused")
+    assert release("unused", reason="nothing reached the provider").status == "released"
+    assert usage_state(speaker)["used_usd"] == (0.0425 if payer == "free" else 0.0)
+    assert not AICostRecord.objects.filter(reference="unused").exists()
+
+
+def test_unpriced_speech_routes_and_unreleased_language_models_stay_refused(user):
+    store_config(prices={**SPEECH_PRICES, "m-unreleased": PRICE})
+    assert denied(user, model="stt-unpriced", max_audio_seconds=60, **NO_TOKEN_BOUNDS) == "unpriced_route"
+    assert denied(user, model="m-unreleased") == "model_not_released"
+    assert denied(user, model="m-unreleased", max_audio_seconds=60) == "model_not_released"
+    assert denied(user, model="m-unreleased", max_audio_seconds=60, **NO_TOKEN_BOUNDS) == "model_not_released"
+    assert denied(user, model="m-unknown") == "model_not_released"
+    assert denied(user, model="stt") == "unpriced_route"  # an audio price does not bound a token call
+    # Without a price, any token bound next to the audio seconds asks for a language model.
+    for bounds in ({"max_output_tokens": None}, {"max_input_tokens": None}):
+        assert denied(user, model="stt-unpriced", max_audio_seconds=60, **bounds) == "model_not_released"
+    store_config(served=False, prices=SPEECH_PRICES)
+    assert denied(user, model="stt", max_audio_seconds=60, **NO_TOKEN_BOUNDS) == "not_served"
+    assert not AIGuardReservation.objects.exists()
+
+
+def test_a_measured_float_with_more_than_nine_decimals_is_recorded(user):
+    store_config(prices=SPEECH_PRICES)
+    admit(user, "float", model="stt", max_audio_seconds=60, **NO_TOKEN_BOUNDS)
+    assert settle("float", audio_seconds=42.1234567891234).settled_micros == 42123
+    record = AICostRecord.objects.get(reference="float")
+    assert (str(record.audio_seconds), record.cost_usd_micros) == ("42.123", 42123)
+
+
+def test_the_cost_record_follows_a_local_duration_tariff_and_adds_nothing(user, settings):
+    settings.AI_MODEL_PRICES_USD_PER_MILLION = {"stt": {"unit": "audio_second", "price_per_audio_second": "0.003"}}
+    store_config(prices=SPEECH_PRICES)
+    admit(user, "local", model="stt", max_audio_seconds=60, **NO_TOKEN_BOUNDS)
+    assert settle("local", audio_seconds="42.5").settled_micros == 42500  # the cap still counts the pinned card
+    assert AICostRecord.objects.get(reference="local").cost_usd_micros == 127500
 
 
 def test_cap_admits_up_to_the_limit_counting_open_reservations_and_release_frees(user):

@@ -48,6 +48,19 @@ class DriverError(Exception):
         super().__init__(message or code)
 
 
+# Why a call could not be admitted or paid. A failed protected call passes exactly these to its caller. The list
+# is closed on purpose: a new code stays hidden there until it is added here.
+REFUSAL_CODES = ("not_served", "model_not_released", "monthly_cap_reached", "insufficient_tokens", "unpriced_route",
+                 "accounting_unavailable", "quota_exceeded")
+
+
+def protected_failure_code(exc):
+    """The code a failed protected call reports: a refusal reason as it is, every other failure without detail."""
+    if isinstance(exc, DriverError) and exc.code in REFUSAL_CODES:
+        return exc.code
+    return "protected_content_unavailable"
+
+
 def map_effort(driver, effort):
     if effort not in {"low", "medium", "high", "max"}:
         raise DriverError("invalid_selection")

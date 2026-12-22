@@ -339,6 +339,20 @@ measured precision. The cost report and the operator overview add summed
 `audio_seconds` strings at totals and per-model entries, with
 `unit="audio_second"` for groups containing only duration rows.
 
+## Speech routes on the model call guard
+
+The central configuration serves a speech route under `prices` only, never under `models`, so it needs no model release. `ai_guard.reserve(user, reference=..., purpose=..., model=<route>, max_audio_seconds=<bound>, team=...)` admits a route whose price is an audio price (`usd_per_audio_second`, `tokens_per_audio_second`); `settle(reference, audio_seconds=<measured>)` charges the measured seconds at the card pinned at reserve time, and `release` frees the hold. Who pays follows the token calls: the group's monthly cap, own tokens or the team pool.
+
+| Route | `reserve` |
+| --- | --- |
+| Audio price, `max_audio_seconds` | admitted |
+| No price, asked for audio seconds only | `unpriced_route` |
+| Not released, with a token price (a language model), whatever it is asked for | `model_not_released` |
+| Not released, no price, not asked for audio seconds only | `model_not_released` |
+| App not served | `not_served` |
+
+The cost record of such a call has unit `audio_second` and the cost of the pinned card. Where the app configures its own duration tariff for the route (`AI_MODEL_PRICES_USD_PER_MILLION`, see Duration-priced workloads), the record follows that tariff as before; the charge always follows the card.
+
 ## Token prices
 
 Token prices come from the price card of the app's current AI configuration state

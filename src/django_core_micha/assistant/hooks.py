@@ -1,9 +1,12 @@
+import logging
 import re
 from dataclasses import dataclass
 import inspect
 from django.db import transaction
 from django.conf import settings
 from django.utils.module_loading import import_string
+
+log = logging.getLogger(__name__)
 
 EFFECT_READ = "read"
 EFFECT_PROPOSE = "propose"
@@ -155,6 +158,28 @@ def build_turn_context(chat, user, message, turn, client_context=None):
     if selectors is not None:
         kwargs["allowed_selectors"] = frozenset(selectors)
     return fn(chat, user, message, turn, **kwargs)
+
+def subscription_allowed(user, chat):
+    """The app's narrowing of the subscription route for one chat; without the hook nothing is narrowed.
+
+    Only ``True`` allows: a hook that raises or returns anything else refuses, which is not an error for the caller.
+    A stored chat is read fresh, so the answer follows its current state.
+    """
+    try:
+        hook = _hook("SUBSCRIPTION_ALLOWED")
+        if hook is None:
+            return True
+        if not chat._state.adding:
+            chat = type(chat)._default_manager.get(pk=chat.pk)
+        with transaction.atomic():  # a database error inside the hook must not break the caller's transaction
+            allowed = hook(user, chat)
+    except Exception as exc:
+        log.error("Assistant subscription hook failed (%s)", type(exc).__name__)
+        return False
+    if type(allowed) is not bool:
+        log.error("Assistant subscription hook returned no bool")
+        return False
+    return allowed
 
 def process_after_turn(chat, user, turn, text):
     fn = _hook("AFTER_TURN")

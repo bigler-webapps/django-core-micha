@@ -23,7 +23,7 @@ from .access import can_view_chat
 from .chat_billing import billing_project, turn_fell_back
 from django.core.exceptions import ObjectDoesNotExist
 from django.contrib.auth import get_user_model
-from .drivers.base import DriverError, RequestCounter
+from .drivers.base import DriverError, RequestCounter, protected_failure_code
 from .hooks import (AfterTurnResult, build_system_prompt,
     build_turn_context, can_access_scope, process_after_turn, prompt_version,
     tools_for_chat, turn_is_valid, protected_input_spec)
@@ -90,17 +90,17 @@ def _start(chat_id, user_id, message, selection=None):
 def _select_managed_turn(chat, user):
     if chat.selected_model:
         try:
-            return model_choice.resolve(user, chat.selected_model, chat.selected_effort or None)
+            return model_choice.resolve(user, chat.selected_model, chat.selected_effort or None, chat=chat)
         except ValueError as exc:
             if str(exc) == "invalid_selection":
                 # Only the effort was withdrawn: the model stays, at its own default effort.
                 try:
-                    return model_choice.resolve(user, chat.selected_model)
+                    return model_choice.resolve(user, chat.selected_model, chat=chat)
                 except ValueError:
                     pass
             # no longer released (or no longer resolvable): the default model is used instead
     try:
-        return model_choice.resolve(user)
+        return model_choice.resolve(user, chat=chat)
     except ValueError as exc:
         raise DriverError("unavailable") from exc
 
@@ -112,7 +112,7 @@ def _recheck_managed_turn(turn, user):
     not on ``user``, which may be the object an open WebSocket has held since it connected.
     """
     try:
-        return model_choice.resolve(user, turn.model, turn.effort)
+        return model_choice.resolve(user, turn.model, turn.effort, chat=turn.chat)
     except ValueError as exc:
         raise DriverError("model_not_released" if str(exc) == "model_not_released" else "unavailable") from exc
 
@@ -253,7 +253,7 @@ async def _summarize_if_needed(chat, user, message, team=None):
     summary_reference = f"summary:{chat.pk}:{cutoff}:{uuid.uuid4().hex}"
     try:
         result = await acomplete(user, prompt=prompt, system=system_text, model=model, effort=effort,
-            purpose="summary", reference=summary_reference, team=team)
+            purpose="summary", reference=summary_reference, team=team, route_chat=chat)
         usage = {key: max(0, int((result.usage or {}).get(key, 0) or 0)) for key in
                  ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")}
         usage_reported = getattr(result, "usage_reported", bool(result.usage))
@@ -770,7 +770,11 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
             access_lost = True
         if getattr(exc, "code", "") == "access_lost":
             access_lost = True
-        code = "protected_content_unavailable" if protected or (disclosure and disclosure.active) else getattr(exc, "code", "provider_error")
+        if protected or (disclosure and disclosure.active):
+            # A lost access is reported as that and never with a refusal reason.
+            code = "protected_content_unavailable" if access_lost else protected_failure_code(exc)
+        else:
+            code = getattr(exc, "code", "provider_error")
         if session_file and ((isinstance(exc, DriverError) and getattr(exc, "before_init", False)) or (turn.driver == "claude_cli" and tool_validity_references)):
             await sync_to_async(AssistantChat.objects.filter(pk=chat.pk).update)(session_driver="", session_reference="")
         state = "cancelled" if access_lost else "failed"

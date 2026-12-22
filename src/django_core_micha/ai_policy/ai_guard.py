@@ -12,6 +12,7 @@ tokens and marked ``pool_fallback``; one call has one source.
 
 import hashlib
 import json
+from decimal import Decimal
 
 from django.apps import apps
 from django.contrib.auth import get_user_model
@@ -44,6 +45,18 @@ def _fingerprint(values):
     return hashlib.sha256(json.dumps(values, separators=(",", ":"), default=str).encode()).hexdigest()
 
 
+def _speech_call(entry, max_input_tokens, max_output_tokens, max_audio_seconds):
+    """Whether a route without a model release goes on to pricing as a speech route.
+
+    Speech routes are served under ``prices`` only, never under ``models``: an audio price admits one. A call for
+    audio seconds alone on a route without any price goes on too, and pricing refuses it ``unpriced_route``. A
+    token price names a language model, which needs its release whatever it is asked for.
+    """
+    if entry is not None:
+        return guard_pricing.is_audio(entry)
+    return max_audio_seconds is not None and max_input_tokens is None and max_output_tokens is None
+
+
 def reserve(user, *, reference, purpose, model, max_input_tokens=None, max_output_tokens=None,
             max_audio_seconds=None, team=None):
     """Admit one model call and hold its maximum cost, or raise ``AIUsageDenied``."""
@@ -67,9 +80,10 @@ def reserve(user, *, reference, purpose, model, max_input_tokens=None, max_outpu
             return old
         if config is None or not config.served:
             raise AIUsageDenied("not_served")
-        if config.model(model) is None:
-            raise AIUsageDenied("model_not_released")
         entry = config.prices.get(model)
+        if config.model(model) is None and not _speech_call(entry, max_input_tokens, max_output_tokens,
+                                                            max_audio_seconds):
+            raise AIUsageDenied("model_not_released")
         try:
             usd_micros, tokens = guard_pricing.worst_case(entry, max_input_tokens=max_input_tokens,
                 max_output_tokens=max_output_tokens, max_audio_seconds=max_audio_seconds)
@@ -200,10 +214,26 @@ def _record_metering(row, usage):
     from django_core_micha.billing.services import record_ai_call
     config = current_config()
     family = ((config.model(row.model) if config else None) or {}).get("family", "")
+    seconds = usage["audio_seconds"]
+    if seconds is not None and Decimal(seconds).as_tuple().exponent < -9:
+        seconds = str(Decimal(seconds).quantize(Decimal("1e-9")))  # a measured float; the meter takes nine decimals
     record_ai_call(user=row.user, provider=family, model=row.model, input_tokens=usage["input_tokens"],
         output_tokens=usage["output_tokens"], cache_read_tokens=usage["cache_read_tokens"],
         cache_write_tokens=usage["cache_write_tokens"], purpose=row.purpose, reference=row.reference,
-        audio_seconds=usage["audio_seconds"])
+        audio_seconds=seconds, extra_cost_usd_micros=_unmetered_audio_micros(row, seconds))
+
+
+def _unmetered_audio_micros(row, seconds):
+    """The cost of a speech call the meter cannot price itself, from the card pinned at reserve time.
+
+    The meter prices seconds only from a locally configured tariff; where it has one, nothing is added.
+    """
+    if not guard_pricing.is_audio(row.price):
+        return 0
+    from django_core_micha.ai_prices import price_audio_usage
+    if price_audio_usage(row.model, seconds) is not None:
+        return 0
+    return guard_pricing.cost(row.price, audio_seconds=seconds)[0]
 
 
 def release(reference, *, reason):

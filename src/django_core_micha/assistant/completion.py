@@ -11,7 +11,7 @@ from contextlib import aclosing
 
 from asgiref.sync import async_to_sync, sync_to_async
 from . import model_choice
-from .drivers.base import DriverError, RequestCounter
+from .drivers.base import DriverError, RequestCounter, protected_failure_code
 from .limits import get_limit
 from .turns import _make_driver
 from .structured import check_schema, validation_error
@@ -26,7 +26,9 @@ class CompletionResult:
     pool_fallback: bool = False  # own tokens paid a request because the team pool could not cover it
 
 async def acomplete(user, *, prompt, system="", model=None, effort=None, purpose="completion",
-                    response_schema=None, reference="", resolved=None, team=None):
+                    response_schema=None, reference="", resolved=None, team=None, route_chat=None):
+    """One completion. ``route_chat`` is the stored chat it works for (its title or summary), so that the app's
+    subscription rule of that chat applies; a completion an app starts itself has none."""
     from . import disclosure as disclosure_module
     from .disclosure import contains_protected
     protected =contains_protected(prompt) or contains_protected(system)
@@ -36,7 +38,7 @@ async def acomplete(user, *, prompt, system="", model=None, effort=None, purpose
     if response_schema is not None and not check_schema(response_schema): raise DriverError("invalid_schema")
     if resolved is None:
         try:
-            resolved = await sync_to_async(model_choice.resolve)(user, model, effort)
+            resolved = await sync_to_async(model_choice.resolve)(user, model, effort, chat=route_chat)
         except ValueError as exc:
             raise DriverError(getattr(exc, "code", str(exc))) from exc
     driver, model, effort, credential = resolved.driver, resolved.model, resolved.effort, resolved.credential
@@ -56,7 +58,7 @@ async def acomplete(user, *, prompt, system="", model=None, effort=None, purpose
     if driver == "claude_cli" and disclosure is not None:
         # Under masking the subscription route needs a trusted per-call grant, with or without protected content.
         from .subscription_route import open_guard
-        guard = await open_guard(user, "completion")
+        guard = await open_guard(user, "completion", route_chat=route_chat)
     if protected:
         if driver not in ("openai_api", "anthropic_api", "claude_cli"):
             raise DriverError("protected_content_unavailable")
@@ -176,7 +178,7 @@ async def acomplete(user, *, prompt, system="", model=None, effort=None, purpose
             usage_reported=usage_reported, pool_fallback=billing_requests.pool_fallback)
     except TimeoutError as exc: raise DriverError("timeout") from exc
     except DriverError as exc:
-        if protected: raise DriverError("protected_content_unavailable") from None
+        if protected: raise DriverError(protected_failure_code(exc)) from None
         raise
     except Exception as exc:
         if protected: raise DriverError("protected_content_unavailable") from None
