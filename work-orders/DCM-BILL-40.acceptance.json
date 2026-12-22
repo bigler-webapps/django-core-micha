@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "wo": "DCM-BILL-40",
+  "criteria": [
+    {
+      "id": "DCM-BILL-40-T1",
+      "type": "T",
+      "scope": "backend",
+      "select": ["src/django_core_micha/billing/tests"]
+    },
+    {
+      "id": "DCM-BILL-40-T2",
+      "type": "T",
+      "scope": "backend",
+      "select": [
+        "tests/test_ai_guard.py",
+        "tests/test_ai_guard_without_billing.py",
+        "src/django_core_micha/assistant/tests/test_turn_guard_bracketing.py",
+        "src/django_core_micha/assistant/tests/test_aborted_turn_cost.py"
+      ]
+    }
+  ]
+}
