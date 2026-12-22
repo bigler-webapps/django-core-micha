@@ -63,7 +63,7 @@ All paths are under the billing URL prefix. Except for `cost-report/` (bearer to
 | --- | --- |
 | `access` | `{status, source, ends_at}`: `status` is `active` or `read_only`; `source` is `subscription`, `team`, `trial`, `free` (operators and privileged users, no end) or null; `ends_at` is an ISO timestamp or null. |
 | `tokens` | `{balance, grants}`; each grant is `{source, origin, amount, remaining, expires_at}`, soonest expiry first. `source` is `plan` (a grant) or `package` (a purchase); `origin` is `package`, `plan` (subscription allowance), `trial` or `credit`. Only the user's own unexpired grant and purchase entries with a remainder are listed; restored amounts count in `balance` only. The team pool is not part of it. |
-| `usage_state` | `{group, cap_usd, used_usd, remaining_usd, pays_with_tokens}` of this month; null without the `ai_policy` app. |
+| `usage_state` | `{group, cap_usd, used_usd, remaining_usd, pays_with_tokens, resets_on}` of this month; null without the `ai_policy` app. `resets_on` is the first day of the next month as a calendar date (`YYYY-MM-DD`) in the server's `TIME_ZONE`, always present. |
 | `balance` | The same number as `tokens.balance`. |
 | `purchases` | The user's purchases of this app, newest first: `{id, kind, status, period_end, product_id, currency, amount_minor, refunded_at}`; `currency` and `amount_minor` are null when BCO sent none, `refunded_at` is an ISO timestamp or null. |
 | `trial` | `{"state": "available"}`, `{"state": "used"}` or `{"state": "active", "ends_at", "tokens_remaining"}`. |

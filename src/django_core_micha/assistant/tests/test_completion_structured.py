@@ -234,6 +234,10 @@ def test_api_drivers_add_native_schema_settings(completion_user):
         async for _ in open_driver.stream(model=OPENAI_MODEL, messages=[{"role": "user", "content": "p"}],
                                           response_schema=SCHEMA, user=completion_user): pass
         assert open_rows.request["text"]["format"] == {"type": "json_schema", "name": "completion", "strict": True, "schema": SCHEMA}
+        assert open_rows.request["store"] is False
+        async for _ in open_driver.stream(model=OPENAI_MODEL, messages=[{"role": "user", "content": "p"}],
+                                          user=completion_user): pass
+        assert "text" not in open_rows.request and open_rows.request["store"] is False  # a plain turn
         anth_rows = AnthropicMessages()
         anth_driver = AnthropicDriver(SimpleNamespace(messages=anth_rows))
         async for _ in anth_driver.stream(model=CLAUDE_MODEL, messages=[{"role": "user", "content": "p"}],

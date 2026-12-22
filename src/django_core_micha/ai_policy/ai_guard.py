@@ -12,6 +12,7 @@ tokens and marked ``pool_fallback``; one call has one source.
 
 import hashlib
 import json
+from datetime import timedelta
 from decimal import Decimal
 
 from django.apps import apps
@@ -258,16 +259,22 @@ def release(reference, *, reason):
 
 
 def usage_state(user):
-    """``{group, cap_usd, used_usd, remaining_usd, pays_with_tokens}`` of the user this month."""
+    """``{group, cap_usd, used_usd, remaining_usd, pays_with_tokens, resets_on}`` of the user this month.
+
+    ``resets_on`` is the first day of the next cap month as ``YYYY-MM-DD``.
+    """
     group = group_for(user)
     config = current_config()
+    month = cap_ledger.month_start()
+    resets_on = (month + timedelta(days=31)).replace(day=1).isoformat()
     if config is None:
-        return {"group": group, "cap_usd": 0.0, "used_usd": 0.0, "remaining_usd": 0.0, "pays_with_tokens": False}
+        return {"group": group, "cap_usd": 0.0, "used_usd": 0.0, "remaining_usd": 0.0, "pays_with_tokens": False,
+                "resets_on": resets_on}
     cap = cap_ledger.cap_micros(config.group_cap_usd(group))
-    used = cap_ledger.used_micros(user, config.app_id, cap_ledger.month_start()) if getattr(user, "pk", None) else 0
+    used = cap_ledger.used_micros(user, config.app_id, month) if getattr(user, "pk", None) else 0
     return {"group": group, "cap_usd": cap_ledger.usd_from_micros(cap), "used_usd": cap_ledger.usd_from_micros(used),
             "remaining_usd": cap_ledger.usd_from_micros(max(0, cap - used)),
-            "pays_with_tokens": group == "user" and config.sells()}
+            "pays_with_tokens": group == "user" and config.sells(), "resets_on": resets_on}
 
 
 def price_card(model):

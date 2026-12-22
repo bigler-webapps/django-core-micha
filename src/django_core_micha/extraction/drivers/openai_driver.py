@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 from ..errors import (
@@ -35,6 +36,10 @@ def extract(
         raise DocumentExtractionError(MISSING_MODEL, "AI provider model is missing.", 500)
     if request.cacheable_prefix is not None and ("prompt_cache_retention" in extra or "extra_body" in extra):
         raise DocumentExtractionError(REQUEST_FAILED, "Cache retention cannot be overridden for a prefix request.", 400)
+    # The SDK lets extra_body replace any request field, past the check of merge_passthrough.
+    extra_body = extra.get("extra_body")
+    if isinstance(extra_body, Mapping) and "store" in extra_body:
+        raise DocumentExtractionError(REQUEST_FAILED, "Provider passthrough cannot replace normalized fields: store", 400)
     if client is None:
         try:
             from openai import OpenAI
@@ -98,6 +103,7 @@ def extract(
                     },
                     "max_output_tokens": request.max_output_tokens,
                     "reasoning": {"effort": request.effort},
+                    "store": False,
                 },
                 extra,
             )

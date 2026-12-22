@@ -481,6 +481,7 @@ def test_openai_driver_maps_normalized_request_fields():
     assert call["reasoning"]["effort"] == "low"
     assert call["max_output_tokens"] == 321
     assert call["temperature"] == 0
+    assert call["store"] is False
     image = call["input"][0]["content"][1]
     assert image["type"] == "input_image"
     assert image["image_url"].startswith("data:image/png;base64,")
@@ -623,6 +624,15 @@ def test_passthrough_collision_with_normalized_field_raises_taxonomy_error(drive
     assert error.value.code == REQUEST_FAILED
     endpoint = getattr(client, "responses", None) or client.messages
     assert endpoint.calls == []
+
+
+@pytest.mark.parametrize("passthrough", [{"store": True}, {"extra_body": {"store": True}}])
+def test_openai_passthrough_cannot_switch_response_storage_on(passthrough):
+    client = _openai_client()
+    with pytest.raises(DocumentExtractionError) as error:
+        openai_driver.extract(_request(), api_key="key", model="model", client=client, **passthrough)
+    assert (error.value.code, error.value.status_code) == (REQUEST_FAILED, 400)
+    assert client.responses.calls == []
 
 
 @pytest.mark.parametrize(

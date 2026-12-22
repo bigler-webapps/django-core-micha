@@ -1,5 +1,11 @@
 # Changelog
 
+## 5.1.3 - 2026-12-22
+
+- DCM-CHAT-48 (OpenAI requests of the core are not stored). No migration.
+- Changed: every OpenAI Responses request of the assistant (chat turns, tool rounds, titles, summaries, completions) and of the document and receipt extraction is sent with `store: false`. It is not a setting; an extraction passthrough that sets `store`, directly or through `extra_body`, is refused. OpenAI's abuse-monitoring logs (up to 30 days) are not affected, and responses stored earlier stay as they are.
+- New: `usage_state` (and `usage_state` of the billing `me/` answer) carries `resets_on`, the first day of the next cap month as `YYYY-MM-DD` in the server's `TIME_ZONE`.
+
 ## 5.1.2 - 2026-12-22
 
 - DCM-BILL-38 (the shipped test helpers can be imported by an app). Test code only: no product code, no migration.

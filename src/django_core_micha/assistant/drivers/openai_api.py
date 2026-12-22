@@ -47,7 +47,7 @@ class OpenAIDriver:
                 final_usage = None
                 completed_response = False
                 try:
-                    request = {"model": model, "input": input_rows, "stream": True,
+                    request = {"model": model, "input": input_rows, "stream": True, "store": False,
                         "tools": list(specs) or None, "reasoning": {"effort": map_effort("openai_api", effort)}}
                     if response_schema is not None:
                         request["text"] = {"format": {"type": "json_schema", "name": "completion",

@@ -1,4 +1,8 @@
+from datetime import datetime, timezone as dt_timezone
+from unittest.mock import ANY
+
 import pytest
+from django.utils import timezone
 
 from django_core_micha.ai_policy import ai_guard
 from django_core_micha.ai_policy.ai_guard import AIUsageDenied, price_card, release, reserve, settle, usage_state
@@ -134,7 +138,7 @@ def test_cap_admits_up_to_the_limit_counting_open_reservations_and_release_frees
     settle("a", input_tokens=100, output_tokens=100)  # 1200 micros replace the 12000 held
     state = usage_state(user)
     assert state == {"group": "user", "cap_usd": 0.036, "used_usd": 0.0252, "remaining_usd": 0.0108,
-                     "pays_with_tokens": False}
+                     "pays_with_tokens": False, "resets_on": ANY}
     admit(user, "e", max_input_tokens=1000, max_output_tokens=0)  # 2000 micros fit the remainder
     assert denied(user, reference="f", max_input_tokens=1000, max_output_tokens=1000) == "monthly_cap_reached"
 
@@ -244,9 +248,21 @@ def test_price_card_and_usage_state(user):
     assert price_card("m-std") == PRICE
     assert price_card("other") is None
     assert usage_state(user) == {"group": "user", "cap_usd": 10.0, "used_usd": 0.0, "remaining_usd": 10.0,
-                                 "pays_with_tokens": True}
+                                 "pays_with_tokens": True, "resets_on": ANY}
     assert ai_guard.CODES == ("not_served", "model_not_released", "monthly_cap_reached", "insufficient_tokens",
                               "unpriced_route")
+
+
+@pytest.mark.parametrize("now,resets_on", [
+    (datetime(2026, 12, 15, 12, tzinfo=dt_timezone.utc), "2027-01-01"),
+    (datetime(2026, 3, 31, 23, 30, tzinfo=dt_timezone.utc), "2026-05-01"),  # already 1 April in the server's zone
+])
+def test_usage_state_resets_on_the_first_day_of_the_next_local_month(user, settings, monkeypatch, now, resets_on):
+    settings.TIME_ZONE = "Europe/Zurich"
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    assert usage_state(user)["resets_on"] == resets_on  # without a configuration
+    store_config()
+    assert usage_state(user)["resets_on"] == resets_on
 
 
 def test_privileged_and_operator_use_their_own_caps(user, django_user_model):

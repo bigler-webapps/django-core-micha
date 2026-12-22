@@ -180,6 +180,7 @@ def test_openai_stream_and_tool_round_trip_reserves_each_call(monkeypatch, user)
     assert trust==["cloud"]
     assert any(r.get("type")=="function_call_output" and r["output"]=="found:a" for r in calls[1]["input"])
     assert len(calls)==2 and any(e.get("text")=="hello" for e in events)
+    assert [call["store"] for call in calls]==[False,False]
     assert any(e.get("phase")=="end" and e["sources"][0]["reference"]=="x" for e in events)
     assert list(AIGuardReservation.objects.order_by("reference").values_list("reference","status"))==[
         ("turn-x:1","settled"),("turn-x:2","settled")]
