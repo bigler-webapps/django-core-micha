@@ -76,6 +76,7 @@ Register through `wo.py`. No version bump in this WO: dcm 4.0.0 is approved by t
 ## Gate record
 
 Gate #1 approved by the operator 2026-12-22 (BCO Expertenchat, answer "Zuerst Fixes, starten" to the question whether DCM-BILL-34 runs before dcm 4.0.0)
+2026-12-22 Operator: the joint major is published as 5.0.0, 4.x is skipped (answer "Ja, dcm 5.0.0" in the BCO Expertenchat, relayed by it, and confirmed with "Ja, dcm 5.0.0" in the Orchestrator chat; release register row DCM-BILL-35).
 
 ## Completion
 
