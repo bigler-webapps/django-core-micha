@@ -101,6 +101,10 @@ Gate #1 approved by the operator 2026-12-22 (BCO Expertenchat: "Freigeben, start
 - Review: round 1 native last resort (no configured route usable); round 2 closed on the configured Claude routes. The only reported blocker (missing test file) is wrong: both files are tracked and unchanged.
 - Before a Maana promotion: confirm that `POST /v1/checkouts/expire` is live on BCO production. A 404 there counts as "nothing held" and would let a payable checkout read as ended.
 - Behaviour to know: `access.ends_at` lies in the past during the two days of grace; a second checkout restart within a few seconds answers `payments_unavailable` and can be repeated.
+- Release: 5.3.1 published on PyPI (publish run 51158097659).
+- Maana (`develop` 5aee367, pin 5.1.4 -> 5.3.1; no lock file): the replaced pending-registration sender accepts `language`; one test updated to the 5.3.0 account language. Tier 1 on the Maana diff (no major, test support only), self-checked. CI run 51159781319 on the snapshot: 2549 passed, 1 failed (that language test, then fixed and green locally with its file); frontend, image build and security green. Test-management suite 77 passed.
+- Staging 2026-12-22: `pip show` 5.3.1 in `maana_staging-backend-1`, site answers 200, two `billing_sync_purchases` runs with 0 failed, 0 refused, central reachable. No promotion.
+- For Maana's users (5.2.0, 5.3.0, 5.3.1): new look, address form and subjects of the account mails; a new account gets the language of the page, else German instead of English; invitations are German; accepting an invitation sends "password set"; plus the billing changes above. Maana sets neither `NOTIFICATION_EMAIL_ACCENT` nor `NOTIFICATION_EMAIL_LOGO_URL`, so the mails carry the core's default look.
 
 <!-- acceptance:begin -->
 Acceptance (tests, ; derived cause: none)
