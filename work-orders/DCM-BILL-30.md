@@ -29,7 +29,7 @@ WO-Format: 2
   - the app repos (each app adapts when it moves to the major);
   - bring-your-own-key (DCM-BILL-2);
   - the version bump itself.
-- Carried: e944534b (DCM-BILL-19), 43ff4085 (DCM-BILL-19)
+- Carried: e944534b (DCM-BILL-19), 43ff4085 (DCM-BILL-19), a64a4c3d (DCM-BILL-28), b39d60c6 (DCM-BILL-28), 49435b6b (DCM-BILL-28), 20120262 (DCM-BILL-28), 571754f5 (DCM-BILL-28), a3a1eb91 (DCM-BILL-28), ca28fdcc (DCM-BILL-28), 7207c9d3 (DCM-BILL-28), 511082e3 (DCM-BILL-29), 67f8b108 (DCM-BILL-29), 60f366f6 (DCM-BILL-29)
 
 ## Tier · precondition / gate
 - Tier: 3 (breaking removal of public billing behaviour, schema drops).
@@ -55,14 +55,17 @@ WO-Format: 2
 
 ## B. Implementation map
 
-- Legacy Stripe: `src/django_core_micha/billing/stripe_service.py:26`, `:165`, `:682`, `src/django_core_micha/billing/views.py:627`, `src/django_core_micha/billing/management/commands/billing_reconcile.py:17`, `src/django_core_micha/billing/management/commands/billing_sync_plans.py:4`, `src/django_core_micha/billing/config.py:10`, `:45`, `src/django_core_micha/billing/apps.py:28`
-- Schedules and termination: `src/django_core_micha/billing/contracts.py:167`, `:211`, `:587`
-- Annual and installments: `src/django_core_micha/billing/installments.py:27`, `src/django_core_micha/billing/installment_schedule.py:5`, `src/django_core_micha/billing/offer_catalogue.py:75`
-- Team package and old flow: `src/django_core_micha/billing/models.py:21`, `:40`, `src/django_core_micha/billing/fulfilment_core.py:17`, `src/django_core_micha/billing/team_billing.py:61`, `:87`, `src/django_core_micha/billing/team_terms.py:56`
-- Object subscriptions: `src/django_core_micha/billing/object_checkout.py:24`, `src/django_core_micha/billing/object_withdrawal.py:79`, `src/django_core_micha/billing/object_lifecycle.py:39`, `src/django_core_micha/billing/object_portal.py:80`
-- Free access: `src/django_core_micha/billing/operator.py:180`, `:191`, `src/django_core_micha/billing/management/commands/billing_grant_free_access.py:4`
-- Declarations, withdrawal, reminders: `src/django_core_micha/billing/declarations.py:83`, `:91`, `:233`, `:253`, `src/django_core_micha/billing/withdrawal.py:108`, `:172`, `src/django_core_micha/billing/annual_term_reminders.py:145`, `src/django_core_micha/billing/models.py:326`, `src/django_core_micha/billing/management/commands/billing_process_declarations.py:16`, `src/django_core_micha/billing/management/commands/billing_resolve_declaration.py:9`
-- Entitlement resolution touching removed kinds: `src/django_core_micha/billing/effective.py:121`
+- Lines refer to `main` at 56cdee2 (after DCM-BILL-29).
+- Legacy Stripe: `src/django_core_micha/billing/stripe_service.py`, `src/django_core_micha/billing/views.py:46` (`_plans`), `:182` (`plan_key` branch), `:230`, `:378`, `src/django_core_micha/billing/management/commands/billing_reconcile.py`, `billing_sync_plans.py`, `billing_check.py`, `src/django_core_micha/billing/config.py:10`, `:37`, `src/django_core_micha/billing/apps.py:3`, `src/django_core_micha/billing/effective.py:49`, `src/django_core_micha/billing/services.py:20`
+- Contracts, schedules and termination: `src/django_core_micha/billing/contracts.py:167`, `:211`, `:488`, `:594`, `src/django_core_micha/billing/models.py:318`-`:452`
+- Annual and installments: `src/django_core_micha/billing/installments.py`, `src/django_core_micha/billing/installment_schedule.py`, `src/django_core_micha/billing/management/commands/billing_issue_installments.py`, `src/django_core_micha/billing/models.py:527`
+- Published catalogue of the old central path: `src/django_core_micha/billing/published_catalogue.py`, `published_fulfilment.py`, `published_prices.py`, `offer_catalogue.py`, `src/django_core_micha/billing/management/commands/billing_check_catalogue.py`, `src/django_core_micha/billing/models.py:110`, `:121`, `docs/design/billing.md`
+- Team package and old flow: `src/django_core_micha/billing/models.py:21`, `:27`, `:40`, `:540`-`:587`, `src/django_core_micha/billing/fulfilment_core.py`, `src/django_core_micha/billing/team_billing.py`, `src/django_core_micha/billing/team_contracts.py`, `src/django_core_micha/billing/team_grants.py`, `src/django_core_micha/billing/team_terms.py`, `src/django_core_micha/billing/team_reversals.py`, the `TeamContext` route in `src/django_core_micha/ai_policy/ai_guard.py`, `src/django_core_micha/billing/metering.py:70`
+- Still used by the new team: `src/django_core_micha/billing/seat_invitations.py` (`payer_name`, `_notify`, `INVITED`), called from `src/django_core_micha/billing/team_service.py` and `team_views.py`
+- Object subscriptions: `src/django_core_micha/billing/object_checkout.py`, `object_withdrawal.py`, `object_lifecycle.py`, `object_portal.py`, `object_access.py`, `src/django_core_micha/billing/models.py:455`-`:526`
+- Free access: `src/django_core_micha/billing/operator.py:180`, `:191`, `src/django_core_micha/billing/models.py:57`, `src/django_core_micha/billing/management/commands/billing_grant_free_access.py`, `billing_revoke_free_access.py`; the kept operator overview and accounts: `src/django_core_micha/billing/operator.py:58`, `:136`
+- Declarations, withdrawal, reminders: `src/django_core_micha/billing/declarations.py`, `src/django_core_micha/billing/withdrawal.py`, `src/django_core_micha/billing/annual_term_reminders.py`, `src/django_core_micha/billing/views.py:325`-`:377`, `src/django_core_micha/billing/operator.py:106`, `src/django_core_micha/billing/management/commands/billing_process_declarations.py`, `billing_resolve_declaration.py`
+- Routes: `src/django_core_micha/billing/urls.py:5`, `:10`-`:12`; removed-settings check: `src/django_core_micha/ai_policy/checks.py:9`; settings read only by removed parts include `DCM_BILLING_TEAM_CONTEXT`, `DCM_BILLING_PORTAL_RETURN_URL`
 - Environment: PostgreSQL in CI; migrations drop tables (no data to keep).
 
 ---
@@ -99,5 +102,7 @@ Gate #1 approved by the operator 2026-12-21 (BCO Expertenchat, answer "Gate #1 f
 - Operator decision 2026-12-21 (billing expert chat, question round on the review route): whole-file deletions are reviewed by path list; changed code goes through size-split parts of at most about 150K characters.
 
 Release gate: dcm major 4.0.0 approved by the operator 2026-12-22 (BCO Expertenchat, answer "Ja, dcm 4.0.0 und ucm 5.0.0 freigeben"). The bump is pushed only after this WO and UCM-BILL-15 have both landed; the BCO Expertenchat gives the signal.
+
+- BCO Expertenchat 2026-12-22, no scope change: Carried line extended by the rows of DCM-BILL-28 and DCM-BILL-29 that the approved removals settle; Part B brought to `main` at 56cdee2.
 
 ## Completion
