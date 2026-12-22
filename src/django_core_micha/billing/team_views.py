@@ -47,7 +47,7 @@ def _team_body(user, team):
     is_payer = team.payer_id == user.pk
     body = {"role": "payer" if is_payer else "member", "name": team_service.team_name(team),
             "payer_name": payer_name(team.payer), "pool_balance": token_balance(team),
-            "period_end": _period_end(team),  # the pool's tokens expire then
+            "period_end": _period_end(team),  # the period's real end, without the renewal grace
             "projects": list(team.projects.order_by("pk").values_list("project_ref", flat=True))}
     if is_payer:
         body["own_name"] = team.own_name

@@ -49,7 +49,7 @@ def test_active_subscription_grants_once_per_period(central):
     sync_purchases()
     grants = TokenEntry.objects.filter(account__user=user, kind="grant").order_by("expires_at")
     assert [(grant.amount, grant.expires_at) for grant in grants] == [
-        (100, next_start), (100, next_start + timedelta(days=30))]
+        (100, next_start + timedelta(days=2)), (100, next_start + timedelta(days=32))]
     assert CentralPurchase.objects.count() == 1
 
 

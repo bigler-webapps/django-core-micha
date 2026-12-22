@@ -5,6 +5,10 @@ usage) or ``release`` (nothing did), once per reference. The checks never depend
 only the token debit imports ``django_core_micha.billing``, and a call that must pay tokens without it
 is denied.
 
+A hold that a crashed worker left open is released without a charge by the next ``reserve`` or
+``usage_state`` it would weigh on, so no scheduled job is needed. Chat turns are excepted: the assistant
+settles their holds by estimate.
+
 ``team`` is the app's project reference (a ``str``): billing decides from the user's membership and the
 team's bound projects whether the team pool pays. A call the pool cannot cover is paid from the user's own
 tokens and marked ``pool_fallback``; one call has one source.
@@ -12,13 +16,14 @@ tokens and marked ``pool_fallback``; one call has one source.
 
 import hashlib
 import json
+import logging
 from datetime import timedelta
 from decimal import Decimal
 
 from django.apps import apps
 from django.contrib.auth import get_user_model
 from django.db import transaction
-from django.db.models import Sum
+from django.db.models import Q, Sum
 from django.utils import timezone
 
 from . import cap_ledger, guard_pricing
@@ -26,8 +31,15 @@ from .app_config import AUDIO_PRICE_KEYS, current_config
 from .groups import group_for
 from .models import AIGuardReservation
 
+log = logging.getLogger(__name__)
+
 MAX_REFERENCE_LENGTH = 200
 CODES = ("not_served", "model_not_released", "monthly_cap_reached", "insufficient_tokens", "unpriced_route")
+# Text calls end within minutes; speech jobs can run for hours.
+TEXT_HOLD_LIMIT = timedelta(hours=1)
+SPEECH_HOLD_LIMIT = timedelta(hours=24)
+CHAT_TURN_PREFIX = "chat-turn:"  # ``assistant.turns`` settles these itself
+ABANDONED_REASON = "abandoned_hold"
 
 
 class AIUsageDenied(Exception):
@@ -70,15 +82,18 @@ def reserve(user, *, reference, purpose, model, max_input_tokens=None, max_outpu
     fingerprint = _fingerprint([user.pk, purpose, model, max_input_tokens, max_output_tokens,
                                 max_audio_seconds, team if isinstance(team, str) else team is not None])
     config = current_config()
+    _close_abandoned_for(user, team)  # in transactions of its own: a denial below keeps them closed
     with transaction.atomic():
         get_user_model().objects.select_for_update().get(pk=user.pk)  # serialises one user's reservations
         old = AIGuardReservation.objects.filter(reference=reference).first()
         if old:
             if old.request_fingerprint != fingerprint:
                 raise ValueError("ai_guard_reference_reused")
-            if old.status == "released":
+            if old.status != "released":
+                return old
+            if old.release_reason != ABANDONED_REASON:
                 raise ValueError("ai_guard_reference_released")
-            return old
+            old.delete()  # the retry of a crashed call is admitted anew; a denial rolls this back
         if config is None or not config.served:
             raise AIUsageDenied("not_served")
         entry = config.prices.get(model)
@@ -151,37 +166,42 @@ def settle(reference, *, input_tokens=0, output_tokens=0, cache_read_tokens=0, c
            audio_seconds=None, usage_estimated=False):
     """Charge a call that reached the provider, once; a replay returns the first settlement unchanged.
 
-    The price card pinned at reserve time applies, so a later configuration refresh never reprices it.
+    The price card pinned at reserve time applies, so a later configuration refresh never reprices it. A call
+    that finishes after its hold was closed as abandoned is not charged: only its cost is recorded, and the
+    released row is returned.
     """
     usage = {"input_tokens": input_tokens, "output_tokens": output_tokens, "cache_read_tokens": cache_read_tokens,
              "cache_write_tokens": cache_write_tokens, "audio_seconds": None if audio_seconds is None else str(audio_seconds)}
     with transaction.atomic():
-        row = AIGuardReservation.objects.select_for_update(of=("self",)).select_related("user").filter(
-            reference=reference).first()
+        row = _locked(reference)
         if row is None:
             raise ValueError("unknown_reservation")
         if row.status == "settled":
             _record_metering(row, row.usage)  # idempotent per reference; the pinned amounts stay untouched
             return row
-        if row.status == "released":
+        abandoned = row.status == "released" and row.release_reason == ABANDONED_REASON
+        if row.status == "released" and not abandoned:
             raise ValueError("reservation_released")
         try:
             usd_micros, tokens = guard_pricing.cost(row.price, input_tokens=input_tokens, output_tokens=output_tokens,
                 cache_read_tokens=cache_read_tokens, cache_write_tokens=cache_write_tokens, audio_seconds=audio_seconds)
         except guard_pricing.PricingError as exc:
             raise ValueError(str(exc)) from None
-        debited = 0
-        if row.mode == "free":
-            cap_ledger.settle(row.user, row.app, row.month, reserved=row.reserved_micros, actual=usd_micros)
-        elif row.mode == "pool":
-            debited = _debit_pool(row, tokens)
+        if abandoned:
+            log.warning("An AI call finished after its hold was closed as abandoned; it is not charged")
         else:
-            debited = _debit_own_tokens(row, tokens)
-        AIGuardReservation.objects.filter(pk=row.pk).update(status="settled", resolved_at=timezone.now(),
-            usage=usage, usage_estimated=bool(usage_estimated), tokens_due=tokens, tokens_debited=debited,
-            overrun_tokens=tokens - debited if row.mode in ("tokens", "pool") else 0,
-            settled_micros=usd_micros if row.mode == "free" else 0)
-        row.refresh_from_db()
+            debited = 0
+            if row.mode == "free":
+                cap_ledger.settle(row.user, row.app, row.month, reserved=row.reserved_micros, actual=usd_micros)
+            elif row.mode == "pool":
+                debited = _debit_pool(row, tokens)
+            else:
+                debited = _debit_own_tokens(row, tokens)
+            AIGuardReservation.objects.filter(pk=row.pk).update(status="settled", resolved_at=timezone.now(),
+                usage=usage, usage_estimated=bool(usage_estimated), tokens_due=tokens, tokens_debited=debited,
+                overrun_tokens=tokens - debited if row.mode in ("tokens", "pool") else 0,
+                settled_micros=usd_micros if row.mode == "free" else 0)
+            row.refresh_from_db()
     _record_metering(row, usage)
     return row
 
@@ -242,20 +262,53 @@ def release(reference, *, reason):
     if not reason:
         raise ValueError("reason_required")
     with transaction.atomic():
-        row = AIGuardReservation.objects.select_for_update(of=("self",)).select_related("user").filter(
-            reference=reference).first()
+        row = _locked(reference)
         if row is None:
             raise ValueError("unknown_reservation")
         if row.status == "settled":
             raise ValueError("reservation_settled")
         if row.status == "released":
             return row
-        if row.mode == "free":
-            cap_ledger.drop(row.user, row.app, row.month, reserved=row.reserved_micros)
-        AIGuardReservation.objects.filter(pk=row.pk).update(status="released", release_reason=str(reason)[:120],
-                                                            resolved_at=timezone.now())
-        row.refresh_from_db()
-        return row
+        return _free(row, reason)
+
+
+def _locked(reference):
+    return AIGuardReservation.objects.select_for_update(of=("self",)).select_related("user").filter(
+        reference=reference).first()
+
+
+def _free(row, reason):
+    """Release a locked open reservation."""
+    if row.mode == "free":
+        cap_ledger.drop(row.user, row.app, row.month, reserved=row.reserved_micros)
+    AIGuardReservation.objects.filter(pk=row.pk).update(status="released", release_reason=str(reason)[:120],
+                                                        resolved_at=timezone.now())
+    row.refresh_from_db()
+    return row
+
+
+def _close_abandoned_for(user, project_ref=None):
+    """Close the abandoned holds that weigh on a call of ``user``: their own and those on the paying team pool."""
+    scope = Q(user=user)
+    if project_ref is not None and _billing_installed():
+        from django_core_micha.billing.team_service import paying_source
+        team = paying_source(user, project_ref).team
+        if team is not None:
+            scope |= Q(mode="pool", pool_team_id=team.pk)
+    _close_abandoned(scope)
+
+
+def _close_abandoned(scope):
+    now = timezone.now()
+    stale = AIGuardReservation.objects.filter(scope, status="reserved", created_at__lt=now - TEXT_HOLD_LIMIT).exclude(
+        reference__startswith=CHAT_TURN_PREFIX)
+    for reference, price, created_at in list(stale.values_list("reference", "price", "created_at")):
+        if guard_pricing.is_audio(price) and created_at >= now - SPEECH_HOLD_LIMIT:
+            continue
+        with transaction.atomic():
+            row = _locked(reference)
+            if row is not None and row.status == "reserved":  # it may have been settled meanwhile
+                _free(row, ABANDONED_REASON)
 
 
 def usage_state(user):
@@ -271,7 +324,10 @@ def usage_state(user):
         return {"group": group, "cap_usd": 0.0, "used_usd": 0.0, "remaining_usd": 0.0, "pays_with_tokens": False,
                 "resets_on": resets_on}
     cap = cap_ledger.cap_micros(config.group_cap_usd(group))
-    used = cap_ledger.used_micros(user, config.app_id, month) if getattr(user, "pk", None) else 0
+    used = 0
+    if getattr(user, "pk", None):
+        _close_abandoned_for(user)
+        used = cap_ledger.used_micros(user, config.app_id, month)
     return {"group": group, "cap_usd": cap_ledger.usd_from_micros(cap), "used_usd": cap_ledger.usd_from_micros(used),
             "remaining_usd": cap_ledger.usd_from_micros(max(0, cap - used)),
             "pays_with_tokens": group == "user" and config.sells(), "resets_on": resets_on}

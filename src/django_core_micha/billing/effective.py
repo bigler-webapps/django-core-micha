@@ -18,6 +18,7 @@ from django.utils import timezone
 
 from .models import CentralPurchase, TrialActivation
 from .purchase_catalogue import declared_features, entry, features_of
+from .services import entitled
 
 LIMITS = ("monthly_tokens", "monthly_chf", "request_chf", "warning")
 
@@ -49,8 +50,8 @@ class EffectiveBilling:
 def _purchased_products(user, app, now):
     """Product ids of the active personal subscription, team purchase and trial, in this order."""
     from .team_service import entitling_team_purchase
-    subscription = CentralPurchase.objects.filter(user=user, app=app, kind="personal_monthly",
-        status__in=CentralPurchase.ENTITLING, period_end__gt=now).order_by("-period_end", "-pk").first()
+    subscription = CentralPurchase.objects.filter(entitled(now), user=user, app=app,
+        kind="personal_monthly").order_by("-period_end", "-pk").first()
     team = entitling_team_purchase(user, app, now)
     trial = TrialActivation.objects.filter(user=user, app=app, ends_at__gt=now).first()
     return [row.product_id for row in (subscription, team, trial) if row]

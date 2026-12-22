@@ -44,7 +44,6 @@ def test_an_unfinished_team_checkout_is_repeated_and_not_started_twice(central):
 
     status, body = _checkout(buyer)
     assert (status, body["attempt"]["reference"]) == (200, first.reference)
-    assert _checkout(buyer, locale="fr") == (409, {"detail": "already_subscribed"})
     assert CheckoutAttempt.objects.count() == 1
 
 

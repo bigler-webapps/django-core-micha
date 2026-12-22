@@ -1,5 +1,13 @@
 # Changelog
 
+## 5.3.1 - 2026-12-22
+
+- DCM-BILL-40 (grace at renewal, restart of a checkout, stuck token holds). No migration.
+- Changed: a subscription with status `active` keeps giving access for two days after its `period_end` (access state, plan, features, team, the project's token source, the operator's overview). `cancel_scheduled`, `ended`, `refunded` and trials get no grace. Dates in responses stay the real ones, so `access.ends_at` can lie in the past during the grace.
+- Changed: the monthly tokens of an `active` subscription period, personal and team, expire two days after its end.
+- Fixed: a subscription checkout in another currency, language or product ends the open one first (`POST /v1/checkouts/expire` of the central service) instead of answering `already_subscribed`. While that end is not confirmed, the answer is `payments_unavailable`; so it is for a pending purchase that no own checkout explains.
+- Fixed: a model call reservation left open by a crashed worker is released without a charge, a text call after one hour and a speech call after 24 hours. A late `settle` of such a call charges nothing and returns the released row.
+
 ## 5.3.0 - 2026-12-22
 
 - DCM-AUTH-17 (a new account gets the language of the page or the app). No migration.

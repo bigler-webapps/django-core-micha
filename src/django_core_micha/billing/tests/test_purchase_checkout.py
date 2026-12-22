@@ -34,7 +34,7 @@ def _subscribed(central, status):
     return user
 
 
-@pytest.mark.parametrize("status", ["pending", "active", "cancel_scheduled"])
+@pytest.mark.parametrize("status", ["active", "cancel_scheduled"])
 def test_second_subscription_is_refused_before_any_call(central, status):
     user = _subscribed(central, status)
     assert _checkout(user, {"product_id": "personal", "currency": "chf"}) == (409, {"detail": "already_subscribed"})
@@ -123,16 +123,12 @@ def test_a_timeout_of_the_first_call_is_repeated_with_the_same_reference(central
     assert CheckoutAttempt.objects.count() == 1
 
 
-@pytest.mark.parametrize("other,code", [
-    ({"product_id": "personal", "currency": "eur"}, "already_subscribed"),  # a pending subscription is held locally
-    ({"product_id": "personal", "currency": "chf", "locale": "fr"}, "already_subscribed"),
-    ({"product_id": "tokens-200", "currency": "chf"}, "payments_refused"),  # refused by the service
-])
-def test_another_product_currency_or_locale_is_refused_while_a_checkout_is_pending(central, other, code):
+def test_a_package_is_refused_by_the_service_while_a_subscription_checkout_is_pending(central):
     user = _abandoned(central)
-    status, body = _checkout(user, other)
-    assert (status, body) == (409, {"detail": code})
+    status, body = _checkout(user, {"product_id": "tokens-200", "currency": "chf"})
+    assert (status, body) == (409, {"detail": "payments_refused"})
     assert CheckoutAttempt.objects.filter(status="open").count() == 1
+    assert ("POST", "/v1/checkouts/expire") not in central.paths  # only a subscription restarts
 
 
 def test_after_the_session_ended_the_user_can_buy_anew(central):

@@ -92,6 +92,10 @@ class CentralPaymentClient:
     def create_checkout(self, attempt_payload):
         return self._call("POST", "/v1/checkouts", attempt_payload)
 
+    def expire_checkout(self, purchase_ref):
+        """End an unpaid checkout; ``expired``, ``complete`` (paid) or ``open`` (still payable)."""
+        return self._call("POST", "/v1/checkouts/expire", {"purchase_ref": purchase_ref}).get("status")
+
     def list_purchases(self):
         """The current state of every purchase of this app."""
         purchases = self._call("GET", "/v1/purchases/").get("purchases")

@@ -11,7 +11,7 @@ from django.utils import timezone
 
 from django_core_micha.auth.permissions import can_view_users_admin
 from .models import AICostRecord, BillingTeam, BillingTeamMember, CentralPurchase, TokenEntry, TrialActivation
-from .services import free_group_user_ids, models_q_expiry, subscription_access, team_access_ends
+from .services import entitled, free_group_user_ids, models_q_expiry, subscription_access, team_access_ends
 
 
 def _response(data, status=200):
@@ -56,13 +56,12 @@ def _access(app, now, user_ids=None):
     queries. Without ``user_ids`` only the running sources of everybody are read, no past ones.
     """
     subscriptions=CentralPurchase.objects.filter(app=app,kind="personal_monthly").order_by("pk")  # a tie of equal ends resolves the same way on every run
-    teams=BillingTeam.objects.filter(dissolved_at__isnull=True,purchase__app=app,
-        purchase__status__in=CentralPurchase.ENTITLING,purchase__period_end__gt=now)
+    teams=BillingTeam.objects.filter(entitled(now,"purchase__"),dissolved_at__isnull=True,purchase__app=app)
     members=BillingTeamMember.objects.filter(team__in=teams).order_by("pk")
     teams=teams.order_by("pk")
     trials=TrialActivation.objects.filter(app=app).order_by("pk")
     if user_ids is None:
-        subscriptions=subscriptions.filter(status__in=CentralPurchase.ENTITLING,period_end__gt=now)
+        subscriptions=subscriptions.filter(entitled(now))
         trials=trials.filter(ends_at__gt=now)
     else:
         subscriptions=subscriptions.filter(user_id__in=user_ids)

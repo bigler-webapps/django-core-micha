@@ -14,7 +14,8 @@
       "scope": "backend",
       "select": [
         "tests/test_ai_guard.py",
-        "tests/test_ai_guard_without_billing.py",
+        "tests/test_ai_policy_only_install.py",
+        "tests/test_ai_guard_abandoned_holds.py",
         "src/django_core_micha/assistant/tests/test_turn_guard_bracketing.py",
         "src/django_core_micha/assistant/tests/test_aborted_turn_cost.py"
       ]

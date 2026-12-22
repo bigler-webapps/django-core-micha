@@ -4,7 +4,7 @@ from decimal import Decimal, ROUND_HALF_UP
 import logging
 from django.conf import settings
 from django.db import transaction, IntegrityError
-from django.db.models import Sum
+from django.db.models import Q, Sum
 from django.utils import timezone
 from .models import TokenAccount, TokenEntry, TokenDebitSource, AICostRecord, CentralPurchase, TrialActivation, BillingTeam, TeamAccessEnd
 from .refunded_credits import withhold_restored
@@ -17,10 +17,28 @@ class AccessState:
     source: str|None
     ends_at: object|None
 
+# The payment provider bills a renewal about an hour after the period's end, and the central service reports the new
+# period only once that invoice is paid.
+RENEWAL_GRACE=timedelta(days=2)
+
+def access_end(status, period_end):
+    """Until when a subscription gives access, else None: only a renewing (``active``) one gets the grace."""
+    if status not in CentralPurchase.ENTITLING or not period_end: return None
+    return period_end+RENEWAL_GRACE if status=="active" else period_end
+
+def entitled(now, prefix=""):
+    """``access_end(...) > now`` as a query filter; ``prefix`` leads to the purchase over a relation."""
+    return (Q(**{f"{prefix}status":"active",f"{prefix}period_end__gt":now-RENEWAL_GRACE})
+            |Q(**{f"{prefix}status":"cancel_scheduled",f"{prefix}period_end__gt":now}))
+
 def subscription_access(row, now):
-    """``(runs_until, stopped_at)`` of one central subscription; at most one of the two is set."""
+    """``(runs_until, stopped_at)`` of one central subscription; at most one of the two is set.
+
+    Both are real dates of the purchase: in the grace ``runs_until`` is the period's end, already past.
+    """
     end=row.period_end
-    if row.status in CentralPurchase.ENTITLING and end and end>now: return end,None
+    until=access_end(row.status,end)
+    if until and until>now: return end,None
     if row.status=="pending": return None,None
     # A refund or an early end stopped access when that state arrived, not at the period end.
     stopped=row.refunded_at or (row.remote_updated_at if row.status=="ended" else None)
@@ -90,7 +108,6 @@ def token_balance(owner):
     return int(credits)
 
 def models_q_expiry(now):
-    from django.db.models import Q
     return Q(expires_at__isnull=True)|Q(expires_at__gt=now)
 
 def grant_tokens(owner,amount,*,expires_at=None,reference,purpose):

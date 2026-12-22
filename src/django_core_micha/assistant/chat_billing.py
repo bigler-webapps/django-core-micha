@@ -1,6 +1,7 @@
 """Which project's team pool may pay a chat's model calls, and whether a turn fell back to the user's own tokens."""
 import logging
 
+from django_core_micha.ai_policy.ai_guard import CHAT_TURN_PREFIX
 from django_core_micha.ai_policy.models import AIGuardReservation
 
 from .drivers.base import DriverError
@@ -29,4 +30,4 @@ def billing_project(user, chat):
 def turn_fell_back(turn_id):
     """Whether own tokens paid a request of the turn because the team pool could not cover it."""
     return AIGuardReservation.objects.filter(
-        reference__startswith=f"chat-turn:{turn_id}:", pool_fallback=True).exclude(status="released").exists()
+        reference__startswith=f"{CHAT_TURN_PREFIX}{turn_id}:", pool_fallback=True).exclude(status="released").exists()

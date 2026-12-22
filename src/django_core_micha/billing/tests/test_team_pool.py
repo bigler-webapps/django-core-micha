@@ -47,7 +47,7 @@ def test_a_team_purchase_creates_the_team_and_grants_the_pool_once_per_period(ce
     sync_purchases()
     grants = TokenEntry.objects.filter(account__team=team, kind="grant").order_by("expires_at")
     assert [(grant.amount, grant.expires_at) for grant in grants] == [
-        (1000, next_start), (1000, next_start + timedelta(days=30))]
+        (1000, next_start + timedelta(days=2)), (1000, next_start + timedelta(days=32))]
     assert BillingTeam.objects.count() == 1
 
 
@@ -80,7 +80,7 @@ def test_the_end_of_the_purchase_empties_the_pool_and_dissolves_the_team(central
 def test_the_expiry_run_removes_what_is_left_of_the_pool_after_the_period(central, monkeypatch):
     team = paid_team(central, person("payer"))
     debit_tokens(team, 100, purpose="use", reference="d-1")
-    travel(monkeypatch, timedelta(days=31))
+    travel(monkeypatch, timedelta(days=32))
     call_command("billing_expire_tokens")
     assert (token_balance(team), _removed(team)) == (0, [-900])
     assert not TokenEntry.objects.filter(account__team=team, remaining__gt=0).exists()
@@ -159,6 +159,6 @@ def test_payer_and_accepted_members_hold_the_features_while_the_purchase_runs(ce
     remove_member(team, payer, member.pk)
     assert _features(member) == set()
 
-    travel(monkeypatch, timedelta(days=31))
+    travel(monkeypatch, timedelta(days=32))
     assert _features(payer) == set()
     assert access_state(payer).status == "read_only"

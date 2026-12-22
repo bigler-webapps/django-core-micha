@@ -19,7 +19,7 @@ from . import seat_invitations
 from .effective import billing_group
 from .models import BillingTeam, BillingTeamInvitation, BillingTeamMember, BillingTeamProject, CentralPurchase
 from .purchase_catalogue import entry
-from .services import record_team_access_end, subscription_access, token_balance
+from .services import access_end, record_team_access_end, subscription_access, token_balance
 
 log = logging.getLogger(__name__)
 
@@ -76,13 +76,13 @@ def refuses_team_checkout(user):
 
 
 def entitling_team_purchase(user, app, now):
-    """The running, unexpired purchase behind the user's team, which gives payer and members their access."""
+    """The purchase behind the user's team while it gives payer and members their access."""
     team = team_of(user)
     purchase = team.purchase if team else None
-    if (purchase and purchase.app == app and purchase.status in CentralPurchase.ENTITLING
-            and purchase.period_end and purchase.period_end > now):
-        return purchase
-    return None
+    if not purchase or purchase.app != app:
+        return None
+    until = access_end(purchase.status, purchase.period_end)
+    return purchase if until and until > now else None
 
 
 def paying_source(user, project_ref):

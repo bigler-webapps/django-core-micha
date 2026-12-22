@@ -15,7 +15,7 @@ from .central_payments import CentralPaymentClient, CentralRefused, CentralUnava
 from .models import BillingTeam, CentralPurchase, TokenAccount, TokenEntry
 from .purchase_catalogue import declared_features, features_setting_problem
 from .refunded_credits import remove_credits, remove_refunded
-from .services import credit_purchase, grant_tokens
+from .services import access_end, credit_purchase, grant_tokens
 
 log = logging.getLogger(__name__)
 
@@ -122,14 +122,37 @@ def _end_team(row, app):
     team_service.dissolve(team)
 
 
+def _period_reference(row):
+    return f"purchase:{row.purchase_id}:{int(row.period_start.timestamp())}"
+
+
+def _period_expiry(row):
+    """A period's tokens live as long as its access; a subscription that is over keeps them to the period's end."""
+    return access_end(row.status, row.period_end) or row.period_end
+
+
 def _grant_period(owner, row):
-    """Grant the tokens of a subscription period once; they expire with the period."""
+    """Grant the tokens of a subscription period once."""
     if row.period_start == row.granted_period_start:
         return
-    grant_tokens(owner, row.tokens_per_period, expires_at=row.period_end,
-                 reference=f"purchase:{row.purchase_id}:{int(row.period_start.timestamp())}",
+    grant_tokens(owner, row.tokens_per_period, expires_at=_period_expiry(row), reference=_period_reference(row),
                  purpose=f"plan:{row.product_id}")
     row.granted_period_start = row.period_start
+
+
+def _holds_period_grant(row):
+    """Whether the current subscription period of ``row`` has been granted."""
+    return bool(row.kind in SUBSCRIPTION_KINDS and row.period_start and row.period_end
+                and row.period_start == row.granted_period_start)
+
+
+def _align_expiry(row):
+    """Move the expiry of the current period's grant with the state: a cancellation or an end takes the grace away."""
+    if not _holds_period_grant(row):
+        return
+    owner = {"account__team__purchase": row} if row.kind == "team_monthly" else {"account__user_id": row.user_id}
+    TokenEntry.objects.filter(kind="grant", reference=_period_reference(row), **owner).update(
+        expires_at=_period_expiry(row))
 
 
 def _apply_team(row, app):
@@ -187,6 +210,7 @@ def apply_purchase(user, app, data):
                 remove_refunded(account, app)
         else:
             _grant(user, row)
+        _align_expiry(row)
         row.save(update_fields=("granted_period_start",))
         return row
 
@@ -220,6 +244,27 @@ def _needs_nothing(row, data, teams, live_payers):
     return not _period_grant_due(row)
 
 
+def _misaligned(rows):
+    """The keys of the rows whose current period grant has tokens left and not the expiry their state gives.
+
+    One query for any number of rows. A refunded row is left out: nothing is applied to it any more.
+    """
+    due = {}  # (kind, grant reference, holder of the account) -> row
+    for row in rows:
+        if _holds_period_grant(row) and not row.refunded_at:
+            holder = row.pk if row.kind == "team_monthly" else row.user_id
+            due[row.kind, _period_reference(row), holder] = row
+    grants = TokenEntry.objects.filter(kind="grant", remaining__gt=0, reference__in=[key[1] for key in due])
+    found = set()
+    for reference, user_id, team_purchase_id, expires_at in grants.values_list(
+            "reference", "account__user_id", "account__team__purchase_id", "expires_at"):
+        for key in (("personal_monthly", reference, user_id), ("team_monthly", reference, team_purchase_id)):
+            row = due.get(key)
+            if row is not None and expires_at != _period_expiry(row):
+                found.add(row.pk)
+    return found
+
+
 def _split_unchanged(items, app):
     """The items to apply and those that would change nothing, with the same queries for any number of them."""
     rows = {row.purchase_id: row for row in
@@ -233,9 +278,11 @@ def _split_unchanged(items, app):
         teams[purchase_id] = dissolved_at is not None
         if dissolved_at is None:
             live_payers.add(payer_id)
+    misaligned = _misaligned(rows.values())
     changed, unchanged = [], []
     for data in items:
-        same = _needs_nothing(rows.get(data["purchase_id"]), data, teams, live_payers)
+        row = rows.get(data["purchase_id"])
+        same = _needs_nothing(row, data, teams, live_payers) and row.pk not in misaligned
         (unchanged if same else changed).append(data)
     return changed, unchanged
 

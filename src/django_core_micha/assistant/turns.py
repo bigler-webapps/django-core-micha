@@ -17,6 +17,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from django_core_micha.ai_policy import app_config
+from django_core_micha.ai_policy.ai_guard import CHAT_TURN_PREFIX
 
 from . import model_choice
 from .access import can_view_chat
@@ -58,7 +59,7 @@ def _settle_abandoned_requests(turn_ids):
     from .drivers.base import DEFAULT_MAX_OUTPUT_TOKENS
     from .usage_estimate import estimated_usage
     for turn_id in turn_ids:
-        for row in AIGuardReservation.objects.filter(reference__startswith=f"chat-turn:{turn_id}:", status="reserved"):
+        for row in AIGuardReservation.objects.filter(reference__startswith=f"{ai_guard.CHAT_TURN_PREFIX}{turn_id}:", status="reserved"):
             try:
                 usage = estimated_usage(row.model, input_tokens=0, max_output_tokens=DEFAULT_MAX_OUTPUT_TOKENS)
                 ai_guard.settle(row.reference, usage_estimated=True, **usage)
@@ -551,7 +552,7 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
             "effort": turn.effort, "cancel_event": cancel_event,
             "session_id": current.session_reference if session_file else None,
             "max_tool_calls": get_limit("max_tool_calls"),
-            "billing_reference": f"chat-turn:{turn.pk}", "billing_purpose": "chat",
+            "billing_reference": f"{CHAT_TURN_PREFIX}{turn.pk}", "billing_purpose": "chat",
             "billing_requests": billing}
         if turn.driver == "claude_cli":
             kwargs["validity_references"] = tool_validity_references

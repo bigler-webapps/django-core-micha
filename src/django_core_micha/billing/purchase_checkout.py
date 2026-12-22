@@ -5,6 +5,7 @@ from datetime import timedelta
 
 from django.conf import settings
 from django.core.exceptions import PermissionDenied
+from django.db.models import Q
 from django.utils import timezone, translation
 from django.utils.dateparse import parse_datetime
 
@@ -97,6 +98,73 @@ def _open_attempt(user, app, product_id, currency, locale):
     return None
 
 
+def _may_be_of_kind(app, product_id, kind):
+    """Whether a product is of ``kind``; one that neither the catalogue nor a purchase knows counts as such."""
+    product = entry(product_id)
+    if product is not None:
+        return product["kind"] == kind
+    stored = CentralPurchase.objects.filter(app=app, product_id=product_id).values_list("kind", flat=True).first()
+    return stored in (None, kind)
+
+
+def _other_checkouts(user, app, kind, keep, lapsed_too):
+    """The user's attempts of a subscription kind, besides ``keep``, whose checkout may still be payable.
+
+    ``lapsed_too`` adds those that lapsed here within a day: the central service may still hold one of them.
+    """
+    since = timezone.now() - 2 * OPEN_WINDOW
+    paid = CentralPurchase.objects.filter(Q(period_start__isnull=False) | Q(refunded_at__isnull=False),
+        user=user, app=app)
+    attempts = CheckoutAttempt.objects.filter(Q(created_at__gt=since) | Q(expires_at__gt=timezone.now()),
+        user=user, app=app, status="open", stripe_price_id="").order_by("-created_at")
+    return [attempt for attempt in attempts
+            if (keep is None or attempt.pk != keep.pk) and _may_be_of_kind(app, attempt.plan_key, kind)
+            and (lapsed_too or attempt_status(attempt) == "open")
+            # a checkout that was paid stays "open" here after its subscription is over
+            and not paid.filter(product_id=attempt.plan_key, created_at__gte=attempt.created_at).exists()]
+
+
+def _turns_out_paid(client, attempt):
+    """End one checkout centrally; True when it was paid. Raises while its end is not confirmed."""
+    try:
+        status = client.expire_checkout(attempt.reference)
+    except CentralRefused as exc:
+        if exc.status == 404:  # the central service holds nothing under this reference
+            return False
+        raise PurchaseCheckoutError("payments_unavailable", 502) from None
+    except CentralUnavailable:
+        raise PurchaseCheckoutError("payments_unavailable", 502) from None
+    if status not in ("expired", "complete"):
+        raise PurchaseCheckoutError("payments_unavailable", 502)
+    return status == "complete"
+
+
+def _end_other_checkouts(user, app, kind, keep):
+    """Before a subscription checkout: no other one of its kind may stay payable.
+
+    Decided from the central answers and the state after a fresh sync. An attempt is marked ``expired`` only when
+    both confirm its end; until then a repeat of this request ends it again. True when such a sync ran.
+    """
+    from .purchase_sync import sync_for_repeat
+    purchases = CentralPurchase.objects.filter(user=user, app=app, kind=kind)
+    # With ``keep`` a stored pending purchase is that checkout's own; without it, it is one still to be ended.
+    unexplained = keep is None and purchases.filter(status="pending").exists()
+    others = _other_checkouts(user, app, kind, keep, lapsed_too=unexplained)
+    if not others and not unexplained:
+        return False
+    client = CentralPaymentClient(app)
+    paid = any([_turns_out_paid(client, attempt) for attempt in others])  # a list: every one of them is ended
+    synced = sync_for_repeat(app, user)
+    if paid or purchases.filter(status__in=RUNNING).exists():
+        raise PurchaseCheckoutError("already_subscribed", 409)
+    if not synced or (keep is None and purchases.filter(status="pending").exists()):
+        raise PurchaseCheckoutError("payments_unavailable", 502)
+    for attempt in others:
+        attempt.status = "expired"
+        attempt.save(update_fields=("status", "updated_at"))
+    return True
+
+
 def _send(user, app, attempt, product_id, currency, locale):
     """Send the attempt's request; the same reference again returns the same checkout session."""
     try:
@@ -159,6 +227,9 @@ def start_checkout(user, product_id, currency, locale=None):
     # A checkout that was started and not finished is repeated with its own reference: the central service holds
     # the purchase as pending until its session ends and refuses a second reference meanwhile.
     open_attempt = _open_attempt(user, app, product_id, currency, locale)
+    synced = False
+    if subscription:  # one in another currency, language or product is ended before this one goes on
+        synced = _end_other_checkouts(user, app, product["kind"], keep=open_attempt)
     if open_attempt is not None:
         try:
             return _store(open_attempt, _send(user, app, open_attempt, product_id, currency, locale))
@@ -167,16 +238,16 @@ def start_checkout(user, product_id, currency, locale=None):
                 raise _refused(open_attempt, exc, "expired") from None
             # The session is over: buy anew after a fresh state.
             from .purchase_sync import sync_for_repeat
-            if sync_for_repeat(app, user):
+            if synced or sync_for_repeat(app, user):  # a second sync right away would be over the limit
                 if subscription and purchases.filter(status__in=RUNNING).exists():
                     raise PurchaseCheckoutError("already_subscribed", 409) from None  # paid: the attempt reads so
+                if subscription and purchases.filter(status="pending").exists():  # its end is not confirmed
+                    raise PurchaseCheckoutError("payments_unavailable", 502) from None
                 _refused(open_attempt, exc, "expired")
             elif subscription:
                 # The stored state may be old (a just-paid session): no new checkout, the attempt stays open.
                 raise PurchaseCheckoutError("payments_unavailable", 502) from None
             # A package is bought anew either way; without a sync the old attempt stays open, so polling it syncs.
-    if subscription and purchases.filter(status="pending").exists():
-        raise PurchaseCheckoutError("already_subscribed", 409)
     reference = new_attempt_reference(locale)
     attempt = CheckoutAttempt.objects.create(reference=reference, user=user, app=app, plan_key=product_id,
         context="app", idempotency_key=_key(currency, reference), stripe_price_id="")

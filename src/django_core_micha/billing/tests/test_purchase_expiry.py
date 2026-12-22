@@ -34,7 +34,7 @@ def _remaining(user):
 
 @pytest.mark.parametrize("days,balance,expired,left", [
     (8, 300, 1, {"trial": 0, "subscription": 100, "package": 200}),
-    (31, 200, 2, {"trial": 0, "subscription": 0, "package": 200}),
+    (33, 200, 2, {"trial": 0, "subscription": 0, "package": 200}),  # two days after the period's end
 ])
 def test_subscription_and_trial_tokens_are_gone_after_their_end(buyer, monkeypatch, days, balance, expired, left):
     assert token_balance(buyer) == 350

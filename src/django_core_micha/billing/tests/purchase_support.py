@@ -43,6 +43,9 @@ class FakePayments:
     same body answers the same session, another body under it is 409 ``idempotency_key_reused``, a second
     subscription of a kind is 409 ``already_subscribed``, any other checkout of the account while one is pending is 409
     ``payments_refused``, a session that ended is refused 409 ``payments_refused``, and ``expires_at`` is null.
+
+    ``POST /v1/checkouts/expire`` ends an unpaid session (``expired``), answers ``complete`` for a paid one and 404
+    for a reference it does not hold.
     """
 
     def __init__(self):
@@ -88,6 +91,15 @@ class FakePayments:
         return 200, {"provider_ref": "provider-" + reference, "url": "https://pay.example.test/session",
                      "expires_at": None}
 
+    def _expire(self, reference):
+        if reference not in self.checkouts:
+            return 404, {"code": "not_found"}
+        if any(item.get("id") == "pur-" + reference and item["status"] not in ("pending", "ended")
+               for item in self.purchases):
+            return 200, {"status": "complete"}
+        self.end_session(reference)
+        return 200, {"status": "expired"}
+
     def __call__(self, method, path, body, headers, timeout):
         self.calls.append((method, path, dict(body) if body is not None else None, dict(headers)))
         if self.down:
@@ -98,6 +110,8 @@ class FakePayments:
             return 200, {"purchases": [dict(item) if isinstance(item, dict) else item for item in self.purchases]}
         if (method, path) == ("POST", "/v1/checkouts"):
             return self._checkout(body)
+        if (method, path) == ("POST", "/v1/checkouts/expire"):
+            return self._expire(body["purchase_ref"])
         return 404, {"code": "not_found"}
 
     @property

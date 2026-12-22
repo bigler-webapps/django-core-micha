@@ -104,7 +104,7 @@ def test_guard_runs_before_the_method_check_and_page_is_bounded():
 def test_overview_ignores_ended_subscriptions_and_other_app_ledger_rows():
     now=timezone.now(); start=now.replace(day=1,hour=0,minute=0,second=0,microsecond=0)
     admin=user("ov-op@example.test",is_staff=True,is_superuser=True); person=user("ov-person@example.test")
-    sub(person,end=now-timedelta(days=1))
+    sub(person,end=now-timedelta(days=3))  # past the renewal grace
     account=TokenAccount.objects.create(user=person)
     TokenEntry.objects.create(account=account,kind="debit",amount=-5,app=APP,reference="d1",created_at=now)
     TokenEntry.objects.create(account=account,kind="debit",amount=-99,app="other-app",reference="d2",created_at=now)
@@ -116,7 +116,7 @@ def test_overview_ignores_ended_subscriptions_and_other_app_ledger_rows():
 
 def test_account_list_rows_match_access_state_for_every_kind_of_person():
     now=timezone.now(); admin=user("kinds-op@example.test",is_staff=True,is_superuser=True)
-    expired=user("kinds-expired@example.test",first_name="Ex",last_name="Pired"); sub(expired,end=now-timedelta(days=2))
+    expired=user("kinds-expired@example.test",first_name="Ex",last_name="Pired"); sub(expired,end=now-timedelta(days=3))
     member=user("kinds-member@example.test"); stored_team(admin,member,app=APP)
     lapsed=user("kinds-lapsed@example.test"); trial(lapsed,end=now-timedelta(hours=1))
     trying=user("kinds-trial@example.test"); trial(trying)
