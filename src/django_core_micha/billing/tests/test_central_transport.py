@@ -12,17 +12,23 @@ def server():
     servers = []
     def start(status=200, location=None):
         class Handler(BaseHTTPRequestHandler):
-            def do_POST(self):
+            def answer(self, body):
                 self.server.requests.append((self.path, self.headers.get("Authorization")))
+                self.server.client_names.append(self.headers.get("User-Agent"))
                 self.send_response(status)
                 if location:
                     self.send_header("Location", location)
                 self.end_headers()
-                self.wfile.write(json.dumps({}).encode())
+                self.wfile.write(json.dumps(body).encode())
+            def do_POST(self):
+                self.answer({})
+            def do_GET(self):
+                self.answer({"purchases": []})
             def log_message(self, *args):
                 pass
         instance = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         instance.requests = []
+        instance.client_names = []
         Thread(target=instance.serve_forever, daemon=True).start()
         servers.append(instance)
         return instance, f"http://localhost:{instance.server_port}"
@@ -64,3 +70,17 @@ def test_loopback_and_redirect_never_leaks_token(settings, monkeypatch, server):
     settings.BCO_PAYMENTS_URL = target_url
     assert CentralPaymentClient("sample").create_checkout({}) == {}
     assert target.requests == [("/v1/checkouts", "Bearer synthetic")]
+
+
+def test_requests_name_their_client_on_the_wire(settings, monkeypatch, server):
+    from django_core_micha.billing import central_payments
+    target, target_url = server()
+    settings.BCO_PAYMENTS_URL = target_url
+    settings.BCO_PAYMENTS_ENVIRONMENT = "local"
+    settings.DCM_AI_POLICY_ENROLLMENT_CREDENTIAL = "synthetic"
+    monkeypatch.setattr(central_payments, "_transport", _http_transport)
+    client = CentralPaymentClient("sample")
+    client.create_checkout({})
+    client.list_purchases()
+    assert target.requests == [("/v1/checkouts", "Bearer synthetic"), ("/v1/purchases/", "Bearer synthetic")]
+    assert target.client_names == ["django-core-micha/billing"] * 2

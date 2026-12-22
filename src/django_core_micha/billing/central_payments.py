@@ -70,7 +70,9 @@ class CentralPaymentClient:
         _, token, environment = central_payment_settings()
         if not self.app or not token or environment not in ("production", "staging", "local", "test"):
             raise CentralUnavailable("payments configuration unavailable")
+        # The zone in front of BCO refuses Python's default client name.
         headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json",
+                   "User-Agent": "django-core-micha/billing",
                    "X-BCO-App": self.app, "X-BCO-Environment": environment}
         try:
             status, result = _transport(method, path, body, headers, self.timeout)
