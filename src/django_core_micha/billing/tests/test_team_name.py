@@ -66,6 +66,17 @@ def test_an_unusable_name_is_refused_and_keeps_the_current_one(team):
     assert _overview(team.payer)["team"]["own_name"] == "n" * 80
 
 
+@pytest.mark.parametrize("hidden", [
+    "\u202e", "\u202d", "\u2066",  # bidirectional override and isolate
+    "\u200b", "\u200d", "\u200f", "\ufeff",  # zero width
+    "\u2028", "\u2029",  # line and paragraph separator
+    "\u034f", "\u115f", "\u1160", "\u17b4", "\u17b5", "\u2800", "\u3164", "\uffa0",  # blank
+])
+def test_a_name_with_invisible_or_reordering_characters_is_refused(team, hidden):
+    assert _rename(team.payer, {"name": f"Cr{hidden}ew"}) == (400, {"detail": "invalid_name"})
+    assert _overview(team.payer)["team"]["own_name"] is None
+
+
 def test_a_new_team_after_a_dissolved_one_starts_without_an_own_name(central, team):
     _rename(team.payer, {"name": "Crew"})
     central.purchases = [dict(central.purchases[0], status="ended")]

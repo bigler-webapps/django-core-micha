@@ -178,6 +178,18 @@ def test_only_the_addressee_answers_an_invitation_and_only_members_leave(team):
     assert team_of(invitee) is None
 
 
+def test_accepting_leaves_invitations_to_unverified_and_other_peoples_addresses_open(team):
+    store_config(catalogue=[*CATALOGUE, dict(TEAM, max_members=20)])
+    member = verify(person("member"), "unproven@example.test", verified=False)
+    other = person("other")
+    invite(team, team.payer, "unproven@example.test")
+    invite(team, team.payer, other.email)
+    join(team, member)
+    assert team_of(member) == team
+    assert set(team.invitations.filter(status="pending").values_list("email", flat=True)) == {
+        "unproven@example.test", other.email}
+
+
 def test_a_person_in_a_team_keeps_the_pending_invitation(central, team):
     member = person("member")
     other = paid_team(central, person("other"), "team-2")

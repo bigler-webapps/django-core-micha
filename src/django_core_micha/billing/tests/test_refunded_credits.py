@@ -2,11 +2,11 @@
 from datetime import timedelta
 
 import pytest
-from django.db.models import Sum
+from django.db.models import F, Sum
 
 from django_core_micha.billing.metering import reserve_ai_cost
 from django_core_micha.billing.metering_settlement import reverse_ai_settlement, settle_ai_reservation
-from django_core_micha.billing.models import BillingTeam, TokenEntry
+from django_core_micha.billing.models import BillingTeam, TokenDebitSource, TokenEntry
 from django_core_micha.billing.purchase_sync import sync_purchases
 from django_core_micha.billing.services import debit_tokens, reverse_debit, token_balance
 from django_core_micha.billing.tests.purchase_support import (
@@ -98,6 +98,64 @@ def test_a_refund_removes_what_an_earlier_ai_settlement_reversal_restored(centra
     central.purchases = [dict(central.purchases[0], status="refunded")]
     sync_purchases()
     assert token_balance(user) == 0 == _ledger_sum(user=user)
+
+
+@pytest.mark.parametrize("spent_before_the_refund", [0, 6])
+def test_a_credit_of_a_refunded_and_a_kept_source_gives_the_kept_tokens_back_again(
+        central, settings, spent_before_the_refund):
+    settings.DCM_BILLING_FEATURES = []  # feature authorization is not the subject here
+    settings.AI_MODEL_PRICES_USD_PER_MILLION = {"cost": {"input": "10000", "output": "0", "currency": "CHF"}}
+    user = make_user()
+    refunded = purchase(user, "refunded", kind="token_package", tokens=3)
+    kept = purchase(user, "kept", kind="token_package", tokens=4)
+    central.purchases = [refunded, kept]
+    sync_purchases()
+    reserve_ai_cost(user, reference="call", purpose="use", model="cost", max_input_tokens=5, max_output_tokens=1)
+    settle_ai_reservation(user, "call", input_tokens=5, output_tokens=0)  # 3 of one package, 2 of the other
+    reverse_ai_settlement(user, "call", reason="fault")  # one credit of 5 for both
+    if spent_before_the_refund:  # the 2 the kept package still has, and 4 of that credit
+        debit_tokens(user, spent_before_the_refund, purpose="use", reference="d-1")
+
+    central.purchases = [dict(refunded, status="refunded"), kept]
+    sync_purchases()
+    if spent_before_the_refund:
+        assert token_balance(user) == 0
+    else:
+        assert token_balance(user) == 4
+        debit_tokens(user, 4, purpose="use", reference="d-1")  # the whole kept rest
+    reverse_debit(user, reference="d-1", reason="fault")
+    assert token_balance(user) == 4 == _ledger_sum(user=user)
+
+    debit_tokens(user, 4, purpose="use", reference="d-2")  # and once more
+    reverse_debit(user, reference="d-2", reason="fault")
+    assert token_balance(user) == 4 == _ledger_sum(user=user)
+
+
+def test_the_older_of_two_debits_of_a_restored_credit_takes_the_kept_tokens(central, settings):
+    settings.DCM_BILLING_FEATURES = []  # feature authorization is not the subject here
+    settings.AI_MODEL_PRICES_USD_PER_MILLION = {"cost": {"input": "10000", "output": "0", "currency": "CHF"}}
+    user = make_user()
+    refunded = purchase(user, "refunded", kind="token_package", tokens=3)
+    kept = purchase(user, "kept", kind="token_package", tokens=4)
+    central.purchases = [refunded, kept]
+    sync_purchases()
+    reserve_ai_cost(user, reference="call", purpose="use", model="cost", max_input_tokens=5, max_output_tokens=1)
+    settle_ai_reservation(user, "call", input_tokens=5, output_tokens=0)  # 3 of one package, 2 of the other
+    reverse_ai_settlement(user, "call", reason="fault")  # one credit of 5: 3 refunded tokens, 2 kept ones
+    debit_tokens(user, 2, purpose="use", reference="rest")  # the older remainder of the kept package
+    older = debit_tokens(user, 2, purpose="use", reference="older")  # both from the restored credit
+    debit_tokens(user, 3, purpose="use", reference="newer")
+    # Rewrite the older debit's rows, so the database's own row order is not the age order.
+    TokenEntry.objects.filter(pk=older.pk).update(amount=F("amount"))
+    TokenDebitSource.objects.filter(debit=older).update(amount=F("amount"))
+
+    central.purchases = [dict(refunded, status="refunded"), kept]
+    sync_purchases()
+    assert token_balance(user) == 0
+    reverse_debit(user, reference="older", reason="fault")
+    assert token_balance(user) == 2 == _ledger_sum(user=user)
+    reverse_debit(user, reference="newer", reason="fault")
+    assert token_balance(user) == 2 == _ledger_sum(user=user)
 
 
 def test_a_reversal_after_the_team_dissolved_leaves_the_pool_unspendable(central):

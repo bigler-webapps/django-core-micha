@@ -22,14 +22,28 @@ def _take(row, tokens, prefix, purpose, app):
         defaults={"amount": -removed, "purpose": purpose, "app": app})
 
 
-def remove_credits(account, credits, prefix, purpose, app, limits=None):
-    """Empty the given credit entries of one account; ``limits`` caps the tokens taken from each entry."""
+def remove_credits(account, credits, prefix, purpose, app):
+    """Empty the given credit entries of one account."""
     for row in credits.select_for_update().filter(account=account, remaining__gt=0):
-        _take(row, row.remaining if limits is None else limits[row.pk], prefix, purpose, app)
+        _take(row, row.remaining, prefix, purpose, app)
 
 
-def refunded_tokens(account, purchase_ids):
-    """``{entry pk: tokens}`` of the account's credits that came from these purchases, restored ones included."""
+def remove_refunded(account, app):
+    """Take out of a user's credits the refunded tokens no debit holds; the others stay spendable."""
+    tokens = refunded_tokens(account)
+    debited = {}
+    for source_id, amount in TokenDebitSource.objects.filter(source_id__in=list(tokens)).values_list(
+            "source_id", "amount"):
+        debited[source_id] = debited.get(source_id, 0) + amount
+    for row in TokenEntry.objects.select_for_update().filter(account=account, pk__in=list(tokens), remaining__gt=0):
+        others_left = max(0, row.amount - tokens[row.pk] - debited.get(row.pk, 0))
+        _take(row, row.remaining - others_left, "refund", "refunded purchase", app)
+
+
+def refunded_tokens(account):
+    """``{entry pk: tokens}``: how many tokens of each credit of a user came from a refunded purchase."""
+    refunds = CentralPurchase.objects.filter(user_id=account.user_id, refunded_at__isnull=False)
+    purchase_ids = list(refunds.values_list("purchase_id", flat=True))
     if not purchase_ids:
         return {}
     bought = Q()
@@ -47,16 +61,28 @@ def refunded_tokens(account, purchase_ids):
 
 
 def _restored(account, sources):
-    """``{entry pk: tokens}`` that reversals of debits from ``sources`` gave back out of them."""
+    """``{entry pk: tokens}`` that reversals of debits gave back out of the refunded tokens of ``sources``.
+
+    ``sources`` maps a credit to its refunded tokens. A credit restored by an AI settlement reversal can hold others
+    too: debits take those first, oldest debit first. The refunded tokens so stay in the remainder, where a refund
+    removes them, and a debit holds only what exceeds the others, whenever the refund arrived.
+    """
     debits = TokenDebitSource.objects.filter(source_id__in=list(sources)).values("debit_id")
-    taken = {}  # debit pk -> (debit reference, [(source pk, tokens taken)])
+    taken = {}  # debit pk -> (debit reference, [(source pk, tokens taken)]), oldest debit first
     for debit_id, reference, source_id, amount in TokenDebitSource.objects.filter(
-            debit_id__in=debits, debit__account=account).values_list(
+            debit_id__in=debits, debit__account=account).order_by("debit_id").values_list(
             "debit_id", "debit__reference", "source_id", "amount"):
         taken.setdefault(debit_id, (reference, []))[1].append((source_id, amount))
+    others = {pk: amount - sources[pk] for pk, amount in
+              TokenEntry.objects.filter(pk__in=list(sources)).values_list("pk", "amount")}
     by_reference, by_debit = {}, {}
     for debit_id, (reference, parts) in taken.items():
-        shares = [(source_id, min(amount, sources.get(source_id, 0))) for source_id, amount in parts]
+        shares = []
+        for source_id, amount in parts:
+            unaffected = min(amount, others.get(source_id, amount))  # all of it for a source without refunded tokens
+            if source_id in others:
+                others[source_id] -= unaffected
+            shares.append((source_id, amount - unaffected))
         by_debit[debit_id] = (sum(share for _, share in shares), sum(amount for _, amount in parts))
         # the references ``services.reverse_debit`` writes
         if len(parts) == 1:
@@ -85,8 +111,7 @@ def withhold_restored(account, rows, app):
                 _take(row, row.remaining, "refund" if refunded else "ended",
                       "refunded purchase" if refunded else "ended team", app)
     else:
-        refunds = CentralPurchase.objects.filter(user_id=account.user_id, refunded_at__isnull=False)
-        tokens = refunded_tokens(account, list(refunds.values_list("purchase_id", flat=True)))
+        tokens = refunded_tokens(account)
         for row in rows:
             _take(row, tokens.get(row.pk, 0), "refund", "refunded purchase", app)
     now = timezone.now()

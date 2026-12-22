@@ -30,6 +30,11 @@ PENDING = BillingTeamInvitation.PENDING
 _MAX_EMAIL = BillingTeamInvitation._meta.get_field("email").max_length
 _MAX_PROJECT_REF = BillingTeamProject._meta.get_field("project_ref").max_length
 _MAX_NAME = BillingTeam._meta.get_field("own_name").max_length
+# Unicode categories: control, format (bidirectional overrides, zero-width characters), line and paragraph
+# separators, and lone surrogates, which cannot be stored at all.
+_UNUSABLE_IN_NAME = ("Cc", "Cf", "Zl", "Zp", "Cs")
+# Characters outside these categories that show nothing, so a name of them would look empty.
+_BLANK_IN_NAME = frozenset("\u034f\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0")
 
 
 class TeamError(Exception):
@@ -177,8 +182,8 @@ def _own_name(value):
         name = value.strip()
         if not name:
             return None
-        # Control characters and lone surrogates; the latter cannot be stored at all.
-        if len(name) <= _MAX_NAME and not any(unicodedata.category(char) in ("Cc", "Cs") for char in name):
+        if len(name) <= _MAX_NAME and not any(
+                char in _BLANK_IN_NAME or unicodedata.category(char) in _UNUSABLE_IN_NAME for char in name):
             return name
     raise TeamError("invalid_name", 400)
 

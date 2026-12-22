@@ -34,11 +34,16 @@
 - DCM-BILL-33 (corrections to the purchase and team code, part of the joint major; no version bump here):
   - After a refund no token of the purchase is spendable, also none a reversed debit or a reversed AI settlement gave back before or after it; portions `reverse_debit` cannot make spendable (refunded, expired, pool of a dissolved team) get an `expiry` ledger row.
   - A purchase item without a valid `updated_at` is invalid. A sync run writes nothing for unchanged purchases, and its queries do not grow with them.
-  - `checkout/` and `checkout/attempts/<reference>/` share one full sync per app in 10 seconds; inside that window the repeat of an ended subscription checkout can answer `409 payments_refused` until a later try.
+  - The full syncs that `checkout/` and `checkout/attempts/<reference>/` trigger are limited (see DCM-BILL-34).
   - Accepting a team invitation closes the person's other pending invitations of that team; received invitations in `GET team/` carry `period_end`.
   - `access.ends_at` names the end of team access for former members and payers, kept in the new model `TeamAccessEnd` (migration `dcm_billing.0031`).
   - App API, additive only: `purchases[]` rows carry `currency`, `amount_minor` (both null when BCO sends none) and `refunded_at`; `me/` adds `price_card_audio`; `team` of `GET team/` carries `period_end` and, for the payer, `own_name`.
   - New: `POST team/name/` lets the payer name the team; every `name` and `team_name` of the team API shows that name, else the product name. Migration `dcm_billing.0032` adds the nullable price and name columns.
+- DCM-BILL-34 (corrections before the joint major; no version bump here, no migration):
+  - A credit restored by an AI settlement reversal that holds refunded and kept tokens can be spent and reversed again without losing kept tokens.
+  - The repeat of an ended checkout no longer waits for the sync limit of the attempt polls: it syncs under its own limit (once per user and five times per app in 10 seconds; while the cache fails, each process counts for itself). A subscription found paid answers `409 already_subscribed`.
+  - A subscription repeat starts no new checkout when the state could not be refreshed (list unavailable or refused, an item of the user not applied, limit reached): `502 payments_unavailable`, the attempt stays `open`. A token package repeat then keeps the old attempt `open`, so polling it still syncs.
+  - `POST team/name/` refuses format characters (bidirectional overrides, zero-width characters), line or paragraph separators and other blank characters with `400 invalid_name`.
 
 ## 3.87.0
 

@@ -3,6 +3,7 @@ import logging
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.core.cache.backends.locmem import LocMemCache
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import Q
@@ -13,7 +14,7 @@ from . import team_service
 from .central_payments import CentralPaymentClient, CentralRefused, CentralUnavailable
 from .models import BillingTeam, CentralPurchase, TokenAccount, TokenEntry
 from .purchase_catalogue import declared_features, features_setting_problem
-from .refunded_credits import refunded_tokens, remove_credits
+from .refunded_credits import remove_credits, remove_refunded
 from .services import credit_purchase, grant_tokens
 
 log = logging.getLogger(__name__)
@@ -27,6 +28,8 @@ _PRICE_FIELDS = ("currency", "amount_minor")  # informational; an unusable value
 _STATE_FIELDS = ("product_id", "kind", "status", "period_start", "period_end", "tokens_per_period",
                  "remote_updated_at", *_PRICE_FIELDS)
 _REQUEST_SYNC_SECONDS = 10
+_REPEAT_SYNCS = 5  # repeats per app in that time, so the repeats of many users stay bounded
+_OUTAGE_SLOTS = LocMemCache("dcm-billing-repeat-sync", {})  # per process, for repeats while the shared cache fails
 
 
 class InvalidPurchase(ValueError):
@@ -106,16 +109,6 @@ def _users_for(account_refs):
     return {str(user.pk): user for user in model.objects.filter(pk__in=keys)}
 
 
-def _remove_refunded(user, purchase_id, app):
-    """Take the remaining tokens of one refunded purchase, restored ones included, out of the user's account."""
-    account = TokenAccount.objects.select_for_update().filter(user=user).first()
-    if account is None:
-        return
-    tokens = refunded_tokens(account, [purchase_id])
-    remove_credits(account, TokenEntry.objects.filter(pk__in=list(tokens)), "refund", "refunded purchase", app,
-                   limits=tokens)
-
-
 def _end_team(row, app):
     """Empty the pool of an ended or refunded team purchase and dissolve its team."""
     team = BillingTeam.objects.select_for_update().filter(purchase=row).first()
@@ -189,7 +182,9 @@ def apply_purchase(user, app, data):
         if row.kind == "team_monthly":
             _apply_team(row, app)
         elif row.status == "refunded":
-            _remove_refunded(user, row.purchase_id, app)
+            account = TokenAccount.objects.select_for_update().filter(user=user).first()
+            if account:  # the remaining tokens of the refunded purchase, restored ones included
+                remove_refunded(account, app)
         else:
             _grant(user, row)
         row.save(update_fields=("granted_period_start",))
@@ -245,7 +240,7 @@ def _split_unchanged(items, app):
     return changed, unchanged
 
 
-def _apply_all(items, app, counts):
+def _apply_all(items, app, counts, not_applied):
     if not items:
         return
     users = _users_for(data["account_ref"] for data in items)
@@ -259,12 +254,13 @@ def _apply_all(items, app, counts):
         except Exception as exc:
             log.error("Purchase state could not be applied (%s)", type(exc).__name__)
             counts["failed"] += 1
+            not_applied.add(data["account_ref"])
         else:
             counts["applied"] += 1
 
 
 def request_sync_due(app):
-    """Whether a request may run the full sync now: once per app in 10 seconds, shared by all requests.
+    """Whether an attempt poll may run the full sync now: once per app in 10 seconds, shared by all polls.
 
     A cache failure means no (fail closed); the scheduled run still applies every state.
     """
@@ -275,11 +271,44 @@ def request_sync_due(app):
         return False
 
 
-def sync_purchases(client=None):
+def _claim(key):
+    """Take one repeat slot for 10 seconds; a failing cache is replaced by this process's own count."""
+    from django.core.cache import cache
+    try:
+        if cache.add(key, 1, timeout=_REQUEST_SYNC_SECONDS):
+            return True
+        if cache.get(key) is not None:  # a cache that hides its errors refuses the add and holds nothing
+            return False
+    except Exception:
+        pass
+    return _OUTAGE_SLOTS.add(key, 1, timeout=_REQUEST_SYNC_SECONDS)
+
+
+def repeat_sync_due(app, user_id):
+    """Whether the repeat of an ended checkout may run the full sync now: once per user and 5 times per app in
+    10 seconds, apart from the polls' slot, so polling never keeps a repeat waiting.
+    """
+    prefix = f"dcm-billing-repeat-sync:{app}"
+    # The user's slot first: a retry loop must not use up the app's slots.
+    return _claim(f"{prefix}:user:{user_id}") and any(_claim(f"{prefix}:{n}") for n in range(_REPEAT_SYNCS))
+
+
+def sync_for_repeat(app, user):
+    """Run the full sync for a repeated checkout; True only when the user's stored state is current now."""
+    if not repeat_sync_due(app, user.pk):
+        return False
+    not_applied = set()
+    counts = sync_purchases(not_applied=not_applied)
+    return not (counts["unavailable"] or counts["refused"] or str(user.pk) in not_applied)
+
+
+def sync_purchases(client=None, not_applied=None):
     """Fetch the whole purchase list once and apply each state; one bad item never stops the others.
 
-    An item that would change nothing counts as applied and is not written again.
+    An item that would change nothing counts as applied and is not written again. ``not_applied``, a set, receives
+    the account references of the items that failed or had an invalid shape.
     """
+    not_applied = set() if not_applied is None else not_applied
     app = getattr(settings, "DCM_BILLING_APP", "")
     counts = {"applied": 0, "ignored": 0, "invalid": 0, "failed": 0, "refused": 0, "unavailable": False}
     try:
@@ -297,15 +326,17 @@ def sync_purchases(client=None):
         if data is None:
             log.error("Purchase item with an invalid shape ignored")
             counts["invalid"] += 1
+            if isinstance(item, dict) and isinstance(item.get("account_ref"), str):
+                not_applied.add(item["account_ref"])
         elif data["kind"] not in KINDS:
             counts["ignored"] += 1
         else:
             parsed.append(data)
     changed, unchanged = _split_unchanged(parsed, app)
-    _apply_all(changed, app, counts)
+    _apply_all(changed, app, counts, not_applied)
     if counts["applied"] and unchanged:  # an applied change can free another purchase, e.g. a waiting team
         changed, unchanged = _split_unchanged(unchanged, app)
-        _apply_all(changed, app, counts)
+        _apply_all(changed, app, counts, not_applied)
     counts["applied"] += len(unchanged)
     return counts
 
