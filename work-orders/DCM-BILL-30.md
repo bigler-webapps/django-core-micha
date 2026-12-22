@@ -98,4 +98,6 @@ Gate #1 approved by the operator 2026-12-21 (BCO Expertenchat, answer "Gate #1 f
 
 - Operator decision 2026-12-21 (billing expert chat, question round on the review route): whole-file deletions are reviewed by path list; changed code goes through size-split parts of at most about 150K characters.
 
+Release gate: dcm major 4.0.0 approved by the operator 2026-12-22 (BCO Expertenchat, answer "Ja, dcm 4.0.0 und ucm 5.0.0 freigeben"). The bump is pushed only after this WO and UCM-BILL-15 have both landed; the BCO Expertenchat gives the signal.
+
 ## Completion
