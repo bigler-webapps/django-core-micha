@@ -18,15 +18,16 @@ WO-Format: 2
 ## Scope + non-goals
 - In scope: the social adapter, the reasons in the return address, confirming the registration, the flag about the password, setting a first password, tests, `docs/design/registration-extension.md`, `CHANGELOG.md`, version bump.
 - Decided by the operator: opening an account with a provider is wanted where registration is open. Google and Microsoft were asked for; Microsoft is left out because it does not confirm addresses.
-- Explicit non-goals / do-not-touch: registration with access code, QR code, registration link or allowed address, which stay with the mail; signing in and connecting accounts that exist, including the rule that only a confirmed address of the provider meets a confirmed address of the account (S7); the general allauth registration, which stays closed (S13); other providers; the screens (UCM-AUTH-20, UCM-AUTH-21); changing an app's registration rules.
+- Explicit non-goals / do-not-touch: registration with access code, QR code, registration link or allowed address, which stay with the mail; signing in and connecting accounts that exist, including the rule that only a confirmed address of the provider meets a confirmed address of the account (S7); the general allauth registration, which stays closed (S13); other providers; the screens (UCM-AUTH-20); changing an app's registration rules.
 - Known and accepted: a person who removes the connection to Google and later signs in with Google at the same confirmed address is connected again.
 - Carried: none
 
 ## Tier · precondition / gate
 - Tier: 3 (decides who gets an account and how somebody is signed in). Security review.
 - Effort: 6/10.
+- Set aside on 2026-12-22 together with UCM-AUTH-20, which holds its screens; it starts only on the operator's word.
 - Precondition: DCM-AUTH-17 landed.
-- Follow-up: UCM-AUTH-20 and UCM-AUTH-21 use the codes, the confirmation and the connections.
+- Follow-up: UCM-AUTH-20 uses the codes, the confirmation and the flag about the password.
 
 ## Risks
 - **Taking over an account.** No path of this order may connect a provider account to an existing account that is not connected today: an unconfirmed address, an invited account, an account created between start and confirmation, an address differing in upper and lower case.
@@ -83,5 +84,7 @@ Affected set incl. the permission and throttle tests of the account endpoints; s
 Row DCM-AUTH-18. The push to `main` publishes the next minor version (normal flow). Confirm the release on PyPI. The foreign change in `work-orders/flakes.jsonl` stays untouched.
 
 ## Gate record
+
+Set aside with UCM-AUTH-20, which holds its screens; operator 2026-12-22 (message in the Expertenchat: "Wir lassen für den Moment AUTH-20 weg"). Not approved.
 
 ## Completion
