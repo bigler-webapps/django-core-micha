@@ -4,10 +4,14 @@ from datetime import timedelta
 import pytest
 from django.utils import timezone
 
-from django_core_micha.billing.models import CentralPurchase, TokenEntry
+from django_core_micha.billing.effective import resolve_effective_billing
+from django_core_micha.billing.models import BillingTeam, CentralPurchase, TokenAccount, TokenEntry
 from django_core_micha.billing.purchase_sync import sync_purchases
 from django_core_micha.billing.services import access_state, debit_tokens, token_balance
-from django_core_micha.billing.tests.purchase_support import make_user, purchase, setup_central, travel
+from django_core_micha.billing.tests.purchase_support import (
+    APP, TEAM, TEAM_CATALOGUE, make_user, purchase, setup_central, travel,
+)
+from tests.ai_config_support import store_config
 
 pytestmark = pytest.mark.django_db
 
@@ -113,13 +117,42 @@ def test_ended_subscription_ends_access(central):
     assert access_state(user).status == "read_only"
 
 
-def test_team_purchase_is_stored_but_grants_nothing(central):
+def test_pending_team_purchase_is_stored_but_grants_nothing(central):
     user = make_user()
-    central.purchases = [purchase(user, kind="team_monthly")]
+    central.purchases = [purchase(user, kind="team_monthly", status="pending", period_start=None, period_end=None)]
     assert sync_purchases()["applied"] == 1
     assert CentralPurchase.objects.get().kind == "team_monthly"
-    assert token_balance(user) == 0
+    assert not BillingTeam.objects.exists()
+    assert not TokenEntry.objects.exists()
     assert access_state(user).status == "read_only"
+
+
+def test_a_team_purchase_without_tokens_has_a_team_and_features_but_no_grant(central):
+    store_config(catalogue=list(TEAM_CATALOGUE))
+    user = make_user()
+    central.purchases = [purchase(user, kind="team_monthly", product_id=TEAM["id"], tokens=0)]
+    assert sync_purchases()["applied"] == 1
+    assert BillingTeam.objects.get().payer == user
+    assert set(resolve_effective_billing(app=APP, user=user).features) == {"voice"}
+    assert not TokenEntry.objects.exists()
+
+
+def test_a_refunded_team_purchase_later_reported_active_creates_no_team_and_no_pool(central):
+    user = make_user()
+    item = purchase(user, kind="team_monthly", product_id=TEAM["id"], status="refunded",
+                    updated_at="2026-05-01T00:00:00Z")
+    central.purchases = [item]
+    sync_purchases()
+    central.purchases = [dict(item, status="active", updated_at="2026-05-02T00:00:00Z")]
+    sync_purchases()
+    assert not BillingTeam.objects.exists()
+    assert not TokenAccount.objects.exists()
+
+
+def test_running_team_purchase_without_its_period_is_invalid(central):
+    central.purchases = [purchase(make_user(), kind="team_monthly", period_end=None)]
+    assert sync_purchases()["invalid"] == 1
+    assert not CentralPurchase.objects.exists()
 
 
 def test_unknown_kind_and_unknown_account_are_ignored(central):

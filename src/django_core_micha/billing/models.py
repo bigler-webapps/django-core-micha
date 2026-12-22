@@ -60,9 +60,10 @@ class FreeAccess(models.Model):
 class TokenAccount(models.Model):
     user=models.ForeignKey(User,null=True,blank=True,on_delete=models.CASCADE,related_name="billing_token_accounts")
     team_package=models.ForeignKey(TeamPackage,null=True,blank=True,on_delete=models.CASCADE,related_name="billing_token_accounts")
+    team=models.ForeignKey("BillingTeam",null=True,blank=True,on_delete=models.CASCADE,related_name="billing_token_accounts")
     fractional_carry_pico=models.BigIntegerField(default=0)
     class Meta:
-        constraints=[models.CheckConstraint(condition=(Q(user__isnull=False,team_package__isnull=True)|Q(user__isnull=True,team_package__isnull=False)),name="dcm_bill_account_one_owner"),models.UniqueConstraint(fields=("user",),condition=Q(user__isnull=False),name="dcm_bill_account_user_unique"),models.UniqueConstraint(fields=("team_package",),condition=Q(team_package__isnull=False),name="dcm_bill_account_team_unique"),models.CheckConstraint(condition=Q(fractional_carry_pico__gte=0, fractional_carry_pico__lt=10**10),name="dcm_bill_carry_range")]
+        constraints=[models.CheckConstraint(condition=(Q(user__isnull=False,team_package__isnull=True,team__isnull=True)|Q(user__isnull=True,team_package__isnull=False,team__isnull=True)|Q(user__isnull=True,team_package__isnull=True,team__isnull=False)),name="dcm_bill_account_one_owner"),models.UniqueConstraint(fields=("user",),condition=Q(user__isnull=False),name="dcm_bill_account_user_unique"),models.UniqueConstraint(fields=("team_package",),condition=Q(team_package__isnull=False),name="dcm_bill_account_team_unique"),models.UniqueConstraint(fields=("team",),condition=Q(team__isnull=False),name="dcm_bill_account_pool_unique"),models.CheckConstraint(condition=Q(fractional_carry_pico__gte=0, fractional_carry_pico__lt=10**10),name="dcm_bill_carry_range")]
 class TokenEntry(models.Model):
     KINDS=[(x,x) for x in ("grant","purchase","debit","expiry","adjustment")]
     account=models.ForeignKey(TokenAccount,on_delete=models.CASCADE,related_name="entries"); kind=models.CharField(max_length=16,choices=KINDS); amount=models.BigIntegerField()
@@ -230,6 +231,8 @@ class CheckoutAttempt(models.Model):
 
 class CentralPurchase(models.Model):
     """The current state of one purchase as the central payment service reports it."""
+    ENTITLING=("active","cancel_scheduled")  # paid and running
+    UNFINISHED=("pending",)+ENTITLING  # not over yet: running, or a checkout the service still holds
     user=models.ForeignKey(User,on_delete=models.CASCADE,related_name="billing_central_purchases")
     app=models.CharField(max_length=80)
     purchase_id=models.CharField(max_length=255)
@@ -248,6 +251,50 @@ class CentralPurchase(models.Model):
     class Meta:
         constraints=[models.UniqueConstraint(fields=("app","purchase_id"),name="dcm_bill_central_purchase_uq")]
         indexes=[models.Index(fields=("user","kind","status"),name="dcm_bill_central_user_idx")]
+
+
+class BillingTeam(models.Model):
+    """The team of one ``team_monthly`` purchase; a dissolved team keeps its ledger and is never revived."""
+    payer=models.ForeignKey(User,on_delete=models.CASCADE,related_name="billing_teams_paid")
+    purchase=models.OneToOneField(CentralPurchase,on_delete=models.CASCADE,related_name="billing_team")
+    created_at=models.DateTimeField(default=timezone.now)
+    dissolved_at=models.DateTimeField(null=True,blank=True)
+
+    class Meta:
+        constraints=[models.UniqueConstraint(fields=("payer",),condition=Q(dissolved_at__isnull=True),name="dcm_bill_team_live_payer")]
+
+
+class BillingTeamMember(models.Model):
+    """An accepted member; the payer has no row. Dissolution deletes the rows, so a person has at most one."""
+    team=models.ForeignKey(BillingTeam,on_delete=models.CASCADE,related_name="members")
+    user=models.ForeignKey(User,on_delete=models.CASCADE,related_name="billing_team_memberships")
+    created_at=models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        constraints=[models.UniqueConstraint(fields=("user",),name="dcm_bill_team_member_once")]
+
+
+class BillingTeamInvitation(models.Model):
+    """An invitation to an e-mail address, stored lower-case whether or not an account has it."""
+    PENDING="pending"; ACCEPTED="accepted"; DECLINED="declined"; WITHDRAWN="withdrawn"; ENDED="ended"
+    STATUSES=[(x,x) for x in (PENDING,ACCEPTED,DECLINED,WITHDRAWN,ENDED)]
+    team=models.ForeignKey(BillingTeam,on_delete=models.CASCADE,related_name="invitations")
+    email=models.CharField(max_length=254)
+    status=models.CharField(max_length=12,choices=STATUSES,default=PENDING)
+    created_at=models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        constraints=[models.UniqueConstraint(fields=("team","email"),condition=Q(status="pending"),name="dcm_bill_team_invite_pending")]
+        indexes=[models.Index(fields=("email","status"),name="dcm_bill_team_invite_idx")]
+
+
+class BillingTeamProject(models.Model):
+    """A project bound to a team; the reference is an opaque value of the app."""
+    team=models.ForeignKey(BillingTeam,on_delete=models.CASCADE,related_name="projects")
+    project_ref=models.CharField(max_length=200)
+
+    class Meta:
+        constraints=[models.UniqueConstraint(fields=("team","project_ref"),name="dcm_bill_team_project_uq")]
 
 
 class TrialActivation(models.Model):

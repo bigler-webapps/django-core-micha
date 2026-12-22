@@ -21,13 +21,16 @@ PACKAGE = {"id": "tokens-200", "kind": "token_package", "name": "Tokens", "price
 TRIAL = {"id": "trial", "kind": "trial", "name": "Trial", "prices": {}, "tokens": 50, "duration_days": 7,
          "features": ["reports", "undeclared"]}
 CATALOGUE = [SUBSCRIPTION, PACKAGE, TRIAL]
+TEAM = {"id": "team", "kind": "team_monthly", "name": "Team plan", "prices": {"chf": 5000}, "tokens": 1000,
+        "features": ["voice", "undeclared"], "max_members": 3}
+TEAM_CATALOGUE = [*CATALOGUE, TEAM]
 
 # ``settings.ROOT_URLCONF`` of the tests that go through the URLs.
 urlpatterns = [path("api/billing/", include("django_core_micha.billing.urls"))]
 
 
 CHECKOUT_FIELDS = {"purchase_ref", "product_id", "account_ref", "currency", "locale", "return_context"}
-PRODUCT_KINDS = {SUBSCRIPTION["id"]: "personal_monthly", PACKAGE["id"]: "token_package"}
+PRODUCT_KINDS = {SUBSCRIPTION["id"]: "personal_monthly", PACKAGE["id"]: "token_package", TEAM["id"]: "team_monthly"}
 
 
 class FakePayments:
@@ -36,7 +39,7 @@ class FakePayments:
     ``POST /v1/checkouts`` behaves as the real service does (bigler-consult ``checkout_views`` and
     ``central_checkout``): exactly the six body fields, ``locale`` one of de, en, fr, the same reference with the
     same body answers the same session, another body under it is 409 ``idempotency_key_reused``, a second
-    subscription is 409 ``already_subscribed``, any other checkout of the account while one is pending is 409
+    subscription of a kind is 409 ``already_subscribed``, any other checkout of the account while one is pending is 409
     ``payments_refused``, a session that ended is refused 409 ``payments_refused``, and ``expires_at`` is null.
     """
 
@@ -68,7 +71,7 @@ class FakePayments:
                 return 404, {"code": "unknown_product"}
             live = [item for item in self.purchases if item["account_ref"] == body["account_ref"]
                     and item["status"] in ("pending", "active", "cancel_scheduled")]
-            if kind == "personal_monthly" and any(item["kind"] == kind for item in live):
+            if kind in ("personal_monthly", "team_monthly") and any(item["kind"] == kind for item in live):
                 return 409, {"code": "already_subscribed"}
             if any(item["status"] == "pending" for item in live):
                 return 409, {"code": "payments_refused"}

@@ -24,20 +24,14 @@ def test_yaml_validated_and_rejects_duplicate(tmp_path):
         cfg["plans"].append(dict(cfg["plans"][0])); file.write_text(yaml.safe_dump(cfg),encoding="utf8")
         with pytest.raises(ValueError): load_billing_config()
 
-def test_access_subscription_team_free_and_seat_limit():
-    owner=user("a@example.com"); member=user("b@example.com"); other=user("c@example.com"); now=timezone.now()
+def test_access_state_of_subscription_team_seat_and_free_access():
+    owner=user("a@example.com"); member=user("b@example.com"); now=timezone.now()
     sub=Subscription.objects.create(user=owner,plan_key="m",stripe_subscription_id="sub_1",status="active",current_period_end=now+timedelta(days=5))
     assert access_state(owner).status=="active" and access_state(owner).source=="subscription"
     pkg=TeamPackage.objects.create(owner=owner,plan_key="team",seats=1,starts_at=now-timedelta(days=1),ends_at=now+timedelta(days=3),stripe_ref="team_1")
-    response=views.team_seats
-    from django.test import RequestFactory
-    import json
-    rf=RequestFactory(); req=rf.post("/team/seats/",data=json.dumps({"user_id":member.pk}),content_type="application/json"); req.user=owner
-    assert response(req).status_code==202
+    seat=TeamSeat.objects.create(package=pkg,user=member,state=TeamSeat.PENDING,active=False)
     assert access_state(member).status=="read_only"  # an invitation grants nothing until the holder accepts
-    seat=TeamSeat.objects.get(package=pkg,user=member); seat.state=TeamSeat.ACTIVE; seat.active=True; seat.save()
-    req=rf.post("/team/seats/",data=json.dumps({"user_id":other.pk}),content_type="application/json"); req.user=owner
-    assert response(req).status_code==202  # invitations do not count against the limit; accept does
+    seat.state=TeamSeat.ACTIVE; seat.active=True; seat.save()
     assert access_state(member).source=="team"
     TeamSeat.objects.filter(package=pkg,user=member).update(active=False,removed_at=timezone.now())
     assert access_state(member).status=="read_only" and access_state(member).ends_at is not None

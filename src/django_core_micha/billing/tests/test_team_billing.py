@@ -60,12 +60,7 @@ def test_context_only_response_and_limits(purchases, settings):
                 "term_revision": 1, "ends_at": package.ends_at.isoformat(), "team_remaining_chf": "0.8",
                 "member_limit_tokens": 1, "member_remaining_chf": "0.01", "available": True, "reason": None}
     assert json.loads(me(req).content) == {"team_billing": expected}
-    from django_core_micha.billing.views import team_seats
-    assert json.loads(team_seats(req).content) == {"seats": [{"user_id": owner.pk}]}
-    settings.DCM_BILLING_TEAM_CONTEXT = lambda request: replace(ctx, authority=False)
-    assert team_seats(req).status_code == 403
     settings.DCM_BILLING_TEAM_CONTEXT = lambda request: None
-    assert team_seats(req).status_code == 403
     assert json.loads(me(req).content)["tokens"]["pool"] is None
     with pytest.raises(MeteringError, match="team_context_required"):
         reserve_ai_cost(package, **COST)

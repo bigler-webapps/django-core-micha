@@ -7,7 +7,7 @@ from django.db import transaction, IntegrityError
 from django.db.models import Sum
 from django.utils import timezone
 from .config import load_billing_config
-from .models import TokenAccount, TokenEntry, TokenDebitSource, Subscription, TeamSeat, FreeAccess, TeamPackage, AICostRecord, CentralPurchase, TrialActivation
+from .models import TokenAccount, TokenEntry, TokenDebitSource, Subscription, TeamSeat, FreeAccess, TeamPackage, AICostRecord, CentralPurchase, TrialActivation, BillingTeam
 
 log=logging.getLogger(__name__)
 class InsufficientTokens(Exception): pass
@@ -45,6 +45,9 @@ def access_state(user):
             stopped=row.refunded_at or (row.remote_updated_at if row.status=="ended" else None)
             known=[value for value in (end,stopped) if value]
             if known: ends.append(min(known))
+    from .team_service import entitling_team_purchase
+    team_purchase=entitling_team_purchase(user,app,now)  # the payer's and every member's access
+    if team_purchase: candidates.append((team_purchase.period_end,"team"))
     for trial in TrialActivation.objects.filter(user=user,app=app):
         if trial.ends_at>now: candidates.append((trial.ends_at,"trial"))
         else: ends.append(trial.ends_at)
@@ -59,8 +62,10 @@ def access_state(user):
     return AccessState("read_only",None,ended)
 
 def _account(owner, create=True):
-    from .models import TeamPackage
-    query={"team_package":owner} if isinstance(owner,TeamPackage) else {"user":owner}
+    """The account of a user, a legacy team package or a team pool."""
+    if isinstance(owner,TeamPackage): query={"team_package":owner}
+    elif isinstance(owner,BillingTeam): query={"team":owner}
+    else: query={"user":owner}
     if create: return TokenAccount.objects.get_or_create(**query)[0]
     return TokenAccount.objects.filter(**query).first()
 def token_balance(owner):

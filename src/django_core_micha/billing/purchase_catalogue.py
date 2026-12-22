@@ -3,7 +3,7 @@ from django.apps import apps
 from django.conf import settings
 from django.utils.functional import Promise
 
-KINDS = ("personal_monthly", "token_package", "trial")
+KINDS = ("personal_monthly", "team_monthly", "token_package", "trial")
 
 
 def _text(value):
@@ -12,11 +12,13 @@ def _text(value):
 
 def _valid(row):
     return (isinstance(row, dict) and _text(row.get("id")) and row.get("kind") in KINDS
-            and isinstance(row.get("prices"), dict))
+            and isinstance(row.get("prices"), dict)
+            and (row.get("kind") != "team_monthly"
+                 or type(row.get("max_members")) is int and row["max_members"] >= 1))
 
 
 def entries():
-    """The validated catalogue entries of the three kinds this package sells or grants."""
+    """The validated catalogue entries of the kinds this package sells or grants."""
     if not apps.is_installed("django_core_micha.ai_policy"):
         return []
     from django_core_micha.ai_policy import app_config

@@ -12,13 +12,14 @@ from .central_payments import CentralPaymentClient, CentralRefused, CentralUnava
 from .effective import require_purchase_permission
 from .models import CentralPurchase, CheckoutAttempt
 from .purchase_catalogue import entry
+from .team_service import refuses_team_checkout
 
 CURRENCIES = ("chf", "usd", "eur")
 LOCALES = ("de", "en", "fr")  # the central service accepts exactly these
 DEFAULT_LOCALE = "de"
-SELLABLE = ("personal_monthly", "token_package")
-RUNNING = ("active", "cancel_scheduled")
-BLOCKING = ("pending",) + RUNNING
+SUBSCRIPTIONS = ("personal_monthly", "team_monthly")  # at most one of each kind per account
+SELLABLE = (*SUBSCRIPTIONS, "token_package")
+RUNNING = CentralPurchase.ENTITLING
 PASS_THROUGH = (400, 404, 409, 422)  # business refusals of the central service shown to the user
 # The central service reports no end for a checkout session; an unpaid attempt counts as lapsed after this long
 # (a hosted payment session lives 24 hours).
@@ -147,9 +148,12 @@ def start_checkout(user, product_id, currency, locale=None):
         require_purchase_permission(app=app, user=user)
     except PermissionDenied:
         raise PurchaseCheckoutError("purchase_not_allowed", 403) from None
+    # Decided before any repeat or central call: a payer or member of a team never starts a team checkout.
+    if product["kind"] == "team_monthly" and refuses_team_checkout(user):
+        raise PurchaseCheckoutError("already_in_team", 409)
     locale = _locale_for(locale)
-    subscription = product["kind"] == "personal_monthly"
-    purchases = CentralPurchase.objects.filter(user=user, app=app, kind="personal_monthly")
+    subscription = product["kind"] in SUBSCRIPTIONS
+    purchases = CentralPurchase.objects.filter(user=user, app=app, kind=product["kind"])
     if subscription and purchases.filter(status__in=RUNNING).exists():
         raise PurchaseCheckoutError("already_subscribed", 409)  # a running subscription is never bought twice
     # A checkout that was started and not finished is repeated with its own reference: the central service holds

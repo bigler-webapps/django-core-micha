@@ -10,8 +10,15 @@ from django_core_micha.billing import central_payments, stripe_service
 from django_core_micha.billing.tests.catalogue_support import seed_published_catalogue
 
 
+SUBSCRIPTION_KINDS = ("personal_monthly", "team_monthly")
+
+
 class FakeCentral:
-    """Answers the central v1 API; ``purchases`` is the list the purchase endpoints serve."""
+    """Answers the central v1 API; ``purchases`` is the list the purchase endpoints serve.
+
+    As the real service, a checkout knows its product from the catalogue (the stored configuration state), refuses a
+    second subscription of a kind the account already has pending or running and holds a new one as pending.
+    """
 
     def __init__(self, purchases=()):
         self.calls = []
@@ -34,14 +41,31 @@ class FakeCentral:
             if (set(body) != {"purchase_ref", "product_id", "account_ref", "currency", "locale", "return_context"}
                     or body["currency"] not in ("chf", "usd", "eur") or body["locale"] not in ("de", "en", "fr")):
                 return 400, {"code": "payments_refused"}
-            reference = body["purchase_ref"]
-            if reference in self.sessions and self.sessions[reference][0] != body:
-                return 409, {"code": "idempotency_key_reused"}
-            result = {"provider_ref": "provider-" + reference, "url": "https://example.test/checkout",
-                      "expires_at": None}
-            self.sessions.setdefault(reference, (dict(body), result))
-            return 200, result
+            return self._checkout(body)
         return 404, {"code": "not_found"}
+
+    def _checkout(self, body):
+        from django_core_micha.billing.purchase_catalogue import entry
+        reference = body["purchase_ref"]
+        if reference in self.sessions:  # a repeat answers the same session, another body under it is refused
+            known, result = self.sessions[reference]
+            return (200, result) if known == body else (409, {"code": "idempotency_key_reused"})
+        product = entry(body["product_id"])
+        if product is None:
+            return 404, {"code": "unknown_product"}
+        kind = product["kind"]
+        if kind in SUBSCRIPTION_KINDS and any(
+                item["account_ref"] == body["account_ref"] and item["kind"] == kind
+                and item["status"] in ("pending", "active", "cancel_scheduled") for item in self.purchases):
+            return 409, {"code": "already_subscribed"}
+        self.purchases.append({"id": "pur-" + reference, "account_ref": body["account_ref"],
+            "product_id": body["product_id"], "kind": kind, "status": "pending", "period_start": None,
+            "period_end": None, "tokens_per_period": product.get("tokens") or 0,
+            "updated_at": datetime.now(timezone.utc).isoformat()})
+        result = {"provider_ref": "provider-" + reference, "url": "https://example.test/checkout",
+                  "expires_at": None}
+        self.sessions[reference] = (dict(body), result)
+        return 200, result
 
 
 def install(monkeypatch, settings):

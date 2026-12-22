@@ -4,6 +4,8 @@
 
 ## Team project billing
 
+This section describes the legacy team packages (`TeamPackage`, seats and the binding request/confirm flow). Teams bought on the central purchase path work differently: see "Purchased teams" below.
+
 Set `DCM_BILLING_TEAM_CONTEXT(request)` to an app callable. Resolve the authenticated project and current local membership server-side. Return `None` only for a personal context. For team work return a `billing.team_billing.TeamContext` with the app key, team UUID, authenticated member ID, active membership, package ID and local revision. Represent missing bindings with absent IDs and conflicting bindings with `ambiguous=True`. Never copy authorization, price, limits or membership from the browser. Without this integration legacy checkout remains available and creates no eligible project binding.
 
 Checkout requires verified team authority. The central beneficiary is `{"type":"team","id":"<team UUID>"}`, separate from the payer. The accepted purchase reference, environment, price and contract identify the package. The stored term revision versions paid terms independently of the local binding. Only a verified purchase funds a package. Neither a seat nor the return URL grants spending rights.
@@ -158,9 +160,9 @@ Transitions only move forward: `open` to any other status, `processing` to `paid
 
 ## Access, seats, and tokens
 
-An active, trialing, or past-due personal subscription grants access through its unexpired period, as does an `active` or `cancel_scheduled` central `personal_monthly` purchase and a running trial. A seat grants access while its package is active. Non-revoked operator-granted free access grants access without an end date. When no access remains the state is `read_only` (`ends_at` is the latest ended subscription/package/seat/free-access event, or null if the person never had access). Operator decision 2026-10-16: nothing is deleted automatically; there is no deletion date, no deletion notice and no state `none`; the app keeps export and download available. A later deletion policy is a separate decision.
+An active, trialing, or past-due personal subscription grants access through its unexpired period, as does an `active` or `cancel_scheduled` central `personal_monthly` purchase and a running trial. A running `team_monthly` purchase grants access to the team's payer and accepted members. A seat grants access while its package is active. Non-revoked operator-granted free access grants access without an end date. When no access remains the state is `read_only` (`ends_at` is the latest ended subscription/package/seat/free-access event, or null if the person never had access). Operator decision 2026-10-16: nothing is deleted automatically; there is no deletion date, no deletion notice and no state `none`; the app keeps export and download available. A later deletion policy is a separate decision.
 
-Team owners manage seats through `GET|POST|DELETE <prefix>/team/seats/`; only the package owner may use it. `POST` answers `202 {"status":"invited"}` for every address (registered, unknown, already seated; an unknown address is never an error, `400` only for a malformed body). The owner request body is `{"email": ...}` or `{"user_id": <int>}`. `DELETE` answers `200 {"status":"removed"}` uniformly, and `GET` lists active seats only. Seat holders use `GET team/invitations/` (`{"invitations": [{"id","plan_key","plan_name","ends_at","payer_name"}]}` with `Cache-Control: no-store`; a pending invitation is listed only while its package is running), `POST team/invitations/<id>/accept/` (`200 {"status":"accepted"}`; `409 team_ended`, `seat_limit` or `seat_exists`; `404` for another user's or a non-pending invitation) and `POST team/invitations/<id>/decline/` (`200 {"status":"declined"}`). An unauthenticated call to any of them answers `401 {"detail":"authentication_required"}`. Invitations are `state=pending, active=False` rows and are never billable; each package enforces its purchased seat count when an invitation is accepted. The notification mail goes to registered holders only, is sent detached from the request, and is sent at most once per package and address per 24 hours. Operator commands `billing_grant_free_access <user-id|email> --reason ...` and `billing_revoke_free_access` grant and revoke free access. `billing_expire_tokens` closes expired grants.
+The core offers no routes to manage the seats of a legacy team package; existing seat rows keep their effect, and a `state=pending, active=False` row grants nothing and is never billable. Operator commands `billing_grant_free_access <user-id|email> --reason ...` and `billing_revoke_free_access` grant and revoke free access. `billing_expire_tokens` closes expired grants.
 
 Token balances use an append-only ledger. Term grants expire at term end; a period-specific reference prevents duplicate grants across checkout, subscription events, invoice events, and reconciliation. Purchases have no expiry while the owner has access. `debit_tokens(owner, amount, *, purpose, reference)` defaults to `precedence="expiration_first"`: it locks the owner's account and eligible credits, then consumes credits by `expires_at` ascending (no expiry last), `created_at`, and `pk`. The opt-in `precedence="trial_first"` consumes only grant entries with `purpose="trial"` before every other eligible credit, then applies that same expiry, creation-time, and identity ordering within each group. Other credit kinds, including time-limited grants such as benefit-code grants, keep their existing relative order. Consumers must explicitly pass `precedence="trial_first"` on every debit path that should spend trial grants first; omission retains expiration-first behavior. Unknown precedence values raise `ValueError` before creating an account. Insufficient balances leave credits and the debit ledger unchanged; retries with the same reference and amount return the original debit, while reusing a reference with a different amount raises `ValueError`. Account locking, account isolation, and team-pool isolation apply to either order. Expired credits are not spendable even before the expiry command runs. `tokens_for(rate_name, units)` multiplies integer units by the declared rate.
 
@@ -488,19 +490,19 @@ The central BCO payment path reads the current state of each purchase. There are
 - A `personal_monthly` purchase grants its tokens once per paid period and, while active, the features listed in its catalogue entry. These tokens expire at the end of the period they were granted for.
 - A `token_package` grants its tokens once; they never expire.
 - A refund ends access and removes the remaining tokens of that purchase.
-- A `team_monthly` purchase is stored and grants nothing (DCM-BILL-29).
+- A `team_monthly` purchase creates the payer's team, also when it includes no tokens, and grants its tokens to the team pool once per paid period; see "Purchased teams".
 - Spending uses the tokens that expire first.
 
 **Trial.** Free, without payment details and without a BCO call. It can be activated once per account and app, and that record survives the trial's end. While active it gives the features listed in its entry; its tokens expire at the end of the trial.
 
-**Groups.** `privileged` and `operator` users hold every declared feature while the group holds. A plain user holds exactly the features of the active subscription and the active trial.
+**Groups.** `privileged` and `operator` users hold every declared feature while the group holds. A plain user holds exactly the features of the active subscription, the active trial and the running team purchase of their team.
 
 **App API** (all for the signed-in user; `401 {"detail":"authentication_required"}` otherwise; CSRF on every POST; `no-store`):
 
 | Endpoint | Request | Response |
 | --- | --- | --- |
 | `GET me/` | | Adds `usage_state`, `balance`, `purchases` (`id`, `kind`, `status`, `period_end`, `product_id`), `trial` (`{"state": "available" or "used"}` or `{"state": "active", "ends_at", "tokens_remaining"}`), `catalogue` (`id`, `kind`, `name`, `prices`, `tokens`, `features`, `duration_days`) and `price_card` (`{model_id: card}`). |
-| `POST checkout/` | `product_id`, `currency` (`chf`, `usd`, `eur`), optional `locale` (`de`, `en`, `fr`; default the active language, else `de`) | `{"url", "attempt"}`, the attempt with its `reference`. A checkout the user left unpaid is repeated with the same reference (same product, currency, locale); a running `personal_monthly` is never repeated. Errors: 400 `invalid_currency`, `unknown_product`, `invalid_locale`; 403 `purchase_not_allowed`; 409 `already_subscribed` (before any BCO call) or the BCO code; 502 `payments_unavailable`. |
+| `POST checkout/` | `product_id`, `currency` (`chf`, `usd`, `eur`), optional `locale` (`de`, `en`, `fr`; default the active language, else `de`) | `{"url", "attempt"}`, the attempt with its `reference`. A checkout the user left unpaid is repeated with the same reference (same product, currency, locale); a running `personal_monthly` is never repeated. Errors: 400 `invalid_currency`, `unknown_product`, `invalid_locale`; 403 `purchase_not_allowed`; 409 `already_subscribed` (before any BCO call), `already_in_team` (a team product while in a team) or the BCO code; 502 `payments_unavailable`. |
 | `GET checkout/attempts/<reference>/` | | `paid` once a purchase of the attempt's product, created after the attempt, is active; else `expired` after `expires_at` (BCO sends none: 24 hours after the start), else the stored status. At most one sync per attempt in 10 seconds. |
 | `POST trial/` | | The trial state. Errors: 403 `purchase_not_allowed`; 404 `no_trial`; 409 `trial_already_used`. |
 | `POST purchases/<id>/cancel/`, `.../resume/` | | The purchase row. Errors: 404 `purchase_not_found` (also for another user's purchase); the BCO code and status (409); 502 `payments_unavailable`. |
@@ -508,6 +510,52 @@ The central BCO payment path reads the current state of each purchase. There are
 **BCO calls.** `POST /v1/checkouts` takes `purchase_ref` (the idempotency key), `product_id`, `account_ref`, `currency`, `locale` and `return_context`, answers `provider_ref`, `url` and `expires_at` (null today), and `409 already_subscribed`; the same `purchase_ref` with the same body returns the same session until it ends, then `409 payments_refused`; a second pending purchase of the account is `409 payments_refused`. `return_context` `app` must be registered in BCO for each app and environment. `POST /v1/purchases/<id>/cancel` (cancels at the end of the period) and `/resume` (while the period runs) return the new purchase state; a refused request returns 409 with a code.
 
 The routes `contracts/...`, `withdrawal/...` and `portal/` were removed. Contracts sold through the former delivery path cannot be cancelled or withdrawn here; such a declaration is stored for operator review with `central_contract_requires_bco`.
+
+## Purchased teams (DCM-BILL-29)
+
+One person pays a `team_monthly` purchase (the payer), invites members by e-mail and binds app projects to the team. A person is in at most one live team, as its payer or as a member. The catalogue's `max_members` caps the payer, the members and the pending invitations together. The pool holds the tokens of the paid period; they expire with it. An ended or refunded purchase empties the pool and dissolves the team with its memberships, bindings and pending invitations; the ledger stays, and a dissolved team is never revived. The rules live in `billing.team_service`.
+
+A project is identified by an opaque reference of the app (not empty, up to 200 characters, no leading or trailing blanks, no `NUL` and no comma, because `team/sources/` separates references by commas; binding, unbinding and asking refuse anything else with `invalid_project`). The app attests the reference of the project it is working in; never take it unchecked from a client.
+
+### Which tokens pay
+
+The app passes the project reference to the guard: `ai_guard.reserve(user, reference=..., ..., team="<project_ref>")`. The core decides from the user's membership and the team's bindings.
+
+| Situation | Source |
+| --- | --- |
+| Member or payer in a bound project, the pool covers the call | Team pool: mode `pool`, `pool_team_id` set |
+| The same, the pool cannot cover the call | Own tokens: mode `tokens`, `pool_fallback` true |
+| Any other project, or not in the team that bound it | Own tokens: mode `tokens`, `pool_fallback` false |
+| `privileged` or `operator`, or an app that does not sell | No tokens: mode `free`, monthly cap |
+
+One call has one source and is never split. With neither enough pool nor own tokens the call is denied `insufficient_tokens`. The app reads `pool_fallback` from the returned reservation to show a notice. The only per-person limit of a member is the group cap; there are no per-member ceilings.
+
+The pool covers a call when its token maximum fits the pool balance minus the open pool reservations. A hold is only the reservation row; `release` frees it. `settle` debits the pool the reservation was made against, at most its balance, with the ledger reference `ai-guard:<reference>`, also when the member has left or the team has dissolved since; a shortfall is recorded in `overrun_tokens`. A reference reused with another project is refused `ai_guard_reference_reused`.
+
+A `TeamContext` passed as `team` keeps the legacy route; `None` is the own-tokens path.
+
+### App API
+
+All routes need a signed-in user (`401 {"detail":"authentication_required"}`), enforce CSRF on every mutation, answer `Cache-Control: no-store` and refuse with `{"detail": <code>}`.
+
+| Endpoint | Who | Request | Response |
+| --- | --- | --- | --- |
+| `GET team/` | anyone | | `{"team": null or {...}, "invitations": [...]}`, see below |
+| `POST team/invitations/` | payer | `{"email": <string>}` (required) | 202 `{"status":"invited"}`. 400 `invalid_email`; 409 `team_full`; 403 `not_team_payer` |
+| `DELETE team/invitations/<id>/` | payer | | 200 `{"status":"withdrawn"}`. 403 `not_team_payer` (also for an id that is not of the payer's team); 410 `invitation_gone` (no longer pending) |
+| `POST team/invitations/<id>/accept/` | addressee | | 200 `{"status":"accepted"}`. 403 `not_invited`; 410 `invitation_gone`; 409 `already_in_team`, `team_full` |
+| `POST team/invitations/<id>/decline/` | addressee | | 200 `{"status":"declined"}`. 403 `not_invited`; 410 `invitation_gone` |
+| `DELETE team/members/<user_id>/` | payer | | 200 `{"status":"removed"}`. 403 `not_team_payer`; 404 `unknown_member` (the payer or a non-member) |
+| `POST team/leave/` | member | | 200 `{"status":"left"}`. 403 `not_team_member` (also for the payer) |
+| `PUT team/bindings/<project_ref>/` | payer | | 200 `{"project_ref":...,"bound":true}`, idempotent. 400 `invalid_project`; 403 `not_team_payer` |
+| `DELETE team/bindings/<project_ref>/` | payer | | 200 `{"project_ref":...,"bound":false}`, also when it was not bound. Same errors |
+| `GET team/sources/?projects=<ref>,...` | anyone | at most 100 references | `{"sources": {"<ref>": {"source", "balance"}}}`. 400 `invalid_project`, `too_many_projects` |
+
+`team` in `GET team/` is, for the payer, `{"role":"payer","name","payer_name","pool_balance","max_members","members":[{"user_id","name","email"}],"invitations":[{"id","email","created_at"}],"projects":[<ref>]}` with the pending invitations of the team; for a member `{"role":"member","name","payer_name","pool_balance","projects":[<ref>]}`. A member's `email` is the address they were invited under and have verified, never the account's primary address, and null when none matches. `max_members` is null when the current catalogue no longer states it. The top-level `invitations` are the pending invitations to the caller's verified addresses: `{"id","team_name","payer_name","can_accept"}`; `can_accept` is false while the person is in a team or about to pay their own, and when the team no longer has room. `payer_name` is the payer's full name, else their e-mail, else their username.
+
+An invitation answers the same for every well-formed address, whoever holds it; only a full team of the payer differs. An address that the payer or a member has verified creates no invitation and no mail and takes no place. The person with an account under that verified address answers it in the app. The invitation mail goes only to an address an active account has verified, is sent detached from the request and at most once per team and address per 24 hours.
+
+`team/sources/` names for the signed-in user which tokens a call in each project is paid from: `team_pool` with the pool balance (member or payer, bound project, pool balance above zero), `own_account` with `null` (groups that pay no tokens), otherwise `own_tokens` with the own balance. It matches the guard when the pool is empty or large enough. With a partly used pool it shows `team_pool`, and a call larger than what is left (after open reservations) falls back at reserve and is marked `pool_fallback`.
 
 
 ## Token prices

@@ -1,7 +1,7 @@
 import pytest
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
-from django.db import connection
+from django.db import IntegrityError, connection, transaction
 from django.db.migrations.executor import MigrationExecutor
 from django.utils import timezone
 
@@ -27,12 +27,39 @@ def test_upgrade_preserves_legacy_rows():
         apps.get_model('dcm_billing', 'Purchase').objects.create(user_id=user.pk, kind='token_package', plan_key='old', stripe_object_id='old-purchase', amount_paid_cents=10, currency='chf', purchased_at=timezone.now())
         apps.get_model('dcm_billing', 'Contract').objects.create(user_id=user.pk, app='old', kind='token_package', plan_key='old', stripe_object_id='old-contract')
         MigrationExecutor(connection).migrate([('dcm_billing', '0010_ai_metering')])
-        assert TokenAccount.objects.get(pk=account.pk).fractional_carry_pico == 0
-        assert TokenEntry.objects.get(reference='old-grant').remaining == 4
-        assert TokenEntry.objects.get(reference='old-debit').amount == -1
+        upgraded = MigrationExecutor(connection).loader.project_state([('dcm_billing', '0010_ai_metering')]).apps
+        assert upgraded.get_model('dcm_billing', 'TokenAccount').objects.get(pk=account.pk).fractional_carry_pico == 0
+        assert upgraded.get_model('dcm_billing', 'TokenEntry').objects.get(reference='old-grant').remaining == 4
+        assert upgraded.get_model('dcm_billing', 'TokenEntry').objects.get(reference='old-debit').amount == -1
         assert apps.get_model('dcm_billing', 'AICostRecord').objects.filter(user_id=user.pk, provider='old').exists()
         assert apps.get_model('dcm_billing', 'Purchase').objects.filter(stripe_object_id='old-purchase').exists()
         assert apps.get_model('dcm_billing', 'Contract').objects.filter(stripe_object_id='old-contract').exists()
+    finally:
+        call_command('migrate', run_syncdb=True, verbosity=0)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_team_pool_upgrade_keeps_user_accounts_and_requires_one_owner():
+    user = get_user_model().objects.create_user(username='before-team-pool')
+    before = [('dcm_billing', '0027_purchase_state')]
+    after = [('dcm_billing', '0028_billing_team')]
+    try:
+        executor = MigrationExecutor(connection)
+        executor.migrate(before)
+        apps = executor.loader.project_state(before).apps
+        account = apps.get_model('dcm_billing', 'TokenAccount').objects.create(user_id=user.pk, fractional_carry_pico=41)
+        MigrationExecutor(connection).migrate(after)
+        upgraded = MigrationExecutor(connection).loader.project_state(after).apps
+        accounts = upgraded.get_model('dcm_billing', 'TokenAccount').objects
+        kept = accounts.get(pk=account.pk)
+        assert (kept.user_id, kept.team_package_id, kept.team_id, kept.fractional_carry_pico) == (user.pk, None, None, 41)
+        purchase = upgraded.get_model('dcm_billing', 'CentralPurchase').objects.create(
+            user_id=user.pk, app='sample', purchase_id='team-1', product_id='team', kind='team_monthly', status='active')
+        team = upgraded.get_model('dcm_billing', 'BillingTeam').objects.create(payer_id=user.pk, purchase_id=purchase.pk)
+        assert accounts.create(team_id=team.pk).user_id is None
+        for owners in ({}, {'user_id': user.pk, 'team_id': team.pk}):
+            with pytest.raises(IntegrityError), transaction.atomic():
+                accounts.create(**owners)
     finally:
         call_command('migrate', run_syncdb=True, verbosity=0)
 

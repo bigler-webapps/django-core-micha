@@ -53,7 +53,7 @@ class AIGuardReservation(models.Model):
     """One reservation per model call, keyed by its reference; settled or released exactly once."""
 
     STATUSES = (("reserved", "reserved"), ("settled", "settled"), ("released", "released"))
-    MODES = (("free", "free"), ("tokens", "tokens"), ("team", "team"))
+    MODES = (("free", "free"), ("tokens", "tokens"), ("team", "team"), ("pool", "pool"))
 
     reference = models.CharField(max_length=200, unique=True)
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
@@ -70,6 +70,10 @@ class AIGuardReservation(models.Model):
     reserved_micros = models.BigIntegerField(default=0)
     reserved_tokens = models.BigIntegerField(default=0)
     team_reservation_id = models.BigIntegerField(null=True, blank=True)
+    # The billing team whose pool pays a ``pool`` call; no foreign key, billing is an optional app.
+    pool_team_id = models.BigIntegerField(null=True, blank=True)
+    # True when the call is paid from own tokens because the team pool could not cover it.
+    pool_fallback = models.BooleanField(default=False)
     usage = models.JSONField(default=dict, blank=True)
     usage_estimated = models.BooleanField(default=False)
     settled_micros = models.BigIntegerField(default=0)
@@ -82,4 +86,5 @@ class AIGuardReservation(models.Model):
     resolved_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
-        indexes = [models.Index(fields=("user", "mode", "status"), name="dcm_ai_guard_open_idx")]
+        indexes = [models.Index(fields=("user", "mode", "status"), name="dcm_ai_guard_open_idx"),
+                   models.Index(fields=("pool_team_id", "status"), name="dcm_ai_guard_pool_idx")]

@@ -2,17 +2,25 @@
 import pytest
 
 from django_core_micha.billing.purchase_catalogue import declared_features, entries, entry, features_of
-from django_core_micha.billing.tests.purchase_support import CATALOGUE, FEATURES, SUBSCRIPTION, setup_central
+from django_core_micha.billing.tests.purchase_support import CATALOGUE, FEATURES, SUBSCRIPTION, TEAM, setup_central
 
 pytestmark = pytest.mark.django_db
 
 
 def test_entries_of_other_kinds_are_ignored(monkeypatch, settings, tmp_path):
-    others = [dict(SUBSCRIPTION, id="team", kind="team_monthly"), dict(SUBSCRIPTION, id="annual", kind="annual")]
+    others = [dict(SUBSCRIPTION, id="weekly", kind="weekly"), dict(SUBSCRIPTION, id="annual", kind="annual")]
     setup_central(monkeypatch, settings, tmp_path, catalogue=[*others, *CATALOGUE])
     assert [row["id"] for row in entries()] == ["personal", "tokens-200", "trial"]
-    assert entry("team") is None
+    assert entry("weekly") is None
     assert entry("annual") is None
+
+
+def test_a_team_entry_needs_a_whole_number_of_members(monkeypatch, settings, tmp_path):
+    invalid = [{key: value for key, value in TEAM.items() if key != "max_members"} | {"id": "no-cap"},
+               *(dict(TEAM, id=f"cap-{index}", max_members=value)
+                 for index, value in enumerate((0, -1, 2.5, "3", True, None)))]
+    setup_central(monkeypatch, settings, tmp_path, catalogue=[*invalid, TEAM, dict(TEAM, id="alone", max_members=1)])
+    assert [row["id"] for row in entries()] == ["team", "alone"]
 
 
 def test_malformed_entries_are_skipped(monkeypatch, settings, tmp_path):

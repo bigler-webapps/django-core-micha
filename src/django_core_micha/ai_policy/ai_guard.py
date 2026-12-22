@@ -4,6 +4,10 @@
 usage) or ``release`` (nothing did), once per reference. The checks never depend on the billing app:
 only the token debit imports ``django_core_micha.billing``, and a call that must pay tokens without it
 is denied.
+
+``team`` is the app's project reference (a ``str``): billing decides from the user's membership and the
+team's bound projects whether the team pool pays. A call the pool cannot cover is paid from the user's own
+tokens and marked ``pool_fallback``; one call has one source.
 """
 
 import hashlib
@@ -48,7 +52,7 @@ def reserve(user, *, reference, purpose, model, max_input_tokens=None, max_outpu
     if getattr(user, "pk", None) is None:
         raise ValueError("user_required")
     fingerprint = _fingerprint([user.pk, purpose, model, max_input_tokens, max_output_tokens,
-                                max_audio_seconds, team is not None])
+                                max_audio_seconds, team if isinstance(team, str) else team is not None])
     config = current_config()
     with transaction.atomic():
         get_user_model().objects.select_for_update().get(pk=user.pk)  # serialises one user's reservations
@@ -74,32 +78,69 @@ def reserve(user, *, reference, purpose, model, max_input_tokens=None, max_outpu
         values = {"reference": reference, "user": user, "app": config.app_id, "month": month, "group": group,
                   "purpose": purpose, "model": model, "request_fingerprint": fingerprint, "price": entry}
         if group == "user" and config.sells():
-            mode, team_reservation_id = _reserve_tokens(user, team, tokens, reference=reference, purpose=purpose,
-                model=model, audio=guard_pricing.is_audio(entry), max_input_tokens=max_input_tokens,
-                max_output_tokens=max_output_tokens, max_audio_seconds=max_audio_seconds)
-            return AIGuardReservation.objects.create(mode=mode, reserved_tokens=tokens,
-                team_reservation_id=team_reservation_id, **values)
+            if isinstance(team, str):
+                payment = _reserve_for_project(user, team, tokens)
+            else:
+                payment = _reserve_tokens(user, team, tokens, reference=reference, purpose=purpose,
+                    model=model, audio=guard_pricing.is_audio(entry), max_input_tokens=max_input_tokens,
+                    max_output_tokens=max_output_tokens, max_audio_seconds=max_audio_seconds)
+            return AIGuardReservation.objects.create(reserved_tokens=tokens, **payment, **values)
         cap = cap_ledger.cap_micros(config.group_cap_usd(group))
         if not cap_ledger.hold(user, config.app_id, month, usd_micros, cap=cap):
             raise AIUsageDenied("monthly_cap_reached")
         return AIGuardReservation.objects.create(mode="free", reserved_micros=usd_micros, **values)
 
 
-def _reserve_tokens(user, team, tokens, *, reference, purpose, model, audio, max_input_tokens,
-                    max_output_tokens, max_audio_seconds):
-    """Hold the token payment: the team pool through billing, otherwise the user's own balance."""
+def _open_tokens(**owner):
+    """The tokens held by open reservations of one payment source."""
+    return AIGuardReservation.objects.filter(status="reserved", **owner).aggregate(
+        n=Sum("reserved_tokens"))["n"] or 0
+
+
+def _require_billing():
     if not _billing_installed():
         raise AIUsageDenied("insufficient_tokens")  # a selling app without billing can debit nothing
+
+
+def _reserve_own_tokens(user, tokens):
+    """The payment fields of a call held against the user's own balance."""
+    from django_core_micha.billing.services import token_balance
+    if token_balance(user) - _open_tokens(user=user, mode="tokens") < tokens:
+        raise AIUsageDenied("insufficient_tokens")
+    return {"mode": "tokens"}
+
+
+def _reserve_for_project(user, project_ref, tokens):
+    """The payment fields of a call in a project: the team pool when it covers the call, else own tokens.
+
+    Runs under the user lock. The team lock comes second and serialises the holds against one pool; the
+    paying source is read again under it, so a dissolved team or an unbound project pays nothing from it.
+    """
+    _require_billing()
+    from django_core_micha.billing.models import BillingTeam
+    from django_core_micha.billing.services import token_balance
+    from django_core_micha.billing.team_service import paying_source
+    team = paying_source(user, project_ref).team
+    if team is not None:
+        BillingTeam.objects.select_for_update().get(pk=team.pk)
+        team = paying_source(user, project_ref).team
+    if team is None:
+        return _reserve_own_tokens(user, tokens)
+    if tokens <= token_balance(team) - _open_tokens(pool_team_id=team.pk, mode="pool"):
+        return {"mode": "pool", "pool_team_id": team.pk}
+    return {**_reserve_own_tokens(user, tokens), "pool_fallback": True}
+
+
+def _reserve_tokens(user, team, tokens, *, reference, purpose, model, audio, max_input_tokens,
+                    max_output_tokens, max_audio_seconds):
+    """Hold the token payment: a legacy team context through billing, otherwise the user's own balance."""
+    _require_billing()
+    if team is None:
+        return _reserve_own_tokens(user, tokens)
     from django_core_micha.billing import team_billing
     from django_core_micha.billing.metering import MeteringError
     from django_core_micha.billing.metering_prices import UnpricedRoute
-    from django_core_micha.billing.services import InsufficientTokens, token_balance
-    if team is None:
-        held = AIGuardReservation.objects.filter(user=user, mode="tokens", status="reserved").aggregate(
-            n=Sum("reserved_tokens"))["n"] or 0
-        if token_balance(user) - held < tokens:
-            raise AIUsageDenied("insufficient_tokens")
-        return "tokens", None
+    from django_core_micha.billing.services import InsufficientTokens
     try:
         if audio:
             held = team_billing.reserve_team_duration(user, team, reference=reference, purpose=purpose,
@@ -115,7 +156,7 @@ def _reserve_tokens(user, team, tokens, *, reference, purpose, model, audio, max
         if str(exc) in ("member_limit", "team_exhausted"):
             raise AIUsageDenied("insufficient_tokens") from None
         raise
-    return "team", held.pk
+    return {"mode": "team", "team_reservation_id": held.pk}
 
 
 def settle(reference, *, input_tokens=0, output_tokens=0, cache_read_tokens=0, cache_write_tokens=0,
@@ -146,11 +187,13 @@ def settle(reference, *, input_tokens=0, output_tokens=0, cache_read_tokens=0, c
             cap_ledger.settle(row.user, row.app, row.month, reserved=row.reserved_micros, actual=usd_micros)
         elif row.mode == "team":
             debited = _settle_team(row, usage, audio_seconds)
+        elif row.mode == "pool":
+            debited = _debit_pool(row, tokens)
         else:
             debited = _debit_own_tokens(row, tokens)
         AIGuardReservation.objects.filter(pk=row.pk).update(status="settled", resolved_at=timezone.now(),
             usage=usage, usage_estimated=bool(usage_estimated), tokens_due=tokens, tokens_debited=debited,
-            overrun_tokens=tokens - debited if row.mode == "tokens" else 0,
+            overrun_tokens=tokens - debited if row.mode in ("tokens", "pool") else 0,
             settled_micros=usd_micros if row.mode == "free" else 0)
         row.refresh_from_db()
     _record_metering(row, usage)
@@ -158,11 +201,23 @@ def settle(reference, *, input_tokens=0, output_tokens=0, cache_read_tokens=0, c
 
 
 def _debit_own_tokens(row, tokens):
+    return _debit_up_to_balance(row.user, row, tokens)
+
+
+def _debit_pool(row, tokens):
+    """Debit the pool the reservation was made against, whatever happened to the team or membership since."""
+    from django_core_micha.billing.models import BillingTeam
+    # The lock serialises the settlements of one pool with each other and with the end of the team.
+    team = BillingTeam.objects.select_for_update().filter(pk=row.pool_team_id).first()
+    return _debit_up_to_balance(team, row, tokens) if team else 0
+
+
+def _debit_up_to_balance(owner, row, tokens):
     from django_core_micha.billing.services import debit_tokens, token_balance
     # The part above the balance is not charged; settle records it as ``overrun_tokens``.
-    amount = min(tokens, token_balance(row.user))
+    amount = min(tokens, token_balance(owner))
     if amount > 0:
-        debit_tokens(row.user, amount, purpose=row.purpose[:120], reference=f"ai-guard:{row.reference}",
+        debit_tokens(owner, amount, purpose=row.purpose[:120], reference=f"ai-guard:{row.reference}",
                      _skip_hold_check=True)
     return amount
 

@@ -18,9 +18,13 @@ from django_core_micha.billing.urls import urlpatterns
 def test_billing_route_and_object_action_inventory():
     # Any new endpoint or object portal argument requires a review of plan-change behavior.
     assert {(str(p.pattern), p.callback.__name__) for p in urlpatterns} == {
-        ("me/", "me"), ("team/seats/", "team_seats"), ("cost-report/", "cost_report"),
-        ("team/invitations/", "invitations"), ("team/invitations/<int:invitation_id>/accept/", "accept"),
+        ("me/", "me"), ("cost-report/", "cost_report"),
+        ("team/", "overview"), ("team/invitations/", "invitations"),
+        ("team/invitations/<int:invitation_id>/", "invitation"),
+        ("team/invitations/<int:invitation_id>/accept/", "accept"),
         ("team/invitations/<int:invitation_id>/decline/", "decline"),
+        ("team/members/<int:user_id>/", "member"), (r"^team/bindings/(?P<project_ref>.*)/\Z", "binding"),
+        ("team/leave/", "leave"), ("team/sources/", "sources"),
         ("checkout/", "checkout"), ("checkout/attempts/<str:reference>/", "checkout_attempt"),
         ("webhook/", "webhook"), ("trial/", "trial"),
         ("purchases/<str:purchase_id>/cancel/", "purchase_cancel"),

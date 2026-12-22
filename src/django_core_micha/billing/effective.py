@@ -2,8 +2,9 @@
 
 The group comes from ``ai_policy.groups.group_for`` (superuser -> operator,
 assigned -> privileged, else user). A user's features come from the catalogue
-entries of the active central subscription and trial; privileged and operator
-users hold every declared feature without buying.
+entries of the active central subscription, the team purchase of the user's team
+and the trial; privileged and operator users hold every declared feature without
+buying.
 Usage limits are enforced centrally by the USD cap in ``ai_policy``, so every
 ``LIMITS`` field is None here. No request data is trusted here.
 """
@@ -21,7 +22,8 @@ from .purchase_catalogue import declared_features, entry, features_of
 LIMITS = ("monthly_tokens", "monthly_chf", "request_chf", "warning")
 
 
-def _group(user):
+def billing_group(user):
+    """The user's group: operator, privileged or user; the first two pay no tokens."""
     if apps.is_installed("django_core_micha.ai_policy"):
         from django_core_micha.ai_policy.groups import group_for
         return group_for(user)
@@ -58,11 +60,13 @@ def _underlying_plan(user, now):
 
 
 def _purchased_products(user, app, now):
-    """Product ids of the active central subscription and the active trial, in this order."""
+    """Product ids of the active personal subscription, team purchase and trial, in this order."""
+    from .team_service import entitling_team_purchase
     subscription = CentralPurchase.objects.filter(user=user, app=app, kind="personal_monthly",
-        status__in=("active", "cancel_scheduled"), period_end__gt=now).order_by("-period_end", "-pk").first()
+        status__in=CentralPurchase.ENTITLING, period_end__gt=now).order_by("-period_end", "-pk").first()
+    team = entitling_team_purchase(user, app, now)
     trial = TrialActivation.objects.filter(user=user, app=app, ends_at__gt=now).first()
-    return [row.product_id for row in (subscription, trial) if row]
+    return [row.product_id for row in (subscription, team, trial) if row]
 
 
 def resolve_effective_billing(*, app, user, paid_plan=None, now=None):
@@ -70,7 +74,7 @@ def resolve_effective_billing(*, app, user, paid_plan=None, now=None):
     if not app or app != getattr(settings, "DCM_BILLING_APP", None) or not getattr(user, "is_authenticated", False) or user.pk is None:
         return None
     now = now or timezone.now()
-    group = _group(user)
+    group = billing_group(user)
     products = _purchased_products(user, app, now)
     if group in ("privileged", "operator"):
         features = {item["key"] for item in declared_features()}
