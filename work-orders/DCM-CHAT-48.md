@@ -76,4 +76,6 @@ Register through `wo.py`. The version bump to 5.1.3 lands with this WO and the p
 
 ## Gate record
 
+Gate #1 approved by the operator 2026-12-22 (BCO Expertenchat, answer "Freigeben, starten" to the version with both outcomes, 88724db; includes the publication of 5.1.3)
+
 ## Completion
