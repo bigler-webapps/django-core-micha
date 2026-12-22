@@ -20,6 +20,7 @@ class _TodoCandidate:
     notifiable_content_type: ContentType | None
     notifiable_object_id: str | None
     due_at: Any
+    level: str | None = None
 
 
 def _apply_lead_override(config, override):
@@ -110,6 +111,7 @@ def _materialized_candidates(user, now) -> list[_TodoCandidate]:
             notifiable_content_type=content_type,
             notifiable_object_id=str(seed.notifiable.pk) if seed.notifiable is not None else None,
             due_at=resolve_due_date(effective_engine_config["due"], due_base_resolver, TODO_TIMEZONE),
+            level=seed.level,
         ))
     return candidates
 
@@ -200,6 +202,7 @@ def derive_todos_for_user(user, now=None) -> list[NotificationRecipient]:
     for candidate in candidates:
         notification = existing_notifications[candidate.dedup_key]
         notification._todo_due_at = candidate.due_at
+        notification._todo_level = candidate.level
         recipient = existing_recipients[(notification.pk, candidate.recipient_id)]
         recipient.notification = notification
         emitted[notification.pk] = recipient

@@ -297,6 +297,8 @@ class NotificationDelivery(models.Model):
     retries = models.PositiveSmallIntegerField(default=0)
     claim_token = models.UUIDField(null=True, blank=True)
     digest_threshold = models.CharField(max_length=8, null=True, blank=True)
+    # Category whose choice decides about a message waiting for the daily mail.
+    level = models.CharField(max_length=32, null=True, blank=True)
     sent_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 

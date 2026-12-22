@@ -1,3 +1,4 @@
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -285,7 +286,10 @@ def test_selected_incomplete_variant_never_uses_default(failure):
     assert presentation is None
     from django_core_micha.notifications.email_layout import render_email
     text, html = render_email("Title", "Complete legacy body", "", "en", presentation)
-    for part in (text, html):
+    # The hidden preview line is cut out of the HTML and checked on its own.
+    hidden = re.search(r'<div style="display:none;[^"]*">(.*?)</div>', html)
+    assert hidden.group(1) == "Complete legacy body"
+    for part in (text, html[:hidden.start()] + html[hidden.end():]):
         assert part.count("Complete legacy body") == 1
         assert "Default" not in part
 

@@ -2,6 +2,7 @@
 import json
 import logging
 import smtplib
+from dataclasses import replace
 from enum import Enum
 
 from django.conf import settings
@@ -114,13 +115,18 @@ def _full_url(url):
     return f"{getattr(settings, 'PUBLIC_ORIGIN', '').rstrip('/')}{url}"
 
 
-def _send_email(*, title, body, url, users, bypass_preference_check=False, presentation=None):
+def _send_email(
+    *, title, body, url, users, bypass_preference_check=False, presentation=None, parts=None, intro=None,
+):
     """Email recipients who explicitly opted in; isolate each recipient.
 
     ``bypass_preference_check`` is for callers (the notification router) that have
     already resolved channel eligibility themselves — it skips the redundant
     opt-in re-check here, which would otherwise silently drop a recipient the
     router deliberately forced past their opt-out for a critical notification.
+
+    ``parts`` adds the optional parts of the layout. ``intro`` replaces ``body`` as the
+    leading text of the mail ("" shows none).
     """
     recipients = list(users or [])
     outcomes = {user.id: EmailOutcome.NOT_ATTEMPTED for user in recipients}
@@ -139,6 +145,7 @@ def _send_email(*, title, body, url, users, bypass_preference_check=False, prese
 
     from .email_layout import _safe_url, render_email
     from .dispatch import _recipient_language
+    from .mail_parts import list_subject
 
     # Historical plain-text format for a valid destination; an unusable one is omitted.
     full_url = _full_url(url)
@@ -149,9 +156,16 @@ def _send_email(*, title, body, url, users, bypass_preference_check=False, prese
             continue
         try:
             language = _recipient_language(user, app_profile_fallback=True)
-            text_body, html_body = render_email(title, body, url, language, presentation, legacy_text)
+            subject, mail_parts = title, parts
+            if parts is not None and parts.items and not parts.heading:
+                # An immediate message with a list: the app's title heads the mail.
+                subject = list_subject([item.name for item in parts.items], language)
+                mail_parts = replace(parts, heading=title)
+            text_body, html_body = render_email(
+                subject, body if intro is None else intro, url, language, presentation, legacy_text, mail_parts,
+            )
             message = EmailMultiAlternatives(
-                subject=title,
+                subject=subject,
                 body=text_body,
                 from_email=settings.DEFAULT_FROM_EMAIL,
                 to=[user.email],
@@ -217,16 +231,19 @@ def _send_push(*, title, body, url, users, bypass_preference_check=False, extras
 
     ``bypass_preference_check`` is for callers (the notification router) that have
     already resolved channel eligibility themselves — see ``_send_email``.
+
+    Returns one ``EmailOutcome`` per user id: accepted if any device took the message.
     """
+    recipients = list(users or [])
+    outcomes = {user.id: EmailOutcome.NOT_ATTEMPTED for user in recipients}
     vapid_private = getattr(settings, "VAPID_PRIVATE_KEY", "")
     vapid_email = getattr(settings, "VAPID_CLAIM_EMAIL", "")
     if not vapid_private:
-        return
+        return outcomes
     if webpush is None:
         logger.warning("pywebpush is not installed; browser-push delivery skipped")
-        return
+        return outcomes
 
-    recipients = list(users or [])
     try:
         if bypass_preference_check:
             subscriptions = PushSubscription.objects.filter(
@@ -241,14 +258,21 @@ def _send_push(*, title, body, url, users, bypass_preference_check=False, extras
             subscriptions = PushSubscription.objects.filter(user_id__in=opted_in_ids)
     except Exception as exc:
         logger.warning("Could not resolve browser-push subscriptions: %s", exc)
-        return
+        return outcomes
 
     try:
         payload = _push_payload(title=title, body=body, url=url, extras=extras)
     except ValueError:
         # An unsendably large title/URL must not abort the caller's remaining recipients and channels.
         logger.warning("Browser-push notification skipped: title and URL exceed the payload budget")
-        return
+        return outcomes
+
+    def record(user_id, outcome):
+        # One accepting device is enough; an unclear attempt outranks a clear failure.
+        rank = [EmailOutcome.NOT_ATTEMPTED, EmailOutcome.FAILED, EmailOutcome.UNCERTAIN, EmailOutcome.ACCEPTED]
+        if rank.index(outcome) > rank.index(outcomes.get(user_id, EmailOutcome.NOT_ATTEMPTED)):
+            outcomes[user_id] = outcome
+
     for subscription in subscriptions:
         try:
             webpush(
@@ -260,6 +284,7 @@ def _send_push(*, title, body, url, users, bypass_preference_check=False, extras
                 vapid_private_key=vapid_private,
                 vapid_claims={"sub": f"mailto:{vapid_email}"},
             )
+            record(subscription.user_id, EmailOutcome.ACCEPTED)
         except WebPushException as exc:
             response = getattr(exc, "response", None)
             if response is not None and getattr(response, "status_code", None) == 410:
@@ -268,6 +293,9 @@ def _send_push(*, title, body, url, users, bypass_preference_check=False, extras
                 except Exception as delete_exc:
                     logger.warning("Could not delete expired push subscription: %s", delete_exc)
             else:
+                record(subscription.user_id, EmailOutcome.FAILED)
                 logger.warning("Browser-push notification failed for user %s: %s", subscription.user_id, exc)
         except Exception as exc:
+            record(subscription.user_id, EmailOutcome.UNCERTAIN)
             logger.warning("Browser-push notification failed for user %s: %s", subscription.user_id, exc)
+    return outcomes

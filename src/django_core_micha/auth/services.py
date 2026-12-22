@@ -9,7 +9,8 @@ from django_core_micha.auth.access import can_user_authenticate
 from django_core_micha.auth.recovery import RecoveryRequest, _compute_token_hmac
 from django_core_micha.auth.security import set_security_level
 from django_core_micha.emails import email_texts
-from django.core.mail import send_mail
+from django_core_micha.emails.account_mail_html import render_account_mail_html
+from django.core.mail import EmailMultiAlternatives
 
 logger = logging.getLogger(__name__)
 
@@ -24,7 +25,14 @@ def send_recovery_link_to_user(rr: RecoveryRequest, recovery_url: str):
         logger.info(f"[LOCAL] Recovery-Mail to {user.email}: {recovery_url}")
         return
 
-    send_mail(subject, message, getattr(settings, "DEFAULT_FROM_EMAIL", None), [user.email], fail_silently=True)
+    mail = EmailMultiAlternatives(
+        subject=subject, body=message,
+        from_email=getattr(settings, "DEFAULT_FROM_EMAIL", None), to=[user.email],
+    )
+    html = render_account_mail_html("recovery", url=recovery_url, user=user)
+    if html:
+        mail.attach_alternative(html, "text/html")
+    mail.send(fail_silently=True)
 
 # --- Business Logic ---
 

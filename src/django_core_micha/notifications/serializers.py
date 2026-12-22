@@ -100,6 +100,16 @@ class CanonicalNotificationSerializer(serializers.Serializer):
     dismissed_at = serializers.DateTimeField(read_only=True, allow_null=True)
     done_at = serializers.DateTimeField(read_only=True, allow_null=True)
 
+    def to_representation(self, recipient):
+        """Add ``due`` and ``context`` only when the app supplied them."""
+        data = super().to_representation(recipient)
+        content = recipient.notification.content
+        if isinstance(content, dict):
+            for key in ("due", "context"):
+                if isinstance(content.get(key), str) and content[key]:
+                    data[key] = content[key]
+        return data
+
     def get_notifiable(self, recipient):
         """Expose target identity only; never dereference the generic relation."""
 

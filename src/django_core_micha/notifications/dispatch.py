@@ -136,6 +136,14 @@ class EmailDispatcher:
         language = _recipient_language(recipient.user, app_profile_fallback=True)
         presentation = resolve_presentation(policy, language, params, notification.content.get("body_key"))
         extra = {"presentation": presentation} if presentation else {}
+        from .message_mail import message_parts
+
+        level = getattr(notification, "_email_level", None) or getattr(notification, "category", None)
+        parts = message_parts(
+            notification.content, user=recipient.user, language=language, params=params, level=level,
+        )
+        if parts is not None:
+            extra["parts"] = parts
         outcomes = _send_email(
             title=title,
             body=body,

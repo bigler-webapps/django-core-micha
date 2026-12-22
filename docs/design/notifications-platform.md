@@ -518,6 +518,54 @@ to resolve the `todo`/`email` preference. This is a preference decision only; th
 caller must independently enforce eligibility and applicable transactional or critical
 mail policy. Existing callers retain their current behavior until they adopt this seam.
 
+### Declared defaults, levels and the daily mail (5.2.0)
+
+All of this is opt-in.
+
+**Order of choices** for one (category, channel) pair: the person's own choice for the pair, the
+declared default, then the stored channel default, then `email_opt_in` / `push_opt_in`, then off.
+
+```python
+from django_core_micha.notifications import prefs
+
+prefs.declare_channel_default("important", "email",
+                              settings_url="/account/notifications",
+                              reason_key="Mail.Reason.Important")
+prefs.declare_channel_default("important", "push")
+prefs.register_important_level("important")
+# Reason and settings link for a category that is not on by default:
+prefs.register_mail_footer("todo", settings_url="/account/notifications")
+```
+
+**Level.** A level is a category name whose choice decides about e-mail and push, independent of
+the category of the type: `notify(..., level="important")`, `TodoSeed(..., level="important")`.
+Feed, count and clean-up are unaffected. A reminder's level may change between runs.
+
+**Daily run** (`send_todo_digests`). At most one mail per person and run: due reminders of the
+important level, then the other reminders, then waiting messages. Each part follows the person's
+choices, which are checked again after claiming and directly before sending. Reminders of the
+important level also go out by push. Thresholds are recorded per channel; a channel on which the
+person got nothing is not recorded as sent.
+
+**Messages for the daily mail.** `notify(..., daily=True)` replaces the immediate e-mail (other
+channels are sent as usual). A waiting message is sent once, and not if it was seen or closed in
+the app, has expired, or was handed over more than three days ago.
+
+**Hooks** on `TodoTypeConfig`, used by the run only: `group_key(user, notification)`,
+`sent_thresholds(user, notifications, channel)`, `send_once`, `is_dismissed(user, recipient)` and
+`may_send(user, recipient, channel, now)`; `now` is the time the run was started for.
+
+**Mail parts of a message** in `content["email"]`: `greeting`, `items` (`name`, `context`, `due`,
+`amount`, `link`), `quote`, `quote_label_key`, `action_label_key`, `reason_key`, `settings_url`,
+`preview_key`, `bad_news`. Struck-through facts are declared with
+`NotificationType.email_struck_label_keys` (or `struck_label_keys` in a variant). Reminder content
+may carry `title` or `title_key`, `context`, `due`, `amount` and `link`; the feed returns `due`
+and `context` when present.
+
+**Look.** `NOTIFICATION_EMAIL_ACCENT` is the colour of the head and the button (contrast checked,
+default `#3D5A99`). `NOTIFICATION_EMAIL_LOGO_URL` is a path on `PUBLIC_ORIGIN` or an https
+address; without a usable one the app name stands alone. The account mails use the same layout.
+
 ### Browser push actions
 
 `NotificationType` may declare `push_icon`, `push_badge`, `push_tag`,

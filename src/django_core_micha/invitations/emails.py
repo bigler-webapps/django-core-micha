@@ -1,11 +1,21 @@
 from django.apps import apps
 from django.conf import settings
-from django.core.mail import EmailMessage
+from django.core.mail import EmailMessage, EmailMultiAlternatives
 import logging
 
 from django_core_micha.emails import email_texts
+from django_core_micha.emails.account_mail_html import render_account_mail_html
 
 logger = logging.getLogger(__name__)
+
+
+def _account_message(*, html, **kwargs) -> EmailMessage:
+    """Plain text with the link, plus the HTML alternative if it could be drawn."""
+    if not html:
+        return EmailMessage(**kwargs)
+    message = EmailMultiAlternatives(**kwargs)
+    message.attach_alternative(html, "text/html")
+    return message
 
 def send_pending_registration_email(*, email: str, url: str) -> None:
     """S13: deliver the confirm-link for a pending-registration token.
@@ -26,7 +36,8 @@ def send_pending_registration_email(*, email: str, url: str) -> None:
     if reply_to:
         headers["Reply-To"] = reply_to
 
-    message = EmailMessage(
+    message = _account_message(
+        html=render_account_mail_html("registration", url=url),
         subject=subject,
         body=body,
         from_email=from_email,
@@ -78,7 +89,8 @@ def send_invite_or_reset_email(*, user, url, is_new_user: bool) -> None:
     if reply_to:
         headers["Reply-To"] = reply_to
 
-    email = EmailMessage(
+    email = _account_message(
+        html=render_account_mail_html("invite" if is_new_user else "reset", url=url, user=user),
         subject=subject,
         body=body,
         from_email=from_email,  # None DEFAULT_FROM_EMAIL

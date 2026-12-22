@@ -55,7 +55,10 @@ class NotificationType:
     email_impact_key: str | None = None
     email_fact_keys: tuple[tuple[str, str], ...] = ()
     email_detail_key: str | None = None
-    # Each body key maps to a complete presentation with impact_key, fact_keys and detail_key.
+    # Label keys of facts whose value is no longer valid and is shown struck through.
+    email_struck_label_keys: tuple[str, ...] = ()
+    # Each body key maps to a complete presentation with impact_key, fact_keys and detail_key,
+    # optionally struck_label_keys.
     email_variants: dict[str, dict] = field(default_factory=dict)
 
     def __post_init__(self):

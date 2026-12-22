@@ -145,6 +145,34 @@ def register_toggleable_todo_provider(emissions, widgets):
 
 
 @pytest.mark.django_db
+def test_feed_entry_carries_due_date_and_context_only_when_supplied():
+    user = make_user("feed-context")
+    supplied = make_recipient(user, suffix="supplied")
+    supplied.notification.content = {"due": "2027-06-30", "context": "Summer camp"}
+    supplied.notification.save(update_fields=["content"])
+    bare = make_recipient(user, suffix="bare")
+
+    entries = {row["id"]: row for row in get_feed(user).data["results"]}
+
+    assert entries[supplied.pk]["due"] == "2027-06-30"
+    assert entries[supplied.pk]["context"] == "Summer camp"
+    assert "due" not in entries[bare.pk] and "context" not in entries[bare.pk]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("value", ["", None, 7, ["x"]])
+def test_feed_entry_leaves_out_due_and_context_that_are_no_text(value):
+    user = make_user("feed-no-text")
+    recipient = make_recipient(user, suffix="no-text")
+    recipient.notification.content = {"due": value, "context": value}
+    recipient.notification.save(update_fields=["content"])
+
+    entry = get_feed(user).data["results"][0]
+
+    assert "due" not in entry and "context" not in entry
+
+
+@pytest.mark.django_db
 def test_canonical_serializer_flattens_recipient_without_notifiable_content_leak():
     user = make_user("serializer-owner")
     recipient = make_recipient(user, suffix="serializer", notifiable=user)

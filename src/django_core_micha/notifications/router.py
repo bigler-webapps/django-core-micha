@@ -11,7 +11,7 @@ def _is_technically_available(user, channel: str) -> bool:
     return True
 
 
-def resolve_channels(ntype, user, override=None) -> list[str]:
+def resolve_channels(ntype, user, override=None, level=None) -> list[str]:
     """Resolve eligible, enabled channels for a user from a type's reach declaration.
 
     Overrides replace ``ntype.eligible_channels`` (itself derived from reach, NOTIF-26
@@ -25,13 +25,17 @@ def resolve_channels(ntype, user, override=None) -> list[str]:
     it independently of email/push availability (its own default is opt-out True). An
     active-only type has no ``chip`` in scope at all, so a user with no usable active
     channel simply resolves to an empty list -- undeliverable, not degraded.
+
+    ``level`` names the category whose choice decides about email and push for this one
+    message; every other channel keeps the category of the type.
     """
 
     eligible = ntype.eligible_channels
     base = [channel for channel in (override if override is not None else eligible) if channel in eligible]
     effective = []
     for channel in base:
-        enabled = is_channel_enabled(user, ntype.category, channel)
+        category = level if level and channel in ("email", "push") else ntype.category
+        enabled = is_channel_enabled(user, category, channel)
         force = ntype.critical and channel in eligible
         # An enabled external channel the recipient cannot receive on (push without a
         # subscription, email without an address) is undeliverable, never a recorded "sent".

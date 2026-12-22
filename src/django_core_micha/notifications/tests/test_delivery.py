@@ -297,7 +297,9 @@ def test_email_structured_rendering_and_optional_fixtures(settings, monkeypatch)
     assert text == "Project & Co\n\nTitle <1>\n\nImpact <urgent>\n\nWho: A & B\n\nWhen: Now\n\nOpen in Project & Co: https://example.test/go?q=1&b=2#part\n\nDetail last"
     assert "Impact &lt;urgent&gt;" in html and "A &amp; B" in html
     assert 'href="https://example.test/go?q=1&amp;b=2#part"' in html
-    assert html.count("<a ") == 1 and "#3D5A99" in html and "#8fb8e0" in html
+    assert html.count("<a ") == 1 and "#3D5A99" in html and "prefers-color-scheme:dark" in html
+    # The default accent, lightened until it reads well on the dark card.
+    assert ".btn{background:#98A9CD!important}" in html and ".act{color:#98A9CD!important}" in html
     assert html.index("Who") < html.index("When") < html.index("<a ") < html.index("Detail last")
     settings.NOTIFICATION_EMAIL_ACCENT = "#123456"
     _, digest = email_layout.render_email("Digest", "Body", "https://example.test/x?q=1#f", "en", ("Summary", [("Tasks", "2")], None))
@@ -412,7 +414,15 @@ def test_email_variant_multipart_for_two_languages(settings, monkeypatch, situat
         notification = SimpleNamespace(notification_type="variant-multipart", content={"title_key": "Title", "body_key": situation, "params": {"job": "Build42", "host": "Server42"}})
         assert dispatch.EmailDispatcher().deliver(notification, SimpleNamespace(user=user)).ok
         message = mail.outbox[-1]
-        for part in (message.body, message.alternatives[0][0]):
+        # The hidden preview line is cut out of the HTML and checked on its own.
+        html = message.alternatives[0][0]
+        hidden = re.search(r'<div style="display:none;[^"]*">(.*?)</div>', html)
+        first_line = (
+            f"Legacy {situation} {lang}" if situation == "incomplete"
+            else f"Rendered {situation} impact {lang} Build42 Server42"
+        )
+        assert hidden.group(1) == first_line
+        for part in (message.body, html[:hidden.start()] + html[hidden.end():]):
             if situation == "incomplete":
                 assert part.count(f"Legacy {situation} {lang}") == 1
                 assert "Default impact" not in part and "incomplete-impact" not in part

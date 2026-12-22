@@ -9,6 +9,7 @@ from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
+from .daily_queue import has_daily_rows, queue_for_daily_mail, withdraw_from_daily_mail
 from .dispatch import dispatch_result
 from .models import Notification, NotificationDelivery, NotificationPushActionToken, NotificationRecipient
 from .router import resolve_channels
@@ -145,10 +146,17 @@ def _dispatch_delivery(*, channel, notification, recipient, delivery, ctx):
 
 def notify(
     *, type, recipients, category=None, urgency="normal", content, notifiable=None, channels=None,
-    transient=None, expires_at=None, push_tag=None, push_open_url=None,
+    transient=None, expires_at=None, push_tag=None, push_open_url=None, level=None, daily=False,
 ) -> Notification:
-    """Create or reuse a logical message, then dispatch it per recipient and channel."""
+    """Create or reuse a logical message, then dispatch it per recipient and channel.
 
+    ``level`` names the category whose choice decides about e-mail and push. With
+    ``daily`` the e-mail is not sent at once but handed to the daily mail; the other
+    channels are unaffected.
+    """
+
+    if level is not None and (not isinstance(level, str) or not level or len(level) > 32):
+        raise ValueError("level must be a category name")
     ntype = get_notification_type(type)
     if category is not None and category != ntype.category:
         raise ValueError(
@@ -166,9 +174,18 @@ def notify(
     )
 
     options = _push_options(ntype, push_tag=push_tag, push_open_url=push_open_url)
+    notification._email_level = level or category
+    queue_email = daily and "email" in ntype.eligible_channels and (channels is None or "email" in channels)
+    # Asked once, so apps without a daily mail pay no query per recipient.
+    held_for_daily = not daily and has_daily_rows(notification)
     for user in _normalize_recipients(recipients):
         recipient, _ = NotificationRecipient.objects.get_or_create(notification=notification, user=user)
-        for channel in resolve_channels(ntype, user, override=channels):
+        # The choice is checked when the daily mail is built, not now.
+        if queue_email:
+            queue_for_daily_mail(recipient, level or category)
+        for channel in resolve_channels(ntype, user, override=channels, level=level):
+            if channel == "email" and (daily or (held_for_daily and not withdraw_from_daily_mail(recipient))):
+                continue
             delivery, created = _get_delivery_with_retry(recipient=recipient, channel=channel)
             if not created:
                 continue
@@ -207,7 +224,7 @@ def notify(
 
 def notify_subscribers(
     *, type, category=None, urgency="normal", content, content_is_shareable=False,
-    notifiable=None, channels=None, transient=None, expires_at=None,
+    notifiable=None, channels=None, transient=None, expires_at=None, level=None, daily=False,
 ) -> Notification | None:
     """``notify()`` for a category resolved by subscription instead of an explicit
     recipient list (NOTIF-26 scope D).
@@ -242,7 +259,7 @@ def notify_subscribers(
     return notify(
         type=type, recipients=recipients, category=category, urgency=urgency,
         content=content, notifiable=notifiable, channels=channels, transient=transient,
-        expires_at=expires_at,
+        expires_at=expires_at, level=level, daily=daily,
     )
 
 

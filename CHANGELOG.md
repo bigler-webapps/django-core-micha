@@ -1,5 +1,13 @@
 # Changelog
 
+## 5.2.0 - 2026-12-22
+
+- Every app changes its mail look with this version (notification and account mails); set `NOTIFICATION_EMAIL_ACCENT` (colour) and `NOTIFICATION_EMAIL_LOGO_URL` (logo).
+- DCM-NOTIF-36 (important and normal messages with one daily mail). One additive migration: `notifications.0013` (nullable `NotificationDelivery.level`).
+- Changed: the four account mails say du in German and tu in French, have new subjects and texts, and carry an HTML part. `django_core_micha.emails` re-exports `emails.email_texts`, so both give the same texts. Code that formats the templates itself (`PENDING_REGISTRATION_*`, `INVITE_*`, `RESET_*`, `RECOVERY_*`, also through the package-level names) now has to pass `{project_name}` for every subject and body, `{url}` for every body, `{name}` for the invite, reset and recovery bodies and `{ttl_days}` for the invite body.
+- Changed: the daily mail of `send_todo_digests` has a list layout in the recipient's language, and follows the person's choice for the pair and the channel default, not `email_opt_in` alone.
+- New, opt-in: declared channel defaults (`prefs.declare_channel_default`), a level per message and reminder (`notify(level=...)`, `TodoSeed.level`), `notify(daily=True)`, push for the important level (`prefs.register_important_level`), delivery hooks on `TodoTypeConfig`, mail parts in `content["email"]`, and `due` / `context` in the feed. See `docs/design/notifications-platform.md`.
+
 ## 5.1.4 - 2026-12-22
 
 - DCM-BILL-39 (payment requests to BCO name their client). No migration.
