@@ -57,7 +57,7 @@ def test_overview_month_aggregates_scoped_rows_and_excludes_withdrawal_expiry():
     data=body(response)
     assert set(data)=={"app","month","accounts","tokens","ai_cost"}
     for removed in ("subscriptions","team","token_packages"): assert removed not in data
-    assert data["accounts"]=={"active":4,"by_source":{"subscription":{"basic":1},"team":2,"trial":1}}  # the payer and the member
+    assert data["accounts"]=={"active":5,"by_source":{"subscription":{"basic":1},"team":2,"trial":1,"free":1}}  # the payer and the member; the operator works without a purchase
     assert data["tokens"]=={"granted":25,"used":5,"expired":3}
     assert data["ai_cost"]["usd_micros"]==150 and data["ai_cost"]["usd_micros_per_used_token"]==30
     assert [x["model"] for x in data["ai_cost"]["by_model"]]==["m1","m2"]
@@ -74,8 +74,8 @@ def test_account_list_search_pagination_parity_and_fixed_query_count(django_asse
     sub(people[0]); trial(people[1]); stored_team(people[2],people[3],app=APP)
     responses=[]
     for size in (3,25):
-        # user count, user page, subscriptions, paid teams, team members, trials, token balances
-        with django_assert_num_queries(7):
+        # user count, user page, subscriptions, paid teams, team members, trials, token balances, operators, privileged users
+        with django_assert_num_queries(9):
             responses.append(operator.accounts(request("get","/",admin,query=f"page_size={size}")))
     first=body(responses[0]); full=body(responses[1])
     assert first["count"]==26 and first["page_size"]==3 and full["count"]==26
@@ -108,7 +108,8 @@ def test_overview_ignores_ended_subscriptions_and_other_app_ledger_rows():
     TokenEntry.objects.create(account=account,kind="debit",amount=-99,app="other-app",reference="d2",created_at=now)
     TokenEntry.objects.create(account=account,kind="grant",amount=7,remaining=7,reference="g1",created_at=now)
     data=body(operator.overview(request("get","/",admin,query=f"month={start:%Y-%m}")))
-    assert data["accounts"]["active"]==0 and data["tokens"]["used"]==5 and data["tokens"]["granted"]==7
+    assert data["accounts"]=={"active":1,"by_source":{"subscription":{},"team":0,"trial":0,"free":1}}  # only the operator
+    assert data["tokens"]["used"]==5 and data["tokens"]["granted"]==7
 
 
 def test_account_list_rows_match_access_state_for_every_kind_of_person():
@@ -171,7 +172,7 @@ def test_overview_has_constant_queries_model_fields_and_null_cost_without_usage(
     with override_settings(DCM_BILLING_APP=""):
         with django_assert_max_num_queries(20):
             data=body(operator.overview(request("get","/",admin)))
-    assert data["ai_cost"]["usd_micros_per_used_token"] is None and data["accounts"]["active"]==8
+    assert data["ai_cost"]["usd_micros_per_used_token"] is None and data["accounts"]["active"]==9  # eight subscribers and the operator
     first=data["ai_cost"]["by_model"][0]
     assert set(first)=={"provider","model","calls","usd_micros","input_tokens","output_tokens","cache_tokens"} and first["calls"]==4 and first["usd_micros"]==40 and first["input_tokens"]==12
     assert data["accounts"]["by_source"]["subscription"]=={"plan0":3,"plan1":3,"plan2":2}

@@ -102,6 +102,14 @@ def test_team_pool_stays_out_of_the_personal_tokens_of_payer_and_member(monkeypa
     assert owner.username not in json.dumps(holder_data) and (owner.email or owner.username) not in json.dumps(holder_data)
 
 
+def test_catalogue_carries_max_members_for_the_team_offer_only(monkeypatch,settings,tmp_path):
+    with_cap=[{**row,"max_members":5} if row["id"]=="personal" else row for row in TEAM_CATALOGUE]  # a cap on a non-team entry is not exposed
+    setup_central(monkeypatch,settings,tmp_path,catalogue=with_cap)
+    catalogue={row["id"]:row for row in get(user("catalogue@example.test"))["catalogue"]}
+    assert catalogue["team"]["max_members"]==3
+    for product_id in ("personal","tokens-200","trial"): assert catalogue[product_id]["max_members"] is None
+
+
 def test_payer_query_count_stays_constant_with_more_members_and_grants():
     from django.db import connection
     from django.test.utils import CaptureQueriesContext

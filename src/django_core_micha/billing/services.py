@@ -25,7 +25,29 @@ def subscription_access(row, now):
     stopped=row.refunded_at or (row.remote_updated_at if row.status=="ended" else None)
     return None,min((value for value in (end,stopped) if value),default=None)
 
+FREE_GROUPS=("privileged","operator")
+
+def free_group_user_ids(user_ids=None):
+    """Ids of the people who work without paying: active superusers (operator) and users assigned privileged.
+
+    Two queries whatever the number of people; user_ids restricts the lookup, None reads everybody.
+    """
+    from django.apps import apps
+    from django.contrib.auth import get_user_model
+    people=get_user_model().objects.filter(is_superuser=True,is_active=True)
+    if user_ids is not None: people=people.filter(pk__in=user_ids)
+    found=set(people.values_list("pk",flat=True))
+    if apps.is_installed("django_core_micha.ai_policy"):
+        from django_core_micha.ai_policy.models import UserBillingGroup
+        assigned=UserBillingGroup.objects.filter(group="privileged")
+        if user_ids is not None: assigned=assigned.filter(user_id__in=user_ids)
+        found.update(assigned.values_list("user_id",flat=True))
+    return found
+
 def access_state(user):
+    """Operators and privileged users always work (active, source free); everybody else by purchase, team or trial."""
+    from .effective import billing_group
+    if billing_group(user) in FREE_GROUPS: return AccessState("active","free",None)
     now=timezone.now(); candidates=[]; ends=[]
     app=getattr(settings,"DCM_BILLING_APP","")
     for row in CentralPurchase.objects.filter(user=user,app=app,kind="personal_monthly"):

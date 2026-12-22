@@ -141,6 +141,7 @@ Accepted findings of a closing review pass that were deliberately not fixed. One
 | 2026-12-22 | DCM-BILL-30 | `src/django_core_micha/billing/tests/test_effective_usage.py`, `test_postgres_billing_locks.py` | no `BillingTeam` replacement for the deleted team-account metering test, and no row-lock probe for the central writers (`sync_purchases`, team accept and invite) after the old lock tests were removed | defect |
 | 2026-12-22 | DCM-BILL-30 | `webapp-management/SHARED_CAPABILITIES.md` | the Billing UI and Subscriptions rows still advertise the removed free-access switch, withdrawal, `billing.yaml`, Stripe portal and webhook; update with the ucm change of UCM-BILL-15 and the joint major | defect |
 | 2026-12-22 | DCM-BILL-30 | `src/django_core_micha/billing/tests/conftest.py`, `pyproject.toml` | the billing tests now fail collection instead of skipping without the `billing` extra (stripe, PyYAML), and that extra still lists both although no source imports them | nit |
+| 2026-12-22 | DCM-BILL-30 | `src/django_core_micha/billing/services.py` | `free_group_user_ids` (bulk) and `effective.billing_group` (single) state the operator and privileged rule twice, and neither filters `is_active` for an assigned `privileged` user (as `ai_policy.groups.group_for` does not); one shared definition and a deactivated-privileged test would remove the drift risk | nit |
 
 ## Resolved
 

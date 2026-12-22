@@ -41,7 +41,7 @@ def _purchase_state(user):
     """The keys of ``me`` that describe the central purchase path."""
     rows=CentralPurchase.objects.filter(user=user,app=getattr(settings,"DCM_BILLING_APP","")).order_by("-created_at","-pk")
     state={"usage_state":None,"balance":token_balance(user),"purchases":[_purchase_row(row) for row in rows],"trial":trial_state(user),
-        "catalogue":[{"id":e["id"],"kind":e["kind"],"name":e.get("name"),"prices":e["prices"],"tokens":e.get("tokens"),"features":features_of(e),"duration_days":e.get("duration_days")} for e in entries()],
+        "catalogue":[{"id":e["id"],"kind":e["kind"],"name":e.get("name"),"prices":e["prices"],"tokens":e.get("tokens"),"features":features_of(e),"duration_days":e.get("duration_days"),"max_members":e.get("max_members") if e["kind"]=="team_monthly" else None} for e in entries()],
         "price_card":{}}
     if apps.is_installed("django_core_micha.ai_policy"):
         from django_core_micha.ai_policy import ai_guard, app_config

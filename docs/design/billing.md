@@ -24,7 +24,7 @@ The following settings are not supported. Each one still set fails the system ch
 
 ## Central purchases
 
-**Catalogue.** The `catalogue` of the app configuration state; an entry is `{id, kind, name, prices: {chf, usd, eur}, tokens, features, duration_days, max_members}`. Entries of other kinds are ignored, as is a `team_monthly` entry without a positive whole `max_members`.
+**Catalogue.** The `catalogue` of the app configuration state; an entry is `{id, kind, name, prices: {chf, usd, eur}, tokens, features, duration_days, max_members}`; the `catalogue` of `me/` lists every entry with these fields, `max_members` being the team size of a `team_monthly` entry and null for the others. Entries of other kinds are ignored, as is a `team_monthly` entry without a positive whole `max_members`.
 
 **Features.** `DCM_BILLING_FEATURES` declares the app's features. Every sync run sends the list with `PUT /api/app-config/features/` (body `{"features": [...]}`, also when unchanged; it uses the `DCM_AI_POLICY_BASE_URL` transport), without revision or acknowledgement. A feature key in a catalogue entry that the app does not declare is ignored. An app that declares nothing is not feature-checked.
 
@@ -37,13 +37,13 @@ The following settings are not supported. Each one still set fails the system ch
 
 **Trial.** Free, without payment details and without a BCO call. It can be activated once per account and app, and that record survives the trial's end. While active it gives the features listed in its entry; its tokens expire at the end of the trial.
 
-**Groups.** `privileged` and `operator` users hold every declared feature while the group holds. A plain user holds exactly the features of the active subscription, the active trial and the running team purchase of their team.
+**Groups.** `privileged` and `operator` users work without a purchase: `access` is `active` with source `free` and no end, and they hold every declared feature while the group holds. Withdrawing the group (or deactivating a superuser) returns the person to the purchase rules. A plain user holds exactly the features of the active subscription, the active trial and the running team purchase of their team.
 
 **BCO calls.** `POST /v1/checkouts` takes `purchase_ref` (the idempotency key), `product_id`, `account_ref`, `currency`, `locale` and `return_context`, answers `provider_ref`, `url` and `expires_at` (null today), and `409 already_subscribed`; the same `purchase_ref` with the same body returns the same session until it ends, then `409 payments_refused`; a second pending purchase of the account is `409 payments_refused`. `return_context` `app` must be registered in BCO for each app and environment. `POST /v1/purchases/<id>/cancel` (cancels at the end of the period) and `/resume` (while the period runs) return the new purchase state.
 
 ## Access and tokens
 
-**Access** is `active` through an `active` or `cancel_scheduled` `personal_monthly` purchase with an unexpired period, through a running team purchase (payer and accepted members) or through a running trial. `access.source` is `subscription`, `team` or `trial`; with several, the one that ends last is named. Without any of them the state is `read_only`, `source` is null and `ends_at` is the latest end of an earlier personal subscription or trial, else null; an ended team leaves no date. Groups do not count here: `privileged` and `operator` users get their features from `effective`, not from `access`. Operator decision 2026-10-16: nothing is deleted automatically; there is no deletion date and no deletion notice, and the app keeps export and download available. A later deletion policy is a separate decision.
+**Access** is `active` through an `active` or `cancel_scheduled` `personal_monthly` purchase with an unexpired period, through a running team purchase (payer and accepted members) or through a running trial. `access.source` is `subscription`, `team` or `trial`; with several, the one that ends last is named. Operators and privileged users are the exception: for them `access` is always `{status: "active", source: "free", ends_at: null}`, whatever they bought (see Groups). For everybody else, without any of them the state is `read_only`, `source` is null and `ends_at` is the latest end of an earlier personal subscription or trial, else null; an ended team leaves no date. Operator decision 2026-10-16: nothing is deleted automatically; there is no deletion date and no deletion notice, and the app keeps export and download available. A later deletion policy is a separate decision.
 
 **Ledger.** Token balances use an append-only ledger. A period-specific reference prevents a second grant for the same paid period. Expired credits are not spendable even before `billing_expire_tokens` closes them.
 
@@ -61,7 +61,7 @@ All paths are under the billing URL prefix. Except for `cost-report/` (bearer to
 
 | Key | Content |
 | --- | --- |
-| `access` | `{status, source, ends_at}`: `status` is `active` or `read_only`; `source` is `subscription`, `team`, `trial` or null; `ends_at` is an ISO timestamp or null. |
+| `access` | `{status, source, ends_at}`: `status` is `active` or `read_only`; `source` is `subscription`, `team`, `trial`, `free` (operators and privileged users, no end) or null; `ends_at` is an ISO timestamp or null. |
 | `tokens` | `{balance, grants}`; each grant is `{source, origin, amount, remaining, expires_at}`, soonest expiry first. `source` is `plan` (a grant) or `package` (a purchase); `origin` is `package`, `plan` (subscription allowance), `trial` or `credit`. Only the user's own unexpired grant and purchase entries with a remainder are listed; restored amounts count in `balance` only. The team pool is not part of it. |
 | `usage_state` | `{group, cap_usd, used_usd, remaining_usd, pays_with_tokens}` of this month; null without the `ai_policy` app. |
 | `balance` | The same number as `tokens.balance`. |
@@ -117,10 +117,10 @@ Requires `Authorization: Bearer <token>` whose SHA-256 digest is listed in `DCM_
 Operator means exactly the accounts allowed to use the shared Users tab (`can_view_users_admin`). The guard runs first for every method: anonymous 401 `authentication_required`, any other account 403 `forbidden`, an unsupported method by an operator 405 `method_not_allowed`. Every response is `no-store` and contains no purchase ids, ledger references, payloads or secrets.
 
 - `GET operator/overview/?month=YYYY-MM` (default the current UTC month, invalid: 400 `invalid_month`) returns aggregates only, under the keys `app`, `month`, `accounts`, `tokens` and `ai_cost`.
-  - `accounts` is `{active, by_source}` as of now, with `by_source = {"subscription": {<product_id>: n}, "team": n, "trial": n}`; each person is counted once, under the source that ends last.
+  - `accounts` is `{active, by_source}` as of now, with `by_source = {"subscription": {<product_id>: n}, "team": n, "trial": n, "free": n}`; each person is counted once, under the source that ends last, and operators and privileged users under `free` whatever they bought.
   - `tokens` is `{granted, used, expired}` for the month; ledger rows tagged with another app are ignored.
   - `ai_cost` is `{calls, usd_micros, audio_seconds, by_model, by_purpose, usd_micros_per_used_token}` from this app's cost records; `by_model` is sorted by cost, and `usd_micros_per_used_token` is null when no token was used.
-- `GET operator/accounts/?q=&page=&page_size=` lists people ordered by e-mail and returns `{count, page, page_size, results}`. A row is `{user_id, email, name, access, plan_key, term_ends_at, token_balance}`; `access` is as in `me/`, `plan_key` is the product id of the named source and, like `term_ends_at`, null when read-only. `q` (at most 100 characters, else 400 `invalid_query`) searches e-mail, names and username case-insensitively; `page` 1 to 10000 and `page_size` 1 to 100 (default 25), else 400 `invalid_page`.
+- `GET operator/accounts/?q=&page=&page_size=` lists people ordered by e-mail and returns `{count, page, page_size, results}`. A row is `{user_id, email, name, access, plan_key, term_ends_at, token_balance}`; `access` is as in `me/`, `plan_key` is the product id of the named source and, like `term_ends_at`, null when read-only or free. `q` (at most 100 characters, else 400 `invalid_query`) searches e-mail, names and username case-insensitively; `page` 1 to 10000 and `page_size` 1 to 100 (default 25), else 400 `invalid_page`.
 
 ## Operator commands
 
@@ -361,4 +361,4 @@ The migrations are forward-only:
 - A released team reservation holds nothing any more and is never settled; a call that was in flight on the removed team route at the upgrade is not charged to anyone (a cost the core absorbs; the removal report names it for the operator).
 - The core keeps no local record of the removed Stripe state. An app that still has running legacy Stripe subscriptions, schedules, pending refunds or unanswered declarations must settle them on the Stripe side before the migration, because the webhook, portal, reconcile and declaration processing are gone with the records. The removal assumes none exist.
 - Retire the old credentials, not only the settings: revoke the Stripe secret key, delete the Stripe webhook endpoint and remove `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` from the app's secret declarations. The system check `dcm_ai_policy.E001` for a still-set removed setting runs only where `ai_policy` is installed; an app without it must remove them itself.
-- Operator free-access grants are dropped with their table. Export the holders first if they matter; the groups `privileged` and `operator` restore features only, not a paid-access status (`access_state` ignores groups, so such a person shows `read_only`).
+- Operator free-access grants are dropped with their table. Export the holders first if they matter; the groups `privileged` and `operator` take its place for access as well as features (`access` is `active`, source `free`).
