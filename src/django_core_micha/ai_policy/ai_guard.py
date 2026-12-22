@@ -20,7 +20,7 @@ from django.db.models import Sum
 from django.utils import timezone
 
 from . import cap_ledger, guard_pricing
-from .app_config import current_config
+from .app_config import AUDIO_PRICE_KEYS, current_config
 from .groups import group_for
 from .models import AIGuardReservation
 
@@ -247,3 +247,12 @@ def price_card(model):
     if entry is None or guard_pricing.is_audio(entry):
         return None
     return dict(entry)
+
+
+def audio_price_card():
+    """``{route: {usd_per_audio_second, tokens_per_audio_second}}`` of every speech route of the configuration."""
+    config = current_config()
+    if config is None:
+        return {}
+    return {route: {key: entry[key] for key in AUDIO_PRICE_KEYS}
+            for route, entry in config.prices.items() if guard_pricing.is_audio(entry)}

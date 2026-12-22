@@ -69,7 +69,8 @@ def test_me_of_a_user_with_a_purchase(central):
     assert body["balance"] == 100
     row = CentralPurchase.objects.get(purchase_id="p-1")
     assert body["purchases"] == [{"id": "p-1", "kind": "personal_monthly", "status": "active",
-                                  "period_end": row.period_end.isoformat(), "product_id": "personal"}]
+                                  "period_end": row.period_end.isoformat(), "product_id": "personal",
+                                  "currency": None, "amount_minor": None, "refunded_at": None}]
     assert body["trial"] == {"state": "available"}
 
 

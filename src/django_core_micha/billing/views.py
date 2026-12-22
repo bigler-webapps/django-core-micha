@@ -11,7 +11,7 @@ from .models import AICostRecord, TokenEntry, CheckoutAttempt, CentralPurchase, 
 from .purchase_actions import PurchaseActionError, cancel, resume
 from .purchase_catalogue import entries, features_of, declared_features
 from .purchase_checkout import PurchaseCheckoutError, attempt_status, start_checkout
-from .purchase_sync import sync_purchases
+from .purchase_sync import request_sync_due, sync_purchases
 from .services import access_state, token_balance, models_q_expiry
 from .trial import TrialError, activate_trial, trial_state
 
@@ -35,18 +35,20 @@ def _grant_origin(entry):
     return "credit"
 
 def _purchase_row(row):
-    return {"id":row.purchase_id,"kind":row.kind,"status":row.status,"period_end":row.period_end.isoformat() if row.period_end else None,"product_id":row.product_id}
+    return {"id":row.purchase_id,"kind":row.kind,"status":row.status,"period_end":row.period_end.isoformat() if row.period_end else None,"product_id":row.product_id,
+        "currency":row.currency,"amount_minor":row.amount_minor,"refunded_at":row.refunded_at.isoformat() if row.refunded_at else None}
 
 def _purchase_state(user):
     """The keys of ``me`` that describe the central purchase path."""
     rows=CentralPurchase.objects.filter(user=user,app=getattr(settings,"DCM_BILLING_APP","")).order_by("-created_at","-pk")
     state={"usage_state":None,"balance":token_balance(user),"purchases":[_purchase_row(row) for row in rows],"trial":trial_state(user),
         "catalogue":[{"id":e["id"],"kind":e["kind"],"name":e.get("name"),"prices":e["prices"],"tokens":e.get("tokens"),"features":features_of(e),"duration_days":e.get("duration_days"),"max_members":e.get("max_members") if e["kind"]=="team_monthly" else None} for e in entries()],
-        "price_card":{}}
+        "price_card":{},"price_card_audio":{}}
     if apps.is_installed("django_core_micha.ai_policy"):
         from django_core_micha.ai_policy import ai_guard, app_config
         state["usage_state"]=ai_guard.usage_state(user)
         state["price_card"]={model["id"]:ai_guard.price_card(model["id"]) for model in app_config.models()}
+        state["price_card_audio"]=ai_guard.audio_price_card()
     return state
 
 @require_GET
@@ -132,16 +134,10 @@ def checkout_attempt(request,reference):
     if not request.user.is_authenticated: return JsonResponse({"detail":"authentication_required"},status=401,headers=response_headers)
     attempt=CheckoutAttempt.objects.filter(reference=reference,user=request.user,app=getattr(settings,"DCM_BILLING_APP","")).first()
     if attempt is None: return JsonResponse({"detail":"attempt_not_found"},status=404,headers=response_headers)
-    if not attempt.stripe_price_id and attempt_status(attempt)=="open" and _attempt_pull_due(attempt):
+    if not attempt.stripe_price_id and attempt_status(attempt)=="open" and request_sync_due(attempt.app):
         sync_purchases()
         attempt.refresh_from_db()
     return JsonResponse(_checkout_body(None,attempt),headers=response_headers)
-
-def _attempt_pull_due(attempt):
-    """At most one central pull per attempt in about 10 seconds. A cache failure means no pull (fail closed)."""
-    from django.core.cache import cache
-    try: return bool(cache.add(f"dcm-billing-attempt-pull:{attempt.app}:{attempt.reference}",1,timeout=10))
-    except Exception: return False
 
 def _no_store(body, status=200):
     response=JsonResponse(body,status=status); response["Cache-Control"]="no-store"

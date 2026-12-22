@@ -163,11 +163,16 @@ def start_checkout(user, product_id, currency, locale=None):
         try:
             return _store(open_attempt, _send(user, app, open_attempt, product_id, currency, locale))
         except CentralRefused as exc:
-            error = _refused(open_attempt, exc, "expired")  # the session is over: buy anew after a fresh state
-            if exc.status not in PASS_THROUGH:
-                raise error from None  # nothing about the session is known; the reference is kept
-            from .purchase_sync import sync_purchases
-            sync_purchases()
+            if exc.status not in PASS_THROUGH:  # nothing about the session is known; the reference is kept
+                raise _refused(open_attempt, exc, "expired") from None
+            # The session is over: buy anew after a fresh state.
+            from .purchase_sync import request_sync_due, sync_purchases
+            if request_sync_due(app):
+                sync_purchases()
+            elif subscription:
+                # The stored state may be old (a just-paid session): the attempt stays open for a later sync.
+                raise PurchaseCheckoutError(exc.code, exc.status) from None
+            _refused(open_attempt, exc, "expired")
     if subscription and purchases.filter(status="pending").exists():
         raise PurchaseCheckoutError("already_subscribed", 409)
     reference = new_attempt_reference(locale)

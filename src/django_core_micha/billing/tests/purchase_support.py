@@ -3,6 +3,7 @@ URLconf."""
 from datetime import timedelta
 
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
 from django.urls import include, path
 from django.utils import timezone
 
@@ -106,6 +107,7 @@ class FakePayments:
 
 def setup_central(monkeypatch, settings, _tmp_path, catalogue=CATALOGUE):
     """Configure an app on the central purchase path and return its fake payment service."""
+    cache.clear()  # no test may inherit another one's slot of the request-triggered sync
     settings.DCM_BILLING_APP = APP
     settings.DCM_BILLING_FEATURES = FEATURES
     settings.DCM_AI_POLICY_BASE_URL = ""  # the stored configuration copy counts

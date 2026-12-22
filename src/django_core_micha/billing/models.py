@@ -147,6 +147,8 @@ class CentralPurchase(models.Model):
     remote_updated_at=models.DateTimeField(null=True,blank=True)
     granted_period_start=models.DateTimeField(null=True,blank=True)
     refunded_at=models.DateTimeField(null=True,blank=True)
+    currency=models.CharField(max_length=3,null=True,blank=True)
+    amount_minor=models.PositiveBigIntegerField(null=True,blank=True)
     created_at=models.DateTimeField(default=timezone.now)
     updated_at=models.DateTimeField(auto_now=True)
 
@@ -161,6 +163,7 @@ class BillingTeam(models.Model):
     purchase=models.OneToOneField(CentralPurchase,on_delete=models.CASCADE,related_name="billing_team")
     created_at=models.DateTimeField(default=timezone.now)
     dissolved_at=models.DateTimeField(null=True,blank=True)
+    own_name=models.CharField(max_length=80,null=True,blank=True)  # chosen by the payer; else the product name
 
     class Meta:
         constraints=[models.UniqueConstraint(fields=("payer",),condition=Q(dissolved_at__isnull=True),name="dcm_bill_team_live_payer")]
@@ -197,6 +200,16 @@ class BillingTeamProject(models.Model):
 
     class Meta:
         constraints=[models.UniqueConstraint(fields=("team","project_ref"),name="dcm_bill_team_project_uq")]
+
+
+class TeamAccessEnd(models.Model):
+    """When a person's team access last ended in an app; the membership itself does not survive."""
+    app=models.CharField(max_length=80)
+    user=models.ForeignKey(User,on_delete=models.CASCADE,related_name="billing_team_access_ends")
+    ended_at=models.DateTimeField()
+
+    class Meta:
+        constraints=[models.UniqueConstraint(fields=("app","user"),name="dcm_bill_team_end_once")]
 
 
 class TrialActivation(models.Model):

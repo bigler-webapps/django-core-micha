@@ -11,7 +11,7 @@ from django.utils import timezone
 
 from django_core_micha.auth.permissions import can_view_users_admin
 from .models import AICostRecord, BillingTeam, BillingTeamMember, CentralPurchase, TokenEntry, TrialActivation
-from .services import free_group_user_ids, models_q_expiry, subscription_access
+from .services import free_group_user_ids, models_q_expiry, subscription_access, team_access_ends
 
 
 def _response(data, status=200):
@@ -81,6 +81,9 @@ def _access(app, now, user_ids=None):
     for user_id,product_id,end in trials.values_list("user_id","product_id","ends_at"):
         if end>now: running[user_id].append((end,"trial",product_id))
         else: ends[user_id].append(end)
+    if user_ids is not None:  # past access of former team members and payers
+        for user_id,end in team_access_ends(user_ids,app):
+            ends[user_id].append(end)
     return running,ends
 
 

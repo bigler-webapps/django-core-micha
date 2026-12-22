@@ -63,15 +63,17 @@ def test_the_overview_shows_each_role_only_its_own_part(team):
     invite(team, team.payer, invitee.email)
     bind(team, team.payer, "project-1")
     pending = invitation_to(team, invitee)
-    shared = {"name": "Team plan", "payer_name": "Pia Payer", "pool_balance": 1000, "projects": ["project-1"]}
+    shared = {"name": "Team plan", "payer_name": "Pia Payer", "pool_balance": 1000, "projects": ["project-1"],
+              "period_end": team.purchase.period_end.isoformat()}
 
     assert overview(team.payer) == {"invitations": [], "team": {
-        **shared, "role": "payer", "max_members": 3,
+        **shared, "role": "payer", "max_members": 3, "own_name": None,
         "members": [{"user_id": member.pk, "name": "", "email": member.email}],
         "invitations": [{"id": pending.pk, "email": invitee.email, "created_at": pending.created_at.isoformat()}]}}
     assert overview(member) == {"invitations": [], "team": {**shared, "role": "member"}}
     assert overview(invitee) == {"team": None, "invitations": [
-        {"id": pending.pk, "team_name": "Team plan", "payer_name": "Pia Payer", "can_accept": True}]}
+        {"id": pending.pk, "team_name": "Team plan", "payer_name": "Pia Payer", "can_accept": True,
+         "period_end": team.purchase.period_end.isoformat()}]}
     assert overview(outsider) == {"team": None, "invitations": []}
 
 
@@ -79,7 +81,7 @@ def test_every_route_needs_a_session(team):
     for method, path in (("get", "team/"), ("post", "team/invitations/"), ("delete", "team/invitations/1/"),
                          ("post", "team/invitations/1/accept/"), ("post", "team/invitations/1/decline/"),
                          ("delete", "team/members/1/"), ("put", "team/bindings/p/"), ("delete", "team/bindings/p/"),
-                         ("post", "team/leave/"), ("get", "team/sources/?projects=p")):
+                         ("post", "team/leave/"), ("get", "team/sources/?projects=p"), ("post", "team/name/")):
         assert answer(None, method, path) == refused("authentication_required", 401), path
 
 
@@ -102,6 +104,7 @@ def test_every_mutation_enforces_csrf(team):
         (team.payer, "delete", f"team/members/{removed.pk}/", None),
         (team.payer, "put", "team/bindings/project-2/", None),
         (team.payer, "delete", "team/bindings/project-1/", None),
+        (team.payer, "post", "team/name/", {"name": "Crew"}),
         (member, "post", "team/leave/", None),
     )
 
@@ -140,7 +143,9 @@ def test_payer_routes_refuse_every_other_role_alike_for_known_and_unknown_ids(ce
                 ("delete", f"team/members/{member.pk + 1000}/", None),
                 ("put", "team/bindings/project-2/", None),
                 ("put", f"team/bindings/{quote(' blank')}/", None),
-                ("delete", "team/bindings/project-1/", None)):
+                ("delete", "team/bindings/project-1/", None),
+                ("post", "team/name/", {"name": "Mine"}),
+                ("post", "team/name/", b"{broken")):
             assert answer(actor, method, path, body) == denied, (actor.username, method, path)
     # Another team's payer reaches nothing of this team, and cannot tell it from an id that does not exist.
     for invitation_id in (pending.pk, pending.pk + 1000):

@@ -17,7 +17,7 @@ from django_core_micha.billing.views import me
 pytestmark=pytest.mark.django_db
 
 APP="synthetic"
-ME_KEYS={"access","tokens","usage_state","balance","purchases","trial","catalogue","price_card"}
+ME_KEYS={"access","tokens","usage_state","balance","purchases","trial","catalogue","price_card","price_card_audio"}
 REMOVED_KEYS=("plans","subscription","team","team_subscription","seat","contract","contracts","team_state","can_portal","can_cancel")
 
 @pytest.fixture(autouse=True)

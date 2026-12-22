@@ -6,7 +6,8 @@ from django.conf import settings
 from django.db import transaction, IntegrityError
 from django.db.models import Sum
 from django.utils import timezone
-from .models import TokenAccount, TokenEntry, TokenDebitSource, AICostRecord, CentralPurchase, TrialActivation, BillingTeam
+from .models import TokenAccount, TokenEntry, TokenDebitSource, AICostRecord, CentralPurchase, TrialActivation, BillingTeam, TeamAccessEnd
+from .refunded_credits import withhold_restored
 
 log=logging.getLogger(__name__)
 class InsufficientTokens(Exception): pass
@@ -17,13 +18,22 @@ class AccessState:
     ends_at: object|None
 
 def subscription_access(row, now):
-    """``(runs_until, stopped_at)`` of one personal central subscription; at most one of the two is set."""
+    """``(runs_until, stopped_at)`` of one central subscription; at most one of the two is set."""
     end=row.period_end
     if row.status in CentralPurchase.ENTITLING and end and end>now: return end,None
     if row.status=="pending": return None,None
     # A refund or an early end stopped access when that state arrived, not at the period end.
     stopped=row.refunded_at or (row.remote_updated_at if row.status=="ended" else None)
     return None,min((value for value in (end,stopped) if value),default=None)
+
+def record_team_access_end(user_id, app, ended_at):
+    """Keep when a person's team access ended; an earlier end never overwrites a later one."""
+    row,created=TeamAccessEnd.objects.get_or_create(app=app,user_id=user_id,defaults={"ended_at":ended_at})
+    if not created: TeamAccessEnd.objects.filter(pk=row.pk,ended_at__lt=ended_at).update(ended_at=ended_at)
+
+def team_access_ends(user_ids, app):
+    """``(user_id, ended_at)`` of the latest ended team access of these people."""
+    return TeamAccessEnd.objects.filter(user_id__in=user_ids,app=app).values_list("user_id","ended_at")
 
 FREE_GROUPS=("privileged","operator")
 
@@ -62,6 +72,7 @@ def access_state(user):
         else: ends.append(trial.ends_at)
     if candidates:
         end,source=max(candidates,key=lambda row:row[0]); return AccessState("active",source,end)
+    ends.extend(end for _,end in team_access_ends((user.pk,),app))  # former members and payers
     ended=max(ends,default=None)
     # Operator decision 2026-10-16: nothing is deleted automatically. Without access the app stays read-only, without a date.
     return AccessState("read_only",None,ended)
@@ -150,15 +161,16 @@ def reverse_debit(owner, *, reference, reason):
         sources=list(TokenDebitSource.objects.filter(debit=debit).select_related("source").order_by("source_id"))
         if not sources:  # a debit from before sources were recorded
             row,created=TokenEntry.objects.get_or_create(account=account,kind="adjustment",reference=reversal_ref,defaults={"amount":abs(int(debit.amount)),"remaining":abs(int(debit.amount)),"purpose":purpose,"app":app})
+            if created: withhold_restored(account,[row],app)
             return row
-        now=timezone.now(); rows=[]
+        rows=[]; new=[]
         for part in sources:
-            expires_at=part.source.expires_at
-            spendable=expires_at is None or expires_at>now  # a portion whose source already expired is recorded, never spendable
             # One source keeps the plain reference; several get one row per source, `reversal-part:<reference>:<source pk>`.
             ref=reversal_ref if len(sources)==1 else f"reversal-part:{reference}:{part.source_id}"
-            row,created=TokenEntry.objects.get_or_create(account=account,kind="adjustment",reference=ref,defaults={"amount":part.amount,"remaining":part.amount if spendable else 0,"expires_at":expires_at,"purpose":purpose,"app":app})
+            row,created=TokenEntry.objects.get_or_create(account=account,kind="adjustment",reference=ref,defaults={"amount":part.amount,"remaining":part.amount,"expires_at":part.source.expires_at,"purpose":purpose,"app":app})
             rows.append(row)
+            if created: new.append(row)
+        if new: withhold_restored(account,new,app)  # expired, refunded and ended-pool portions stay unspendable
         return rows[0]
 def expire_tokens(now=None):
     now=now or timezone.now(); count=0

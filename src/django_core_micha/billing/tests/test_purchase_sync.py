@@ -2,12 +2,15 @@
 from datetime import timedelta
 
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from django_core_micha.billing.effective import resolve_effective_billing
 from django_core_micha.billing.models import BillingTeam, CentralPurchase, TokenAccount, TokenEntry
 from django_core_micha.billing.purchase_sync import sync_purchases
 from django_core_micha.billing.services import access_state, debit_tokens, token_balance
+from django_core_micha.billing.team_service import dissolve
 from django_core_micha.billing.tests.purchase_support import (
     APP, TEAM, TEAM_CATALOGUE, make_user, purchase, setup_central, travel,
 )
@@ -178,6 +181,27 @@ def test_invalid_items_are_skipped_without_aborting_the_others(central):
     assert (counts["invalid"], counts["applied"], counts["failed"]) == (len(invalid), 1, 0)
     assert list(CentralPurchase.objects.values_list("purchase_id", flat=True)) == ["good"]
     assert token_balance(user) == 100
+
+
+def test_values_that_would_break_a_lookup_never_block_the_other_items(central):
+    user = make_user()
+    central.purchases = [purchase(user, "nul\x00id"), purchase(user, "lone\ud800id"),
+                         purchase(user, "too-big", account_ref=str(2**63)),
+                         purchase(user, "padded", account_ref=f"0{user.pk}"), purchase(user, "good")]
+    counts = sync_purchases()
+    assert (counts["invalid"], counts["ignored"], counts["applied"], counts["failed"]) == (2, 2, 1, 0)
+    assert list(CentralPurchase.objects.values_list("purchase_id", flat=True)) == ["good"]
+    assert token_balance(user) == 100
+
+
+def test_an_active_team_purchase_with_a_dissolved_team_is_not_revived_and_writes_nothing(central):
+    central.purchases = [purchase(make_user(), kind="team_monthly", product_id=TEAM["id"])]
+    sync_purchases()
+    dissolve(BillingTeam.objects.get())
+    with CaptureQueriesContext(connection) as captured:
+        assert sync_purchases()["applied"] == 1
+    assert all(query["sql"].lstrip().upper().startswith("SELECT") for query in captured.captured_queries)
+    assert BillingTeam.objects.get().dissolved_at
 
 
 def test_purchase_moving_to_another_account_fails_without_aborting_the_others(central):

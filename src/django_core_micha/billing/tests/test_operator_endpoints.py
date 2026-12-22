@@ -9,7 +9,8 @@ from django.utils import timezone
 from django_core_micha.billing import operator
 from django_core_micha.billing.models import AICostRecord, TokenAccount, TokenEntry, TrialActivation
 from django_core_micha.billing.services import access_state, token_balance
-from django_core_micha.billing.tests.purchase_support import stored_purchase, stored_team
+from django_core_micha.billing.team_service import leave
+from django_core_micha.billing.tests.purchase_support import stored_purchase, stored_team, travel
 
 pytestmark=pytest.mark.django_db
 
@@ -74,8 +75,9 @@ def test_account_list_search_pagination_parity_and_fixed_query_count(django_asse
     sub(people[0]); trial(people[1]); stored_team(people[2],people[3],app=APP)
     responses=[]
     for size in (3,25):
-        # user count, user page, subscriptions, paid teams, team members, trials, token balances, operators, privileged users
-        with django_assert_num_queries(9):
+        # user count, user page, subscriptions, paid teams, team members, trials, ended team access, token balances,
+        # operators, privileged users
+        with django_assert_num_queries(10):
             responses.append(operator.accounts(request("get","/",admin,query=f"page_size={size}")))
     first=body(responses[0]); full=body(responses[1])
     assert first["count"]==26 and first["page_size"]==3 and full["count"]==26
@@ -129,6 +131,15 @@ def test_account_list_rows_match_access_state_for_every_kind_of_person():
     assert all("free_access" not in row for row in rows.values())
     assert body(operator.accounts(request("get","/",admin,query="q=pired")))["count"]==1
     assert body(operator.accounts(request("get","/",admin,query="q=UNIQUEUSER77")))["count"]==1
+
+
+def test_account_list_shows_a_former_member_the_end_of_the_team_access(monkeypatch):
+    admin=user("former-op@example.test",is_staff=True,is_superuser=True); member=user("former@example.test")
+    stored_team(user("former-payer@example.test"),member,app=APP)
+    moment=travel(monkeypatch,timedelta(days=1)); leave(member)
+    rows={r["user_id"]:r for r in body(operator.accounts(request("get","/",admin)))["results"]}
+    assert rows[member.pk]["access"]=={"status":"read_only","source":None,"ends_at":moment.isoformat()}
+    assert rows[member.pk]["plan_key"] is None and rows[member.pk]["term_ends_at"] is None
 
 
 def test_routes_are_wired_to_the_operator_views():

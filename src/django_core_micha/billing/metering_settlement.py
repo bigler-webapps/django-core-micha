@@ -7,6 +7,7 @@ from .fx import chf_pico
 from .metering import MeteringError, TOKEN_PICO, _credits, _fingerprint, _locked
 from .metering_prices import exact_duration_amount, exact_source_amount, normalize_audio_seconds
 from .models import AISettlement, AISettlementReversal, TokenEntry
+from .refunded_credits import withhold_restored
 from .services import debit_tokens
 
 
@@ -90,6 +91,9 @@ def reverse_ai_settlement(owner, reference, *, reason, now=None):
                 app=getattr(settings, "DCM_BILLING_APP", ""), created_at=now)
         account.fractional_carry_pico = after
         account.save(update_fields=("fractional_carry_pico",))
-        return AISettlementReversal.objects.create(settlement=settlement, reason=str(reason)[:120],
+        reversal = AISettlementReversal.objects.create(settlement=settlement, reason=str(reason)[:120],
             tokens_restored=restored, carry_before_pico=before, carry_after_pico=after,
             restore_entry=entry, created_at=now)
+        if entry:  # after the reversal exists: it links the restored credit to the debit's sources
+            withhold_restored(account, [entry], entry.app)
+        return reversal

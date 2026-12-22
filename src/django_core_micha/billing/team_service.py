@@ -4,6 +4,7 @@ A person is in at most one live team, as its payer or as a member. Every operati
 depends on one locks the person's user row first and the team row second.
 """
 import logging
+import unicodedata
 from dataclasses import dataclass
 
 from allauth.account.models import EmailAddress
@@ -18,6 +19,7 @@ from . import seat_invitations
 from .effective import billing_group
 from .models import BillingTeam, BillingTeamInvitation, BillingTeamMember, BillingTeamProject, CentralPurchase
 from .purchase_catalogue import entry
+from .services import record_team_access_end, subscription_access
 
 log = logging.getLogger(__name__)
 
@@ -27,6 +29,7 @@ OWN_ACCOUNT = "own_account"  # a group that pays no tokens anywhere
 PENDING = BillingTeamInvitation.PENDING
 _MAX_EMAIL = BillingTeamInvitation._meta.get_field("email").max_length
 _MAX_PROJECT_REF = BillingTeamProject._meta.get_field("project_ref").max_length
+_MAX_NAME = BillingTeam._meta.get_field("own_name").max_length
 
 
 class TeamError(Exception):
@@ -88,6 +91,9 @@ def paying_source(user, project_ref):
 
 
 def team_name(team):
+    """The payer's own name of the team, else the product name."""
+    if team.own_name:
+        return team.own_name
     row = entry(team.purchase.product_id)
     name = row.get("name") if row else None
     return name if isinstance(name, str) and name.strip() else team.purchase.product_id
@@ -163,6 +169,29 @@ def invited_addresses(team, user_ids):
             for user_id in user_ids}
 
 
+def _own_name(value):
+    """The trimmed own name, or None to return to the product name."""
+    if value is None:
+        return None
+    if isinstance(value, str):
+        name = value.strip()
+        if not name:
+            return None
+        # Control characters and lone surrogates; the latter cannot be stored at all.
+        if len(name) <= _MAX_NAME and not any(unicodedata.category(char) in ("Cc", "Cs") for char in name):
+            return name
+    raise TeamError("invalid_name", 400)
+
+
+@transaction.atomic
+def rename(team, payer, name):
+    """Set or clear the team's own name and return the team."""
+    locked = _payer_team(team, payer)
+    locked.own_name = _own_name(name)
+    locked.save(update_fields=("own_name",))
+    return locked
+
+
 @transaction.atomic
 def invite(team, payer, email):
     """Invite an address; the answer is the same whoever, if anyone, holds it."""
@@ -195,9 +224,11 @@ def remove_member(team, payer, user_id):
         raise TeamError("not_team_payer", 403)
     _lock_user(user_id)
     team = _payer_team(team, payer)
-    removed, _ = team.members.filter(user_id=user_id).delete()
-    if not removed:
+    membership = team.members.filter(user_id=user_id).first()
+    if membership is None:
         raise TeamError("unknown_member", 404)
+    _record_access_end(team, [user_id])
+    membership.delete()
 
 
 @transaction.atomic
@@ -206,8 +237,21 @@ def leave(user):
     membership = BillingTeamMember.objects.filter(user_id=user.pk).first()
     if membership is None:
         raise TeamError("not_team_member", 403)
-    _lock_team(membership.team_id)
+    team = _lock_team(membership.team_id)
+    if team:
+        _record_access_end(team, [user.pk])
     BillingTeamMember.objects.filter(pk=membership.pk).delete()
+
+
+def _record_access_end(team, user_ids):
+    """Keep when these people's access through the team ended: now while it ran, else when it stopped."""
+    now = timezone.now()
+    runs_until, stopped_at = subscription_access(team.purchase, now)
+    ended_at = now if runs_until else stopped_at
+    if ended_at is None:
+        return
+    for user_id in user_ids:
+        record_team_access_end(user_id, team.purchase.app, ended_at)
 
 
 def _close(invitation, status):
@@ -252,6 +296,9 @@ def accept(user, invitation_id):
         raise TeamError("team_full", 409)
     BillingTeamMember.objects.create(team=invitation.team, user_id=user.pk)
     _close(invitation, BillingTeamInvitation.ACCEPTED)
+    # The person has their place: invitations to their other verified addresses must not hold further ones.
+    invitation.team.invitations.filter(status=PENDING, email__in=_verified_emails(user)).update(
+        status=BillingTeamInvitation.ENDED)
     return invitation.team
 
 
@@ -313,6 +360,7 @@ def dissolve(team):
         return
     team.dissolved_at = timezone.now()
     team.save(update_fields=("dissolved_at",))
+    _record_access_end(team, [team.payer_id, *team.members.values_list("user_id", flat=True)])
     team.members.all().delete()
     team.projects.all().delete()
     team.invitations.filter(status=PENDING).update(status=BillingTeamInvitation.ENDED)

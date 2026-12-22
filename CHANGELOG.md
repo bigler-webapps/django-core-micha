@@ -31,6 +31,14 @@
 - Migrations, forward-only: `dcm_billing.0029` DELETES every token account owned by a team package, with its ledger entries, reservations and settlements; `dcm_billing.0030` DROPS the tables and columns of the removed parts with their data; `dcm_ai_policy.0010` releases every guard reservation still open on the removed team route and `dcm_ai_policy.0011` removes the guard mode `team` and `team_reservation_id`; a call in flight on the team route at the upgrade is charged to nobody.
 - Removed settings, each one still set fails the system check `dcm_ai_policy.E001`: `DCM_BILLING_FILE`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `DCM_BILLING_AUTOMATIC_TAX`, `DCM_BILLING_SUCCESS_URL`, `DCM_BILLING_CANCEL_URL`, `DCM_BILLING_CHECKOUT_CONTEXTS`, `DCM_BILLING_TEAM_CONTEXT`, `DCM_BILLING_PORTAL_RETURN_URL`, `DCM_BILLING_WITHDRAWAL_ENABLED`, `DCM_BILLING_DECLARATION_CONFIRM_URL`, `DCM_BILLING_CANCELLATION_URL`, `DCM_BILLING_REMINDER_ENABLED` and `DCM_BILLING_REMINDER_LANGUAGE_FALLBACK`.
 - The next release is the joint major; apps adapt when they move to it.
+- DCM-BILL-33 (corrections to the purchase and team code, part of the joint major; no version bump here):
+  - After a refund no token of the purchase is spendable, also none a reversed debit or a reversed AI settlement gave back before or after it; portions `reverse_debit` cannot make spendable (refunded, expired, pool of a dissolved team) get an `expiry` ledger row.
+  - A purchase item without a valid `updated_at` is invalid. A sync run writes nothing for unchanged purchases, and its queries do not grow with them.
+  - `checkout/` and `checkout/attempts/<reference>/` share one full sync per app in 10 seconds; inside that window the repeat of an ended subscription checkout can answer `409 payments_refused` until a later try.
+  - Accepting a team invitation closes the person's other pending invitations of that team; received invitations in `GET team/` carry `period_end`.
+  - `access.ends_at` names the end of team access for former members and payers, kept in the new model `TeamAccessEnd` (migration `dcm_billing.0031`).
+  - App API, additive only: `purchases[]` rows carry `currency`, `amount_minor` (both null when BCO sends none) and `refunded_at`; `me/` adds `price_card_audio`; `team` of `GET team/` carries `period_end` and, for the payer, `own_name`.
+  - New: `POST team/name/` lets the payer name the team; every `name` and `team_name` of the team API shows that name, else the product name. Migration `dcm_billing.0032` adds the nullable price and name columns.
 
 ## 3.87.0
 

@@ -13,6 +13,7 @@ from . import team_service
 from .central_payments import CentralPaymentClient, CentralRefused, CentralUnavailable
 from .models import BillingTeam, CentralPurchase, TokenAccount, TokenEntry
 from .purchase_catalogue import declared_features, features_setting_problem
+from .refunded_credits import refunded_tokens, remove_credits
 from .services import credit_purchase, grant_tokens
 
 log = logging.getLogger(__name__)
@@ -22,6 +23,10 @@ KINDS = (*SUBSCRIPTION_KINDS, "token_package")
 STATUSES = ("pending", "active", "cancel_scheduled", "ended", "refunded")
 ENTITLING = CentralPurchase.ENTITLING
 _MAX_ID = 200  # the ledger references built from the id must fit their column
+_PRICE_FIELDS = ("currency", "amount_minor")  # informational; an unusable value is stored as null
+_STATE_FIELDS = ("product_id", "kind", "status", "period_start", "period_end", "tokens_per_period",
+                 "remote_updated_at", *_PRICE_FIELDS)
+_REQUEST_SYNC_SECONDS = 10
 
 
 class InvalidPurchase(ValueError):
@@ -29,8 +34,9 @@ class InvalidPurchase(ValueError):
 
 
 def _text(value, limit):
-    if not isinstance(value, str) or not value or len(value) > limit:
-        raise InvalidPurchase("invalid_purchase")
+    if not isinstance(value, str) or not value or len(value) > limit or "\x00" in value:
+        raise InvalidPurchase("invalid_purchase")  # a NUL would fail the lookup of the whole list
+    value.encode()  # so would a lone surrogate; UnicodeEncodeError is a ValueError
     return value
 
 
@@ -41,6 +47,16 @@ def _time(value):
     if parsed is None or timezone.is_naive(parsed):
         raise InvalidPurchase("invalid_purchase")
     return parsed
+
+
+def _currency(value):
+    """A three-letter currency code, else None."""
+    return value if isinstance(value, str) and len(value) == 3 and value.isascii() and value.isalpha() else None
+
+
+def _amount(value):
+    """A non-negative amount in minor units that fits its column, else None."""
+    return value if type(value) is int and 0 <= value < 2**63 else None
 
 
 def parse_purchase(item):
@@ -60,6 +76,8 @@ def parse_purchase(item):
         }
     except ValueError:
         return None
+    if data["remote_updated_at"] is None:  # without it an older list cannot be told from a newer one
+        return None
     tokens = item.get("tokens_per_period")
     tokens = 0 if tokens is None else tokens
     if type(tokens) is not int or not 0 <= tokens < 2**63 or data["status"] not in STATUSES:
@@ -69,37 +87,33 @@ def parse_purchase(item):
             and not (data["period_start"] and data["period_end"])):
         return None
     data["tokens_per_period"] = tokens
+    data["currency"] = _currency(item.get("currency"))
+    data["amount_minor"] = _amount(item.get("amount_minor"))
     return data
 
 
-def _user_for(account_ref):
+def _users_for(account_refs):
+    """The accounts named by the references, in one query; a reference that names none is left out."""
     model = get_user_model()
-    try:
-        user = model.objects.filter(pk=model._meta.pk.to_python(account_ref)).first()
-    except (ValidationError, ValueError, OverflowError):
-        return None
-    return user if user is not None and str(user.pk) == account_ref else None
-
-
-def _remove_credits(account, credits, prefix, purpose, app):
-    """Empty the given credit entries of one account, with one ledger row each."""
-    for row in credits.select_for_update().filter(account=account, remaining__gt=0):
-        removed = row.remaining
-        row.remaining = 0
-        row.save(update_fields=("remaining",))
-        TokenEntry.objects.get_or_create(account=account, kind="expiry", reference=f"{prefix}:{row.pk}",
-            defaults={"amount": -removed, "purpose": purpose, "app": app})
+    keys = []
+    for account_ref in set(account_refs):
+        try:
+            key = model._meta.pk.to_python(account_ref)
+        except (ValidationError, ValueError, OverflowError):
+            continue
+        if str(key) == account_ref and not (isinstance(key, int) and not -2**63 <= key < 2**63):
+            keys.append(key)
+    return {str(user.pk): user for user in model.objects.filter(pk__in=keys)}
 
 
 def _remove_refunded(user, purchase_id, app):
-    """Take the remaining tokens of one refunded purchase out of the user's account."""
+    """Take the remaining tokens of one refunded purchase, restored ones included, out of the user's account."""
     account = TokenAccount.objects.select_for_update().filter(user=user).first()
     if account is None:
         return
-    reference = f"purchase:{purchase_id}"
-    credits = TokenEntry.objects.filter(
-        Q(reference=reference) | Q(reference__startswith=f"{reference}:"), kind__in=("grant", "purchase"))
-    _remove_credits(account, credits, "refund", "refunded purchase", app)
+    tokens = refunded_tokens(account, [purchase_id])
+    remove_credits(account, TokenEntry.objects.filter(pk__in=list(tokens)), "refund", "refunded purchase", app,
+                   limits=tokens)
 
 
 def _end_team(row, app):
@@ -110,7 +124,7 @@ def _end_team(row, app):
     account = TokenAccount.objects.select_for_update().filter(team=team).first()
     if account:  # everything left, restored portions of reversed usage included
         refunded = row.status == "refunded"
-        _remove_credits(account, TokenEntry.objects.filter(kind__in=("grant", "purchase", "adjustment")),
+        remove_credits(account, TokenEntry.objects.filter(kind__in=("grant", "purchase", "adjustment")),
             "refund" if refunded else "ended", "refunded purchase" if refunded else "ended team", app)
     team_service.dissolve(team)
 
@@ -143,6 +157,11 @@ def _grant(user, row):
         _grant_period(user, row)
 
 
+def _missing_price_fields(row, data):
+    """The price fields the stored row lacks and ``data`` carries: all that a refunded purchase still takes."""
+    return [field for field in _PRICE_FIELDS if getattr(row, field) is None and data[field] is not None]
+
+
 def apply_purchase(user, app, data):
     """Store one parsed purchase state of ``user`` and apply its effects; returns the row."""
     with transaction.atomic():
@@ -153,10 +172,16 @@ def apply_purchase(user, app, data):
         elif row.user_id != user.pk:
             raise InvalidPurchase("purchase_account_changed")
         stored, incoming = row.remote_updated_at, data["remote_updated_at"]
-        if row.refunded_at or (stored and incoming and incoming < stored):
-            return row  # a refund is final, and a list fetched before a newer state never overwrites it
-        for field in ("product_id", "kind", "status", "period_start", "period_end", "tokens_per_period",
-                      "remote_updated_at"):
+        if stored and incoming < stored:
+            return row  # a list fetched before a newer state never overwrites it
+        if row.refunded_at:  # a refund is final; only price details the row never had are added
+            missing = _missing_price_fields(row, data)
+            if missing:
+                for field in missing:
+                    setattr(row, field, data[field])
+                row.save(update_fields=(*missing, "updated_at"))
+            return row
+        for field in _STATE_FIELDS:
             setattr(row, field, data[field])
         if row.status == "refunded":
             row.refunded_at = row.refunded_at or timezone.now()
@@ -171,8 +196,90 @@ def apply_purchase(user, app, data):
         return row
 
 
+def _period_grant_due(row):
+    """Whether a running, paid subscription period has not been granted yet."""
+    return bool(row.kind in SUBSCRIPTION_KINDS and row.status in ENTITLING and row.tokens_per_period
+                and row.period_start != row.granted_period_start)
+
+
+def _needs_nothing(row, data, teams, live_payers):
+    """Whether applying ``data`` to the stored ``row`` would change nothing; in doubt it is applied.
+
+    ``teams`` maps a purchase to whether its team is dissolved, ``live_payers`` pay a live team.
+    """
+    if row is None or str(row.user_id) != data["account_ref"]:
+        return False
+    if row.remote_updated_at and data["remote_updated_at"] < row.remote_updated_at:
+        return True  # apply_purchase keeps the stored state
+    if row.refunded_at:
+        return not _missing_price_fields(row, data)
+    if any(getattr(row, field) != data[field] for field in _STATE_FIELDS):
+        return False
+    if row.kind == "team_monthly":
+        if row.pk not in teams:  # a paid team without one waits while the payer's other team is live
+            return row.status not in ENTITLING or row.user_id in live_payers
+        if teams[row.pk]:  # dissolved, never revived
+            return True
+        if row.status in ("ended", "refunded"):
+            return False
+    return not _period_grant_due(row)
+
+
+def _split_unchanged(items, app):
+    """The items to apply and those that would change nothing, with the same queries for any number of them."""
+    rows = {row.purchase_id: row for row in
+            CentralPurchase.objects.filter(app=app, purchase_id__in=[data["purchase_id"] for data in items])}
+    team_rows = [row for row in rows.values() if row.kind == "team_monthly"]
+    found = BillingTeam.objects.filter(
+        Q(purchase__in=team_rows) | Q(payer_id__in=[row.user_id for row in team_rows], dissolved_at__isnull=True)
+    ).values_list("purchase_id", "payer_id", "dissolved_at")
+    teams, live_payers = {}, set()
+    for purchase_id, payer_id, dissolved_at in found:
+        teams[purchase_id] = dissolved_at is not None
+        if dissolved_at is None:
+            live_payers.add(payer_id)
+    changed, unchanged = [], []
+    for data in items:
+        same = _needs_nothing(rows.get(data["purchase_id"]), data, teams, live_payers)
+        (unchanged if same else changed).append(data)
+    return changed, unchanged
+
+
+def _apply_all(items, app, counts):
+    if not items:
+        return
+    users = _users_for(data["account_ref"] for data in items)
+    for data in items:
+        user = users.get(data["account_ref"])
+        if user is None:
+            counts["ignored"] += 1
+            continue
+        try:
+            apply_purchase(user, app, data)
+        except Exception as exc:
+            log.error("Purchase state could not be applied (%s)", type(exc).__name__)
+            counts["failed"] += 1
+        else:
+            counts["applied"] += 1
+
+
+def request_sync_due(app):
+    """Whether a request may run the full sync now: once per app in 10 seconds, shared by all requests.
+
+    A cache failure means no (fail closed); the scheduled run still applies every state.
+    """
+    from django.core.cache import cache
+    try:
+        return bool(cache.add(f"dcm-billing-request-sync:{app}", 1, timeout=_REQUEST_SYNC_SECONDS))
+    except Exception:
+        return False
+
+
 def sync_purchases(client=None):
-    """Fetch the whole purchase list once and apply each state; one bad item never stops the others."""
+    """Fetch the whole purchase list once and apply each state; one bad item never stops the others.
+
+    An item that would change nothing counts as applied and is not written again.
+    """
     app = getattr(settings, "DCM_BILLING_APP", "")
     counts = {"applied": 0, "ignored": 0, "invalid": 0, "failed": 0, "refused": 0, "unavailable": False}
     try:
@@ -184,23 +291,22 @@ def sync_purchases(client=None):
         log.error("Purchase list refused (status %s)", exc.status)
         counts["refused"] = 1
         return counts
+    parsed = []
     for item in items:
         data = parse_purchase(item)
         if data is None:
             log.error("Purchase item with an invalid shape ignored")
             counts["invalid"] += 1
-            continue
-        user = _user_for(data["account_ref"]) if data["kind"] in KINDS else None
-        if user is None:
+        elif data["kind"] not in KINDS:
             counts["ignored"] += 1
-            continue
-        try:
-            apply_purchase(user, app, data)
-        except Exception as exc:
-            log.error("Purchase state could not be applied (%s)", type(exc).__name__)
-            counts["failed"] += 1
         else:
-            counts["applied"] += 1
+            parsed.append(data)
+    changed, unchanged = _split_unchanged(parsed, app)
+    _apply_all(changed, app, counts)
+    if counts["applied"] and unchanged:  # an applied change can free another purchase, e.g. a waiting team
+        changed, unchanged = _split_unchanged(unchanged, app)
+        _apply_all(changed, app, counts)
+    counts["applied"] += len(unchanged)
     return counts
 
 

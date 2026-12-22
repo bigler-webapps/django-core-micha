@@ -37,13 +37,20 @@ def _team_api(view):
     return wrapped
 
 
+def _period_end(team):
+    end = team.purchase.period_end
+    return end.isoformat() if end else None
+
+
 def _team_body(user, team):
     """The user's own team; only the payer sees members, invitations and the member cap."""
     is_payer = team.payer_id == user.pk
     body = {"role": "payer" if is_payer else "member", "name": team_service.team_name(team),
             "payer_name": payer_name(team.payer), "pool_balance": token_balance(team),
+            "period_end": _period_end(team),  # the pool's tokens expire then
             "projects": list(team.projects.order_by("pk").values_list("project_ref", flat=True))}
     if is_payer:
+        body["own_name"] = team.own_name
         body["max_members"] = team_service.max_members(team)
         members = list(team.members.select_related("user").order_by("created_at", "pk"))
         # Never the account's primary address: the payer only learns what they typed themselves.
@@ -60,7 +67,8 @@ def _team_body(user, team):
 def _received(row):
     team = row.invitation.team
     return {"id": row.invitation.pk, "team_name": team_service.team_name(team),
-            "payer_name": payer_name(team.payer), "can_accept": row.can_accept}
+            "payer_name": payer_name(team.payer), "can_accept": row.can_accept,
+            "period_end": _period_end(team)}
 
 
 @require_GET
@@ -71,13 +79,13 @@ def overview(request):
             "invitations": [_received(row) for row in team_service.open_invitations_for(request.user)]}
 
 
-def _body_email(request):
-    """The ``email`` of the JSON body; None for a malformed body, which the service refuses."""
+def _body_field(request, key, missing=None):
+    """One field of the JSON body; ``missing`` also for a malformed body. The service refuses unusable values."""
     try:
         data = json.loads(request.body or b"{}")
     except (ValueError, UnicodeDecodeError):
-        return None
-    return data.get("email") if isinstance(data, dict) else None
+        return missing
+    return data.get(key, missing) if isinstance(data, dict) else missing
 
 
 @csrf_protect
@@ -85,7 +93,17 @@ def _body_email(request):
 @_team_api
 def invitations(request):
     team = team_service.team_of(request.user)
-    return team_service.invite(team, request.user, _body_email(request)), 202
+    return team_service.invite(team, request.user, _body_field(request, "email")), 202
+
+
+@csrf_protect
+@require_POST
+@_team_api
+def rename(request):
+    team = team_service.team_of(request.user)
+    # ``null`` clears the own name, so an absent field or a broken body must not read as it.
+    team = team_service.rename(team, request.user, _body_field(request, "name", missing=False))
+    return {"name": team_service.team_name(team), "own_name": team.own_name}
 
 
 @csrf_protect

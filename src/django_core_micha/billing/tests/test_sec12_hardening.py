@@ -123,7 +123,7 @@ def test_pending_attempt_is_pulled_once_within_the_window_and_terminal_never(pul
     assert response.status_code == 200 and pull_setup.call_count == 1
 
 
-def test_pull_window_is_per_attempt_and_ten_seconds(pull_setup, monkeypatch):
+def test_pull_window_is_shared_by_all_attempts_of_the_app_and_ten_seconds(pull_setup, monkeypatch):
     user = make_user("sec12-window")
     keys = []
     real_add = cache.add
@@ -135,5 +135,5 @@ def test_pull_window_is_per_attempt_and_ten_seconds(pull_setup, monkeypatch):
     first, second = make_attempt(user, "sec12-window-0001"), make_attempt(user, "sec12-window-0002")
     for attempt in (first, second, first, second):
         assert get_attempt(user, attempt).status_code == 200
-    assert pull_setup.call_count == 2  # one pull per attempt, not one for all
-    assert len({key for key, _ in keys}) == 2 and {timeout for _, timeout in keys} == {10}
+    assert pull_setup.call_count == 1  # one sync applies everybody's purchases
+    assert len({key for key, _ in keys}) == 1 and {timeout for _, timeout in keys} == {10}
