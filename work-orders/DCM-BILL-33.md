@@ -14,6 +14,13 @@ WO-Format: 2
   - **Invitations.** Accepting an invitation closes the team's other pending invitations to verified addresses of the same person, so they take no place.
   - **Invitation date.** `GET team/` returns `period_end` (ISO date-time or null) for each invitation addressed to the user: the end of the inviting team's current period (prototype row INV-V1).
   - **Former members.** A person who left, was removed or whose team dissolved gets the end of that access as `access.ends_at` instead of null.
+  - **Purchase details in `me/`** (operator decision 2026-12-22). Each row of `purchases[]` also carries `currency` and `amount_minor` (both null when BCO sent none; such an item is still applied) and `refunded_at` (ISO date-time or null).
+  - **Team period** (operator decision 2026-12-22). `GET team/` returns `period_end` (ISO date-time or null) of the team's current period to payer and members: the date the pool's tokens expire.
+  - **Speech prices** (operator decision 2026-12-22). `me/` also returns `price_card_audio`: per speech route of the app configuration `{usd_per_audio_second, tokens_per_audio_second}`, `{}` without speech prices. `price_card` stays as it is.
+  - **Team name** (operator decision 2026-12-22). The payer can name the team:
+    - `POST team/name/` with `{name}`, payer only (403 `not_team_payer` for everyone else, as for the other payer actions). The name is trimmed, 1 to 80 characters without control characters, otherwise 400 `invalid_name`; null or an empty name returns to the product name.
+    - Every `name` and `team_name` of the team API shows the own name, else the product name as today; the payer's `team/` answer also has `own_name` (string or null).
+    - A new team after a dissolved one starts without an own name.
 - Existing capabilities: `purchase_sync.py`, `team_service.py`, `services.access_state`, the cache throttle of `views._attempt_pull_due`, the BCO test fake.
 
 ## Scope + non-goals
@@ -25,12 +32,13 @@ WO-Format: 2
 
 ## Tier · precondition / gate
 - Tier: 3 (billing).
-- Effort: 5/10.
+- Effort: 6/10.
 - Precondition: DCM-BILL-30 has landed on `main`.
 - Rollback stance: forward-only, as for the package.
 
 ## Risks
-- **A skipped unchanged item hides a missing grant.** An item counts as unchanged only when its stored state and its granted period both match.
+- **Additive contract.** ui-core-micha 5.0.0 is built on today's answers: no existing field changes its name, type or meaning. BCO delivers the price fields with BCO-AI-24, which may land after this WO.
+- **A skipped unchanged item hides a missing grant.** A purchase stored before the price fields arrived must still receive them. An item counts as unchanged only when its stored state and its granted period both match.
 
 ## Required evidence
 - DCM-BILL-33-T1: the billing suite, with one test per outcome above; the refund test covers a debit reversed before and after the refund; the cost test compares the queries of a second run with 1 and with 100 unchanged purchases; a second team purchase after the first team ended creates a new team.
@@ -46,6 +54,8 @@ WO-Format: 2
 - Access: `src/django_core_micha/billing/services.py` (`access_state`), `src/django_core_micha/billing/operator.py` (`_access`, the same rule in bulk)
 - Sync triggers in requests: `src/django_core_micha/billing/views.py` (`checkout_attempt`, `_attempt_pull_due`), `src/django_core_micha/billing/purchase_checkout.py` (`start_checkout`)
 - Invitations: `src/django_core_micha/billing/team_service.py` (`accept`, `open_invitations_for`), `src/django_core_micha/billing/team_views.py` (`_received`)
+- Purchase rows and price card: `src/django_core_micha/billing/views.py` (`_purchase_row`, `_purchase_state`), `models.py` (`CentralPurchase`, `BillingTeam`), `src/django_core_micha/ai_policy/app_config.py` (`prices`), `ai_guard.py` (`price_card`); additive migration after `0030`
+- Team name and period: `team_service.py` (`team_name`), `team_views.py` (`_team_body`), `urls.py`
 - BCO contract, read only: `bigler-consult/docs/api-contract.md`, `bigler-consult/backend/finance/purchase_views.py`
 - Tests: `src/django_core_micha/billing/tests/test_purchase_sync.py`, `test_team_pool.py`, `test_team_api.py`, `central_fakes.py`
 - Environment: PostgreSQL for the lock and query-count tests.
@@ -80,5 +90,7 @@ Register through `wo.py`. No version bump in this WO: dcm 4.0.0 is approved by t
 ## Gate record
 
 Gate #1 approved by the operator 2026-12-22 (BCO Expertenchat, answer "Beide freigeben und starten" to the handover question for BCO-AI-24 and DCM-BILL-33)
+
+Amendment approved by the operator 2026-12-22 (BCO Expertenchat, answers "Alle ergänzen (Empfohlen)" to the question about the fields the subscription page misses and "Eigener Name" to the question about the team name): purchase details, team period, speech prices and team name, with their additive columns
 
 ## Completion
