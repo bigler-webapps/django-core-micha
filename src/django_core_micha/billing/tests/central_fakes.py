@@ -30,11 +30,15 @@ class FakeCentral:
             item["status"] = "cancel_scheduled" if parts[3] == "cancel" else "active"
             return 200, dict(item)
         if method == "POST" and path == "/v1/checkouts":
+            # as the real service: exactly the six fields, a locale of de, en or fr, and no session end
+            if (set(body) != {"purchase_ref", "product_id", "account_ref", "currency", "locale", "return_context"}
+                    or body["currency"] not in ("chf", "usd", "eur") or body["locale"] not in ("de", "en", "fr")):
+                return 400, {"code": "payments_refused"}
             reference = body["purchase_ref"]
             if reference in self.sessions and self.sessions[reference][0] != body:
                 return 409, {"code": "idempotency_key_reused"}
             result = {"provider_ref": "provider-" + reference, "url": "https://example.test/checkout",
-                      "expires_at": "2099-01-01T00:00:00+00:00"}
+                      "expires_at": None}
             self.sessions.setdefault(reference, (dict(body), result))
             return 200, result
         return 404, {"code": "not_found"}

@@ -9,7 +9,9 @@ from django_core_micha.billing.tests.purchase_support import CREDENTIAL, setup_c
 pytestmark = pytest.mark.django_db
 
 CALLS = [
-    (lambda client: client.create_checkout({"purchase_ref": "ref"}), "POST", "/v1/checkouts"),
+    (lambda client: client.create_checkout({"purchase_ref": "ref", "product_id": "personal", "account_ref": "1",
+                                            "currency": "chf", "locale": "de", "return_context": "app"}),
+     "POST", "/v1/checkouts"),
     (lambda client: client.list_purchases(), "GET", "/v1/purchases/"),
     (lambda client: client.cancel_purchase("p-1"), "POST", "/v1/purchases/p-1/cancel"),
     (lambda client: client.resume_purchase("p-1"), "POST", "/v1/purchases/p-1/resume"),

@@ -95,6 +95,14 @@ def test_command_fails_when_the_declaration_does_not_arrive(central, monkeypatch
         call_command("billing_sync_purchases")
 
 
+def test_an_unusable_setting_is_never_sent_as_the_declaration(central, declarations, settings):
+    from django.core.management.base import CommandError
+    settings.DCM_BILLING_FEATURES = [{"key": "export", "label": "Export"}, {"key": "broken"}]
+    with pytest.raises(CommandError):
+        call_command("billing_sync_purchases")
+    assert declarations == []
+
+
 def test_command_fails_on_an_invalid_purchase_item(central, declarations):
     from django.core.management.base import CommandError
     central.purchases = [{"id": "broken"}]

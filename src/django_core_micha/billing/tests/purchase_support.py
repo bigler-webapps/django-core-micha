@@ -26,14 +26,62 @@ CATALOGUE = [SUBSCRIPTION, PACKAGE, TRIAL]
 urlpatterns = [path("api/billing/", include("django_core_micha.billing.urls"))]
 
 
+CHECKOUT_FIELDS = {"purchase_ref", "product_id", "account_ref", "currency", "locale", "return_context"}
+PRODUCT_KINDS = {SUBSCRIPTION["id"]: "personal_monthly", PACKAGE["id"]: "token_package"}
+
+
 class FakePayments:
-    """The central payment service: serves ``purchases`` and records every call."""
+    """The central payment service: serves ``purchases`` and records every call.
+
+    ``POST /v1/checkouts`` behaves as the real service does (bigler-consult ``checkout_views`` and
+    ``central_checkout``): exactly the six body fields, ``locale`` one of de, en, fr, the same reference with the
+    same body answers the same session, another body under it is 409 ``idempotency_key_reused``, a second
+    subscription is 409 ``already_subscribed``, any other checkout of the account while one is pending is 409
+    ``payments_refused``, a session that ended is refused 409 ``payments_refused``, and ``expires_at`` is null.
+    """
 
     def __init__(self):
         self.calls = []
         self.purchases = []
         self.replies = {}  # (method, path) -> (status, body), overrides the default answer
         self.down = False
+        self.checkouts = {}  # purchase_ref -> {"body", "open"}
+
+    def end_session(self, reference):
+        """The hosted session ended unpaid: its purchase is over and the reference is refused from now on."""
+        self.checkouts[reference]["open"] = False
+        for item in self.purchases:
+            if item["id"] == "pur-" + reference:
+                item["status"] = "ended"
+
+    def _checkout(self, body):
+        if (not isinstance(body, dict) or set(body) != CHECKOUT_FIELDS
+                or not all(isinstance(body[key], str) and 0 < len(body[key]) <= 128 for key in
+                           ("purchase_ref", "product_id", "account_ref", "return_context"))
+                or body["currency"] not in ("chf", "usd", "eur") or body["locale"] not in ("de", "en", "fr")):
+            return 400, {"code": "payments_refused"}
+        reference = body["purchase_ref"]
+        known = self.checkouts.get(reference)
+        if known is None:
+            kind = PRODUCT_KINDS.get(body["product_id"])
+            if kind is None:
+                return 404, {"code": "unknown_product"}
+            live = [item for item in self.purchases if item["account_ref"] == body["account_ref"]
+                    and item["status"] in ("pending", "active", "cancel_scheduled")]
+            if kind == "personal_monthly" and any(item["kind"] == kind for item in live):
+                return 409, {"code": "already_subscribed"}
+            if any(item["status"] == "pending" for item in live):
+                return 409, {"code": "payments_refused"}
+            known = self.checkouts[reference] = {"body": dict(body), "open": True}
+            self.purchases.append({"id": "pur-" + reference, "account_ref": body["account_ref"],
+                "product_id": body["product_id"], "kind": kind, "status": "pending", "period_start": None,
+                "period_end": None, "tokens_per_period": 0, "updated_at": timezone.now().isoformat()})
+        elif known["body"] != body:
+            return 409, {"code": "idempotency_key_reused"}
+        if not known["open"]:
+            return 409, {"code": "payments_refused"}
+        return 200, {"provider_ref": "provider-" + reference, "url": "https://pay.example.test/session",
+                     "expires_at": None}
 
     def __call__(self, method, path, body, headers, timeout):
         self.calls.append((method, path, dict(body) if body is not None else None, dict(headers)))
@@ -44,8 +92,7 @@ class FakePayments:
         if (method, path) == ("GET", "/v1/purchases/"):
             return 200, {"purchases": [dict(item) if isinstance(item, dict) else item for item in self.purchases]}
         if (method, path) == ("POST", "/v1/checkouts"):
-            return 200, {"provider_ref": "provider-" + body["purchase_ref"], "url": "https://pay.example.test/session",
-                         "expires_at": (timezone.now() + timedelta(hours=1)).isoformat()}
+            return self._checkout(body)
         return 404, {"code": "not_found"}
 
     @property

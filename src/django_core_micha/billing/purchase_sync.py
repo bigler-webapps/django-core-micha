@@ -11,7 +11,7 @@ from django.utils.dateparse import parse_datetime
 
 from .central_payments import CentralPaymentClient, CentralRefused, CentralUnavailable
 from .models import CentralPurchase, TokenAccount, TokenEntry
-from .purchase_catalogue import declared_features
+from .purchase_catalogue import declared_features, features_setting_problem
 from .services import credit_purchase, grant_tokens
 
 log = logging.getLogger(__name__)
@@ -168,6 +168,9 @@ def sync_purchases(client=None):
 def sync_features(transport=None):
     """Send the declared feature list, also when unchanged; returns success and never raises."""
     try:
+        if features_setting_problem():  # an unusable setting would replace the central declaration with a partial list
+            log.error("Feature declaration not sent: DCM_BILLING_FEATURES is unusable")
+            return False
         if transport is None:
             from django_core_micha.ai_policy.transport import EnrollmentTransport
             transport = EnrollmentTransport()

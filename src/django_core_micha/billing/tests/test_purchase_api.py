@@ -89,16 +89,19 @@ def test_checkout_and_its_attempt_until_the_purchase_arrives(central):
     client = _client(user)
     response = _post(client, "checkout/", {"product_id": "personal", "currency": "chf"})
     assert response.status_code == 200
-    assert response.json() == {"url": "https://pay.example.test/session"}
     reference = central.calls[0][2]["purchase_ref"]
+    body = response.json()
+    assert body["url"] == "https://pay.example.test/session"  # the reference comes back with the checkout
+    assert (body["attempt"]["reference"], body["attempt"]["status"]) == (reference, "open")
 
     attempt = client.get(f"{PREFIX}checkout/attempts/{reference}/").json()
     assert attempt["url"] == "https://pay.example.test/session"
     assert (attempt["attempt"]["reference"], attempt["attempt"]["status"]) == (reference, "open")
     assert _client(make_user("stranger")).get(f"{PREFIX}checkout/attempts/{reference}/").status_code == 404
 
-    central.purchases = [purchase(user)]
-    sync_purchases()
+    from django.core.cache import cache
+    cache.clear()  # the poll of the attempt is throttled to one pull in ten seconds
+    central.purchases = [purchase(user)]  # paid; the view's own pull picks it up
     attempt = client.get(f"{PREFIX}checkout/attempts/{reference}/").json()
     assert attempt["attempt"]["status"] == "paid"
     assert attempt["url"] is None

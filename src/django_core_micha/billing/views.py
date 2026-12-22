@@ -15,7 +15,7 @@ from .config import load_billing_config
 from .models import TeamPackage, TeamSeat, AICostRecord, TokenEntry, CheckoutAttempt, CentralPurchase, Contract
 from .purchase_actions import PurchaseActionError, cancel, resume
 from .purchase_catalogue import entries, features_of, declared_features
-from .purchase_checkout import PurchaseCheckoutError, new_attempt_reference, start_checkout
+from .purchase_checkout import PurchaseCheckoutError, attempt_status, new_attempt_reference, start_checkout
 from .purchase_sync import sync_purchases
 from .services import access_state, token_balance, models_q_expiry
 from .models import StripeEvent
@@ -215,8 +215,9 @@ def checkout(request):
         try: locale = _checkout_locale(data)
         except ValueError: return JsonResponse({"detail":"invalid_locale"},status=400)
     if isinstance(data,dict) and "product_id" in data:  # central purchase path; a plan_key body is the legacy path
-        try: return JsonResponse(start_checkout(request.user,data["product_id"],data.get("currency"),locale))
+        try: attempt=start_checkout(request.user,data["product_id"],data.get("currency"),locale)
         except PurchaseCheckoutError as exc: return JsonResponse({"detail":exc.code},status=exc.status)
+        return _no_store(_checkout_body(None,attempt))
     if isinstance(data,dict) and data.get("context") is not None:
         return _contextual_checkout(request,data,locale)
     try:
@@ -234,10 +235,7 @@ def checkout(request):
 
 def _attempt_data(attempt):
     status=attempt.status
-    # A central attempt carries no Stripe price; its payment shows as a purchase of the product.
-    if not attempt.stripe_price_id and CentralPurchase.objects.filter(user=attempt.user_id,app=attempt.app,product_id=attempt.plan_key,
-            status__in=("active","cancel_scheduled"),created_at__gte=attempt.created_at).exists():
-        status="paid"
+    if not attempt.stripe_price_id: status=attempt_status(attempt)  # a central attempt: its payment shows as a purchase
     elif status=="open" and attempt.expires_at and attempt.expires_at<=timezone.now():
         status="expired"
     return {"reference":attempt.reference,"context":attempt.context,"plan_key":attempt.plan_key,"status":status,
@@ -305,7 +303,7 @@ def checkout_attempt(request,reference):
     if not request.user.is_authenticated: return JsonResponse({"detail":"authentication_required"},status=401,headers=response_headers)
     attempt=CheckoutAttempt.objects.filter(reference=reference,user=request.user,app=getattr(settings,"DCM_BILLING_APP","")).first()
     if attempt is None: return JsonResponse({"detail":"attempt_not_found"},status=404,headers=response_headers)
-    if not attempt.stripe_price_id and attempt.status not in ("paid","failed","expired") and _attempt_pull_due(attempt):
+    if not attempt.stripe_price_id and attempt_status(attempt)=="open" and _attempt_pull_due(attempt):
         sync_purchases()
         attempt.refresh_from_db()
     return JsonResponse(_checkout_body(None,attempt),headers=response_headers)

@@ -1,9 +1,11 @@
 """Start a central checkout for a catalogue product."""
+import re
 import secrets
+from datetime import timedelta
 
 from django.conf import settings
 from django.core.exceptions import PermissionDenied
-from django.utils import timezone
+from django.utils import timezone, translation
 from django.utils.dateparse import parse_datetime
 
 from .central_payments import CentralPaymentClient, CentralRefused, CentralUnavailable
@@ -12,9 +14,15 @@ from .models import CentralPurchase, CheckoutAttempt
 from .purchase_catalogue import entry
 
 CURRENCIES = ("chf", "usd", "eur")
+LOCALES = ("de", "en", "fr")  # the central service accepts exactly these
+DEFAULT_LOCALE = "de"
 SELLABLE = ("personal_monthly", "token_package")
-BLOCKING = ("pending", "active", "cancel_scheduled")
+RUNNING = ("active", "cancel_scheduled")
+BLOCKING = ("pending",) + RUNNING
 PASS_THROUGH = (400, 404, 409, 422)  # business refusals of the central service shown to the user
+# The central service reports no end for a checkout session; an unpaid attempt counts as lapsed after this long
+# (a hosted payment session lives 24 hours).
+OPEN_WINDOW = timedelta(hours=24)
 
 
 class PurchaseCheckoutError(Exception):
@@ -30,6 +38,44 @@ def new_attempt_reference(locale):
     return f"v1-{locale}-{token}" if locale is not None else token
 
 
+def attempt_locale(reference):
+    match = re.fullmatch(r"v1-([a-z]{2})-[A-Za-z0-9_-]{32}", reference)
+    return match.group(1) if match and match.group(1) in LOCALES else None
+
+
+def attempt_expiry(attempt):
+    return attempt.expires_at or attempt.created_at + OPEN_WINDOW
+
+
+def attempt_status(attempt):
+    """The status of a central attempt: its payment shows as a purchase of the product that arrived after it."""
+    if attempt.status != "open":  # a failed or expired attempt never turns into a payment later
+        return attempt.status
+    if CentralPurchase.objects.filter(user=attempt.user_id, app=attempt.app, product_id=attempt.plan_key,
+            status__in=RUNNING, created_at__gte=attempt.created_at).exists():
+        return "paid"
+    if attempt_expiry(attempt) <= timezone.now():
+        return "expired"
+    return attempt.status
+
+
+def _key(currency, reference):
+    # The attempt has no currency column; its idempotency key (never read otherwise on this path) carries it.
+    return f"{currency}:{reference}"
+
+
+def _currency_of(attempt):
+    return attempt.idempotency_key.partition(":")[0]
+
+
+def _locale_for(locale):
+    """A locale the central service accepts: the requested one, else the active language, else German."""
+    if locale in LOCALES:
+        return locale
+    language = (translation.get_language() or "")[:2].lower()
+    return language if language in LOCALES else DEFAULT_LOCALE
+
+
 def _product(product_id, currency):
     product = entry(product_id) if isinstance(product_id, str) else None
     limit = CheckoutAttempt._meta.get_field("plan_key").max_length
@@ -39,8 +85,60 @@ def _product(product_id, currency):
     return product
 
 
+def _open_attempt(user, app, product_id, currency, locale):
+    """The user's unpaid attempt of the same product, currency and locale, which the central service still holds."""
+    since = timezone.now() - OPEN_WINDOW
+    for attempt in CheckoutAttempt.objects.filter(user=user, app=app, plan_key=product_id, status="open",
+            stripe_price_id="", created_at__gt=since).order_by("-created_at"):
+        if (_currency_of(attempt) == currency and attempt_locale(attempt.reference) == locale
+                and attempt_status(attempt) == "open"):
+            return attempt
+    return None
+
+
+def _send(user, app, attempt, product_id, currency, locale):
+    """Send the attempt's request; the same reference again returns the same checkout session."""
+    try:
+        return CentralPaymentClient(app).create_checkout({"purchase_ref": attempt.reference,
+            "product_id": product_id, "account_ref": str(user.pk), "currency": currency, "locale": locale,
+            "return_context": "app"})
+    except CentralUnavailable:
+        raise PurchaseCheckoutError("payments_unavailable", 502) from None
+
+
+def _store(attempt, result):
+    """Keep the session of a central answer; ``expires_at`` may be null, a present but invalid value is an error."""
+    provider_ref, url, expires = (result.get(key) for key in ("provider_ref", "url", "expires_at"))
+    expires_at = None
+    if expires is not None:
+        try:
+            expires_at = parse_datetime(expires) if isinstance(expires, str) else None
+        except ValueError:
+            expires_at = None
+        if expires_at is None or timezone.is_naive(expires_at):
+            raise PurchaseCheckoutError("payments_unavailable", 502)
+    if (not isinstance(provider_ref, str) or not provider_ref or len(provider_ref) > 255
+            or not isinstance(url, str) or not url
+            or (attempt.stripe_session_id and attempt.stripe_session_id != provider_ref)):
+        raise PurchaseCheckoutError("payments_unavailable", 502)
+    attempt.stripe_session_id = provider_ref
+    attempt.stripe_checkout_url = url
+    attempt.expires_at = expires_at
+    attempt.save(update_fields=("stripe_session_id", "stripe_checkout_url", "expires_at", "updated_at"))
+    return attempt
+
+
+def _refused(attempt, exc, status):
+    """The error of a refusal; only a business refusal ends the attempt, never the app's own credential or rate limit."""
+    if exc.status not in PASS_THROUGH:
+        return PurchaseCheckoutError("payments_unavailable", 502)
+    attempt.status = status
+    attempt.save(update_fields=("status", "updated_at"))
+    return PurchaseCheckoutError(exc.code, exc.status)
+
+
 def start_checkout(user, product_id, currency, locale=None):
-    """Return ``{"url": ...}`` of a new checkout or raise ``PurchaseCheckoutError``."""
+    """Return the ``CheckoutAttempt`` of a started checkout or raise ``PurchaseCheckoutError``."""
     if currency not in CURRENCIES:
         raise PurchaseCheckoutError("invalid_currency", 400)
     product = _product(product_id, currency)
@@ -49,31 +147,30 @@ def start_checkout(user, product_id, currency, locale=None):
         require_purchase_permission(app=app, user=user)
     except PermissionDenied:
         raise PurchaseCheckoutError("purchase_not_allowed", 403) from None
-    if product["kind"] == "personal_monthly" and CentralPurchase.objects.filter(
-            user=user, app=app, kind="personal_monthly", status__in=BLOCKING).exists():
+    locale = _locale_for(locale)
+    subscription = product["kind"] == "personal_monthly"
+    purchases = CentralPurchase.objects.filter(user=user, app=app, kind="personal_monthly")
+    if subscription and purchases.filter(status__in=RUNNING).exists():
+        raise PurchaseCheckoutError("already_subscribed", 409)  # a running subscription is never bought twice
+    # A checkout that was started and not finished is repeated with its own reference: the central service holds
+    # the purchase as pending until its session ends and refuses a second reference meanwhile.
+    open_attempt = _open_attempt(user, app, product_id, currency, locale)
+    if open_attempt is not None:
+        try:
+            return _store(open_attempt, _send(user, app, open_attempt, product_id, currency, locale))
+        except CentralRefused as exc:
+            error = _refused(open_attempt, exc, "expired")  # the session is over: buy anew after a fresh state
+            if exc.status not in PASS_THROUGH:
+                raise error from None  # nothing about the session is known; the reference is kept
+            from .purchase_sync import sync_purchases
+            sync_purchases()
+    if subscription and purchases.filter(status="pending").exists():
         raise PurchaseCheckoutError("already_subscribed", 409)
     reference = new_attempt_reference(locale)
     attempt = CheckoutAttempt.objects.create(reference=reference, user=user, app=app, plan_key=product_id,
-        context="app", idempotency_key=reference, stripe_price_id="")
+        context="app", idempotency_key=_key(currency, reference), stripe_price_id="")
     try:
-        result = CentralPaymentClient(app).create_checkout({"purchase_ref": reference, "product_id": product_id,
-            "account_ref": str(user.pk), "currency": currency, "locale": locale, "return_context": "app"})
+        result = _send(user, app, attempt, product_id, currency, locale)
     except CentralRefused as exc:
-        if exc.status not in PASS_THROUGH:  # the app's own credential or rate limit is no business of the user
-            raise PurchaseCheckoutError("payments_unavailable", 502) from None
-        raise PurchaseCheckoutError(exc.code, exc.status) from None
-    except CentralUnavailable:
-        raise PurchaseCheckoutError("payments_unavailable", 502) from None
-    provider_ref, url, expires = (result.get(key) for key in ("provider_ref", "url", "expires_at"))
-    try:
-        expires_at = parse_datetime(expires) if isinstance(expires, str) else None
-    except ValueError:
-        expires_at = None
-    if (not isinstance(provider_ref, str) or not provider_ref or len(provider_ref) > 255
-            or not isinstance(url, str) or not url or expires_at is None or timezone.is_naive(expires_at)):
-        raise PurchaseCheckoutError("payments_unavailable", 502)
-    attempt.stripe_session_id = provider_ref
-    attempt.stripe_checkout_url = url
-    attempt.expires_at = expires_at
-    attempt.save(update_fields=("stripe_session_id", "stripe_checkout_url", "expires_at", "updated_at"))
-    return {"url": url}
+        raise _refused(attempt, exc, "failed") from None
+    return _store(attempt, result)
