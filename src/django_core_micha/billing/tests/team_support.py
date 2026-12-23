@@ -41,3 +41,33 @@ def refusal(operation, *args):
     with pytest.raises(TeamError) as caught:
         operation(*args)
     return caught.value.code, caught.value.status
+
+
+class Projects:
+    """An app's object of ``DCM_BILLING_PROJECTS``: owners and persons held in memory, every owner question kept."""
+
+    def __init__(self):
+        self.owned = {}  # project reference -> owner's user id
+        self.listed = {}  # payer's user id -> persons of the payer's projects
+        self.asked = []  # the references of every ``owners`` question
+        self.failure = None  # raised by both answers while set
+
+    def owners(self, project_refs):
+        self.asked.append(list(project_refs))
+        if self.failure:
+            raise self.failure
+        return {ref: self.owned[ref] for ref in project_refs if ref in self.owned}
+
+    def people(self, payer):
+        if self.failure:
+            raise self.failure
+        return [dict(row) for row in self.listed.get(payer.pk, [])]
+
+    def add_member(self, payer, user, *, email=None, name="Project member"):
+        self.listed.setdefault(payer.pk, []).append({"user_id": user.pk, "email": email, "name": name})
+
+    def add_invitation(self, payer, email, name="Invited person"):
+        self.listed.setdefault(payer.pk, []).append({"user_id": None, "email": email, "name": name})
+
+
+PROJECTS = Projects()  # the object a dotted-path setting names

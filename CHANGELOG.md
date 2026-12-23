@@ -1,7 +1,12 @@
 # Changelog
 
-## Unreleased
+## 5.5.0 - 2026-12-23
 
+- DCM-BILL-43 (a subscription for several persons where projects belong to one person). No migration. Opt-in: an app that sets nothing keeps its behaviour.
+- New: setting `DCM_BILLING_PROJECTS`, an object of the app (or its dotted path) with `owners(project_refs)` and `people(payer)`; contract in `docs/design/billing.md`. `owners` reads the database only, without external calls or writes. A setting that cannot be loaded fails the new system check `dcm_billing.E007`.
+- With the setting: the pool pays exactly in the projects the team's payer owns; stored bindings are kept without effect and binding is refused `projects_follow_owner`. When the app cannot name the owner, the call is refused `project_owner_unavailable` without a charge and `team/sources/` answers 503. A failed protected call passes this code on like the other refusal reasons.
+- With the setting: new routes `GET team/people/` and `POST team/seats/` (a seat that is valid at once), `projects_by_owner` in `GET team/`, member names from the app, and seat mails that speak of a seat in a subscription, at most one per payer and person in 24 hours.
+- New for every app: `team_service.invite(..., app_sends_message=True)` sends no mail of the core; `team_service.withdraw_by_address(payer, email)` ends a pending invitation by its address. `team_service.source_balances(user, project_refs)` answers several projects at once.
 - DCM-BILL-44. Deleting a member preserves settled shared-balance costs in the payer's monthly reports.
   Apply AI policy migration 0012. Calls already deleted cannot be recovered. Older code runs on the new
   schema; the migration itself cannot be reversed once anonymised calls exist.

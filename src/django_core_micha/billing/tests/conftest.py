@@ -13,3 +13,13 @@ def _factory_requests_skip_csrf(monkeypatch):
         return built
 
     monkeypatch.setattr(RequestFactory, "request", request)
+
+
+@pytest.fixture
+def projects(settings):
+    """An app whose projects count by their owner."""
+    from django_core_micha.billing.tests.team_support import Projects
+
+    app = Projects()
+    settings.DCM_BILLING_PROJECTS = app
+    return app
