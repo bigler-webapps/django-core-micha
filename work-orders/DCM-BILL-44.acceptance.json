@@ -21,7 +21,7 @@
       "select": [
         "tests/test_ai_guard.py",
         "tests/test_ai_guard_abandoned_holds.py",
-        "tests/test_ai_guard_without_billing.py",
+        "tests/test_ai_policy_only_install.py",
         "src/django_core_micha/billing/tests/test_team_pool_guard.py"
       ]
     }

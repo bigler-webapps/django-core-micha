@@ -37,7 +37,7 @@ WO-Format: 2
 ## Required evidence
 - DCM-BILL-44-T1 `tests/test_usage_report.py` (extended): the sums of both months for the payer are equal before and after the deletion of a member, for one account and for several at once; the deleted payer and own-token calls behave as today.
 - DCM-BILL-44-T2 `src/django_core_micha/billing/tests/test_ai_metering_account_deletion.py` (extended): what remains contains neither user, reference nor fingerprint of the person, also with two remaining calls of the same person; own, free and open calls are gone; a late settlement charges nothing.
-- DCM-BILL-44-T3 the migration runs on a table with rows, and `tests/test_ai_guard.py`, `tests/test_ai_guard_abandoned_holds.py`, `tests/test_ai_guard_without_billing.py` and `src/django_core_micha/billing/tests/test_team_pool_guard.py` stay green.
+- DCM-BILL-44-T3 the migration runs on a table with rows, and `tests/test_ai_guard.py`, `tests/test_ai_guard_abandoned_holds.py`, `tests/test_ai_policy_only_install.py` and `src/django_core_micha/billing/tests/test_team_pool_guard.py` stay green.
 
 ---
 
@@ -84,6 +84,8 @@ Tier 3: general lenses and `sec_review`, concurrently. No frontend in the diff.
 ## Gate record
 
 Gate #1 approved by the operator 2026-12-23 (chat "AUTH-Aufgaben koordinieren": "alles ist freigegeben ausser UCM-BILL-21", in answer to the question about DCM-BILL-44 and DCM-BILL-43).
+
+Operator decision 2026-12-23 (chat "AUTH-Aufgaben koordinieren", reply "Ersetzen" to the question whether to replace the test file in the protocol and complete the order after a green run, or to except the criterion): DCM-BILL-44-T3 selects `tests/test_ai_policy_only_install.py` instead of `tests/test_ai_guard_without_billing.py`. The old file is skipped whenever the billing app is installed; the new one runs it without billing and fails when a test is skipped. Part A and the protocol are updated; the criterion itself stays.
 
 ## Completion
 
