@@ -83,4 +83,6 @@ Tier 3: general lenses and `sec_review`, concurrently. No frontend in the diff.
 
 ## Gate record
 
+Gate #1 approved by the operator 2026-12-23 (chat "AUTH-Aufgaben koordinieren": "alles ist freigegeben ausser UCM-BILL-21", in answer to the question about DCM-BILL-44 and DCM-BILL-43).
+
 ## Completion
