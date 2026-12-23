@@ -141,6 +141,8 @@ See "Purchased teams" for the `team/...` routes.
 
 Requires `Authorization: Bearer <token>` whose SHA-256 digest is listed in `DCM_BILLING_REPORT_TOKEN_SHA256`; a missing or wrong token is an empty 401. The month defaults to the current UTC month; an invalid one answers 400 `invalid_month`. It returns `app`, `month`, `calls`, `ai_cost_usd_micros`, `input_tokens`, `output_tokens`, `cache_tokens`, `audio_seconds`, `tokens_debited`, `by_model` and `by_purpose`, without user identifiers or e-mail addresses.
 
+This report reads the billing app's cost records. Independently of it and of the billing app, `sync_ai_policy --watch` sends BCO the sums per paying account from the guard's reservations (see `assistant-chat.md`).
+
 ### Operator data
 
 Operator means exactly the accounts allowed to use the shared Users tab (`can_view_users_admin`). The guard runs first for every method: anonymous 401 `authentication_required`, any other account 403 `forbidden`, an unsupported method by an operator 405 `method_not_allowed`. Every response is `no-store` and contains no purchase ids, ledger references, payloads or secrets.

@@ -171,6 +171,11 @@ Accepted findings of a closing review pass that were deliberately not fixed. One
 | 2026-12-23 | DCM-BILL-41 | `src/django_core_micha/billing/purchase_actions.py` (`resume`) | a free app still lets a person take back a scheduled cancellation and so go on paying for what is free; Part A names only showing and cancelling, the operator has not decided on resume, and no test covers it | defect |
 | 2026-12-23 | DCM-BILL-41 | `src/django_core_micha/billing/metering.py` (`reserve_ai_cost`, `reserve_ai_duration`) | they do not read `DCM_AI_PAID` and debit tokens also in a free app; no app imports them (billing docs say it, the changelog line "tokens are not used" does not) | nit |
 | 2026-12-23 | DCM-BILL-41 | `src/django_core_micha/billing/tests/test_paid_declaration.py` | no paid-app contrast shows that the team-pool call of the free-app test would draw on the pool; `pays_with_tokens` false without a stored configuration in a free app is not pinned | nit |
+| 2026-12-23 | DCM-BILL-42 | `src/django_core_micha/ai_policy/models_guard.py` (`AIGuardReservation.user`), `usage_report.py` (`_accounts`) | deleting the account of a team member deletes the member's team-paid calls, so the next report to BCO lowers the month's sum of the payer, who still exists; the cascade is older than the report, keeping the calls needs a migration, no test covers it | defect |
+| 2026-12-23 | DCM-BILL-42 | `tests/test_usage_report.py` (`test_a_failed_month_is_logged_and_disturbs_nothing`) | no queued failure carries the URL, credential or an amount in its message, so logging `str(error)` or a traceback would pass the leak check | nit |
+| 2026-12-23 | DCM-BILL-42 | `tests/test_ai_policy_transport.py` (`test_a_refusal_names_its_status_and_only_a_short_identifier`) | the 5000-byte case does not pin the bounded `read(4096)`; the identifier pattern alone refuses it | nit |
+| 2026-12-23 | DCM-BILL-42 | `tests/test_usage_report.py` (`test_each_call_counts_for_the_account_that_pays_it`) | no account has free and paid calls in the same month, so a wrong `free_usd` of a mixed account would pass | nit |
+| 2026-12-23 | DCM-BILL-42 | `tests/test_usage_report.py` (`test_more_accounts_than_one_report_holds_go_out_in_several`) | compares the reports as a set without their number, so a part sent twice would pass | nit |
 
 ## Resolved
 

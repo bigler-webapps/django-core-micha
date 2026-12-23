@@ -9,10 +9,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def test_guard_suite_passes_without_the_billing_app_and_is_not_skipped():
+def assert_passes_without_billing(test_file):
+    """Run ``test_file`` with only ``ai_policy`` installed; every test of it has to run and pass."""
     result = subprocess.run(
         [sys.executable, "-m", "pytest", "--ds=tests.settings_ai_policy_only", "-q", "-p", "no:cacheprovider",
-         "tests/test_ai_guard_without_billing.py"],
+         test_file],
         cwd=ROOT, env={**os.environ, "PYTHONPATH": str(ROOT)}, capture_output=True, text=True, timeout=600)
     output = result.stdout + result.stderr
     tail = "\n".join(output.strip().splitlines()[-30:])
@@ -20,3 +21,7 @@ def test_guard_suite_passes_without_the_billing_app_and_is_not_skipped():
     assert result.returncode == 0, tail
     assert re.search(r"\b[1-9]\d* passed\b", summary), tail
     assert not re.search(r"\b(skipped|failed|errors?|deselected)\b", summary), tail
+
+
+def test_guard_suite_passes_without_the_billing_app_and_is_not_skipped():
+    assert_passes_without_billing("tests/test_ai_guard_without_billing.py")

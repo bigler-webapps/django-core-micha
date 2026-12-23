@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 5.4.0 - 2026-12-23
 
 - An app that sells has to declare it with `DCM_AI_PAID = True`; without the declaration it is free, also when BCO serves a catalogue for it.
 - DCM-BILL-41 (whether people pay for AI is the app's decision). No migration. `DCM_AI_PAID` is `True` or `False` (default), the same in staging and production, not read from the environment.
@@ -18,6 +18,8 @@
 - Changed: a text that the detector has searched is not sent to it again, for all people, chats and server processes of an app, until the text or the searched types change. The shared cache (`CACHES["default"]`) holds for 7 days the positions and types found, under a fingerprint keyed with `SECRET_KEY`, never the text. A long text is searched and kept in parts. Without the cache the text is searched as before. After a new detector model or core rule, `RESULT_GENERATION` in `assistant/masking_reuse.py` voids all entries. A test of an app that fakes `MaskingDetector.detect` has to clear the cache between tests.
 - Changed: when the detector is busy (429), masking waits and asks again within the total limit of 30 seconds instead of failing at once. Other refusals still fail at once.
 - Changed: where a text over 1200 characters is split now follows its content, so that unchanged later parts are usually recognised again after a change. Parts can be shorter than before (800 to 1200 characters), so the first search of a long text can take a few more requests.
+- DCM-BILL-42 (every app reports its AI costs to BCO). No migration, no new setting, no step in the app.
+- New: `sync_ai_policy --watch` of an app with BCO configured sends BCO, at its start and then every 55 minutes, for the current and the previous month the sum in USD per paying account and the part that was free of charge (`PUT /api/app-config/ai-usage/`), with or without the billing app. No names, texts or single calls. A failed report is logged with its status and code and made good by the next one.
 
 ## 5.3.1 - 2026-12-22
 

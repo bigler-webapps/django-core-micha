@@ -46,3 +46,35 @@ def test_http_errors_are_generic_transport_errors_without_the_credential_or_url(
         EnrollmentTransport(opener=Opener()).get_config()
     assert str(exc.value) == "policy_transport_error"
     assert "test-credential" not in str(exc.value) and "example.test" not in str(exc.value)
+
+
+@pytest.mark.parametrize("content,code", [
+    (b'{"code": "invalid_report"}', "invalid_report"),
+    (b'{"code": "Not an identifier"}', "http_error"),
+    (b'{"code": "' + b"a" * 5000 + b'"}', "http_error"),
+])
+@override_settings(
+    DCM_AI_POLICY_BASE_URL="https://example.test",
+    DCM_AI_POLICY_ENROLLMENT_CREDENTIAL="test-credential",
+)
+def test_a_refusal_names_its_status_and_only_a_short_identifier(content, code):
+    class Opener:
+        def open(self, request, timeout):
+            raise urllib.error.HTTPError(request.full_url, 400, "synthetic", {}, io.BytesIO(content))
+
+    with pytest.raises(RuntimeError) as exc:
+        EnrollmentTransport(opener=Opener()).put_ai_usage("2026-12", [])
+    assert (exc.value.status, exc.value.code) == (400, code)
+
+
+@override_settings(
+    DCM_AI_POLICY_BASE_URL="https://example.test",
+    DCM_AI_POLICY_ENROLLMENT_CREDENTIAL="test-credential",
+)
+def test_an_oversized_usage_report_is_not_sent():
+    class Opener:
+        def open(self, request, timeout):
+            pytest.fail("sent")
+
+    with pytest.raises(RuntimeError, match="policy_request_too_large"):
+        EnrollmentTransport(opener=Opener()).put_ai_usage("2026-12", ["x" * 1024] * 2048)
