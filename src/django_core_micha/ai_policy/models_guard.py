@@ -56,7 +56,8 @@ class AIGuardReservation(models.Model):
     MODES = (("free", "free"), ("tokens", "tokens"), ("pool", "pool"))
 
     reference = models.CharField(max_length=200, unique=True)
-    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
+    # The pre_delete receiver locks the user row before anonymising or deleting its reservations.
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.DO_NOTHING, null=True, related_name="+")
     app = models.CharField(max_length=128)
     month = models.DateField()
     group = models.CharField(max_length=16)

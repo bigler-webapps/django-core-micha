@@ -9,7 +9,7 @@ from django.core.management import call_command
 
 from django_core_micha.ai_policy import usage_report
 from django_core_micha.ai_policy.groups import set_group
-from django_core_micha.ai_policy.models import AIConfigState
+from django_core_micha.ai_policy.models import AIConfigState, AIGuardReservation
 from django_core_micha.ai_policy.tests.ai_config_support import store_config
 from django_core_micha.billing.services import grant_tokens
 from django_core_micha.billing.team_service import bind
@@ -21,6 +21,51 @@ from tests.test_usage_report_without_billing import (
 )
 
 COMMAND = "django_core_micha.ai_policy.management.commands.sync_ai_policy"
+
+
+@pytest.mark.django_db
+def test_deleting_payer_and_member_together_removes_pool_call(monkeypatch, settings, tmp_path, django_user_model):
+    central = setup_central(monkeypatch, settings, tmp_path, catalogue=TEAM_CATALOGUE)
+    store_config(catalogue=TEAM_CATALOGUE, prices=PRICES)
+    team = paid_team(central, person("payer"))
+    bind(team, team.payer, "project-1")
+    member = person("member")
+    join(team, member)
+    call(member, "joint-delete", team="project-1")
+    assert AIGuardReservation.objects.filter(user=member, mode="pool", status="settled", pool_team_id=team.pk).exists()
+
+    django_user_model.objects.filter(pk__in=[team.payer_id, member.pk]).delete()
+
+    assert not AIGuardReservation.objects.exists()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("bulk", [False, True])
+def test_member_deletion_preserves_both_pool_months(monkeypatch, settings, tmp_path, django_user_model, bulk):
+    central = setup_central(monkeypatch, settings, tmp_path, catalogue=TEAM_CATALOGUE)
+    store_config(catalogue=TEAM_CATALOGUE, prices=PRICES)
+    team = paid_team(central, person("payer"))
+    bind(team, team.payer, "project-1")
+    members = [person("first"), person("second")] if bulk else [person("first")]
+    for member in members:
+        join(team, member)
+        for month in months():
+            reference = f"pool-{member.pk}-{month}"
+            call(member, reference, team="project-1")
+            change(reference, month=month)
+    configure_bco(settings)
+    before = [request.data for request in report().requests]
+    assert len(before) == 2
+    grant_tokens(members[0], 10, reference="grant-own", purpose="test")
+    call(members[0], "own")
+    assert [request.data for request in report().requests] != before
+    if bulk:
+        django_user_model.objects.filter(pk__in=[member.pk for member in members]).delete()
+    else:
+        members[0].delete()
+    assert [request.data for request in report().requests] == before
+    team.payer.delete()
+    assert report().requests == []
 
 
 @pytest.mark.django_db

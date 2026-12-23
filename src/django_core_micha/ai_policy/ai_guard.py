@@ -178,7 +178,8 @@ def settle(reference, *, input_tokens=0, output_tokens=0, cache_read_tokens=0, c
         if row is None:
             raise ValueError("unknown_reservation")
         if row.status == "settled":
-            _record_metering(row, row.usage)  # idempotent per reference; the pinned amounts stay untouched
+            if row.user_id is not None:
+                _record_metering(row, row.usage)  # idempotent per reference
             return row
         abandoned = row.status == "released" and row.release_reason == ABANDONED_REASON
         if row.status == "released" and not abandoned:

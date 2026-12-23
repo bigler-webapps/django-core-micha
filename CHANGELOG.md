@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- DCM-BILL-44. Deleting a member preserves settled shared-balance costs in the payer's monthly reports.
+  Apply AI policy migration 0012. Calls already deleted cannot be recovered. Older code runs on the new
+  schema; the migration itself cannot be reversed once anonymised calls exist.
+
 ## 5.4.1 - 2026-12-23
 
 - DCM-PRIV-16 (waiting under load). No migration, no new setting.

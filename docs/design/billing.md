@@ -230,6 +230,16 @@ An invitation answers the same for every well-formed address, whoever holds it; 
 
 ## AI cost metering and token debits
 
+Deleting a member keeps settled guard calls paid by another person's team for monthly reporting.
+The paying team, month, model, pinned price, usage and amounts remain. The guard removes the user,
+clears the fingerprint, purpose and release reason, and replaces each reference with an independent
+random value. The creation timestamp is set to the start of the recorded month, and the resolution
+timestamp is cleared. Own-token, free and unfinished calls disappear. Deleting the payer removes
+the team's anonymised pool calls. Calls belonging to surviving members remain, and open calls
+settle without a debit once the team is gone. A payer and a member deleted in two transactions at
+the same moment can leave that member's anonymised rows of the gone team; they name nobody and no
+report counts them. The team is not locked for this, because that would deadlock with a settlement.
+
 A token is CHF 0.01. Amounts are integer pico-CHF (10^-12 CHF); conversion
 rounds once per call at that quantum, never at the cent. Each account retains
 its own fractional carry, which immediately reduces spendable value. CHF 0.004
