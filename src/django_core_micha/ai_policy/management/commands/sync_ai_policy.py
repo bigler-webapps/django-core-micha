@@ -9,6 +9,7 @@ from ...usage_report import report_usage
 
 # Under an hour, so that with the loop's own delay a call is reported at the latest one hour after it.
 REPORT_SECONDS = 55 * 60
+FETCH_SECONDS = 60
 
 
 class Command(BaseCommand):
@@ -16,7 +17,7 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser):
         parser.add_argument("--watch", action="store_true",
-                            help="Refresh every ten seconds while running and report the AI costs to BCO hourly.")
+                            help="Refresh every minute while running and report the AI costs to BCO hourly.")
 
     def handle(self, *args, watch, **options):
         if not bco_configured() and not local_file():
@@ -37,4 +38,4 @@ class Command(BaseCommand):
                 reported_at = time.monotonic()
                 report_usage()
                 close_old_connections()
-            time.sleep(10)
+            time.sleep(FETCH_SECONDS)

@@ -193,11 +193,12 @@ def watch(monkeypatch, settings, *, seconds, read_fails=False):
 
 
 @pytest.mark.parametrize("read_fails", [False, True])
-def test_the_watch_process_reports_at_its_start_and_then_hourly(monkeypatch, settings, read_fails):
+def test_the_watch_process_fetches_every_minute_and_reports_at_its_start_and_then_hourly(
+        monkeypatch, settings, read_fails):
     events = watch(monkeypatch, settings, seconds=7200, read_fails=read_fails)
     assert events[:2] == [("read", 0), ("report", 0)]
+    assert [second for event, second in events if event == "read"] == list(range(0, 7201, 60))
     assert [second for event, second in events if event == "report"] == [0, 3300, 6600]
-    assert sum(event == "read" for event, _ in events) == 721
 
 
 def test_a_single_run_does_not_report(monkeypatch, settings):

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- DCM-BILL-45 (the apps fetch their AI configuration once a minute). No migration, no new setting, no step in the app.
+- Changed: `sync_ai_policy --watch` waits 60 seconds after every fetch, also after a failed one, instead of 10 seconds; it still fetches at once at its start. An app sees a change of its AI configuration at most about a minute later instead of ten seconds later. The cost report to BCO is unchanged (at the start, then every 55 minutes), as is the sync that a purchase triggers.
+
 ## 5.5.0 - 2026-12-23
 
 - DCM-BILL-43 (a subscription for several persons where projects belong to one person). No migration. Opt-in: an app that sets nothing keeps its behaviour.
