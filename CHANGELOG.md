@@ -1,5 +1,10 @@
 # Changelog
 
+## 5.4.1 - 2026-12-23
+
+- DCM-PRIV-16 (waiting under load). No migration, no new setting.
+- Fixed: a question that waited in the detector's queue behind another one failed after 5 seconds in total, although the detector lets it wait up to 4 seconds and needs 2 to 3 seconds for the search. `DCM_ASSISTANT_MASKING_DETECTOR_TIMEOUT` (default 5) now counts for the search alone, the 4 seconds of the queue come on top; the total limit of 30 seconds stays. A detector that does not answer at all therefore fails after 9 seconds instead of 5.
+
 ## 5.4.0 - 2026-12-23
 
 - An app that sells has to declare it with `DCM_AI_PAID = True`; without the declaration it is free, also when BCO serves a catalogue for it.

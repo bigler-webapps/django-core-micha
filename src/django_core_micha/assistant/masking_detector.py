@@ -8,6 +8,10 @@ from urllib.parse import urlsplit
 
 from django.conf import settings
 
+# The detector lets one request wait up to 4 seconds for the running search before it starts or answers 429.
+# The configured timeout is the time for the search itself, so the wait comes on top.
+DETECTOR_QUEUE_WAIT = 4
+
 
 class MaskingError(ValueError):
     def __init__(self, code="masking_unavailable"):
@@ -39,7 +43,7 @@ class MaskingDetector:
         timeout = float(getattr(settings, "DCM_ASSISTANT_MASKING_DETECTOR_TIMEOUT", 5))
         if not math.isfinite(timeout) or not 1 <= timeout <= 30:
             raise MaskingError()
-        return timeout
+        return timeout + DETECTOR_QUEUE_WAIT
 
     def _detect(self, text, types):
         try:

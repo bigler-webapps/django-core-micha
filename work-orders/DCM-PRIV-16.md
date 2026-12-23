@@ -123,3 +123,7 @@ Notes of the Orchestrator
 - For Infra and the operator: after a new detector model the kept results stay valid for up to 7 days unless `RESULT_GENERATION` is raised, which needs a core release.
 - Not measured: queued requests against the 5 s limit of one request, and the longer first search of long texts (both in `carried.md`, to be read with the staging timing of DCM-BILL-42).
 - For the pin in `maana` (DCM-BILL-42): tests of the app that fake the detector have to clear the cache between tests.
+- Staging read 2026-12-23 with 5.4.0 in Maana (synthetic text of 1150 characters): first search 3.3 to 3.7 s, second 0.00 s. Two or three simultaneous first searches: in 9 of 10 groups at least one failed at the 5 s limit of a request. Cause as carried in dee9ef88: the detector holds a request up to 4 s in its queue, the core ended the whole request after 5 s.
+- Fix, released as 5.4.1 with DCM-BILL-42 (which owns the version): the queue wait comes on top of the configured search time. Measured on staging before the release with 9 s per request: 14 of 14 simultaneous searches succeeded, the third after 6.9 to 7.7 s. Author: the Orchestrator (native/opus). Affected masking tests: 165 green.
+- Delta review of the fix by two fresh native reviewers (regression, sec_review); the records of rounds 1 and 2 are not on this PC, so `review-lenses.py --delta` could not attach. 1 raised, 1 accepted (nit, doc sentence added).
+- f76f1df2 (first search of a long text takes a few more requests) stays carried: not measured.
