@@ -158,6 +158,10 @@ Accepted findings of a closing review pass that were deliberately not fixed. One
 | 2026-12-22 | DCM-BILL-40 | `src/django_core_micha/billing/tests/test_renewal_grace.py` | the exact boundaries at `period_end` plus two days and at `period_end` for `cancel_scheduled` are not pinned | nit |
 | 2026-12-22 | DCM-BILL-40 | `src/django_core_micha/billing/tests/test_checkout_restart.py` | the name of `..._is_not_called_a_subscription` reads against its assertion | nit |
 | 2026-12-22 | DCM-BILL-40 | `src/django_core_micha/billing/tests/test_checkout_restart.py` | no negative test: a locally lapsed attempt without a pending purchase is not ended | defect |
+| 2026-12-23 | DCM-CHAT-49 | `src/django_core_micha/assistant/drivers/base.py` (`log_protected_provider_error`) | a `bool` `status_code` passes the `int` check and would be logged as `status=True`; neither SDK sets one | nit |
+| 2026-12-23 | DCM-CHAT-49 | `src/django_core_micha/assistant/tests/test_provider_warmup.py` (`test_a_failing_import_leaves_the_call_to_report_its_own_error`) | asserts neither that the warmup tried the import nor its warning, so a warmup that skips the import would pass | defect |
+| 2026-12-23 | DCM-CHAT-49 | `src/django_core_micha/assistant/tests/test_provider_warmup.py` (module start test, worker branch of the gunicorn test) | only the end of the thread is asserted, not that a package was imported | nit |
+| 2026-12-23 | DCM-CHAT-49 | `src/django_core_micha/assistant/tests/test_provider_warmup.py` (the two loading-wait tests) | a fixed 50 ms sleep stands in for an event before `not call.done()` | nit |
 
 ## Resolved
 

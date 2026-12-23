@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- DCM-CHAT-49 (AI calls without tools, first answer after a start). No migration.
+- Fixed: a chat answer, completion or chat title that offers no tools is no longer refused by Anthropic (400 `tools: Input should be a valid list`). The requests to Anthropic and OpenAI have no `tools` field without tools.
+- Changed: a server process (gunicorn, daphne, uvicorn) loads the provider packages of the configured API routes in the background after its start, so that the first answer does not wait for the import. Management commands, among them `runserver`, and tests do not load them.
+- Changed: the log line of a failed protected call also names the HTTP status and the exception class.
+
 ## 5.3.1 - 2026-12-22
 
 - DCM-BILL-40 (grace at renewal, restart of a checkout, stuck token holds). No migration.

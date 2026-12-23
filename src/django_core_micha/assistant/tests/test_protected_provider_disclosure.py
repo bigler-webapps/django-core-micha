@@ -8,7 +8,7 @@ from django.contrib.auth import get_user_model
 
 from django_core_micha.ai_policy.masking import MaskingProfile
 from django_core_micha.ai_policy.models import AIGuardReservation
-from django_core_micha.assistant import disclosure, masking, turns
+from django_core_micha.assistant import completion, disclosure, masking, turns
 from django_core_micha.assistant.disclosure import DisclosureSession, ProtectedCategory, ProtectedPayload
 from django_core_micha.assistant.drivers import anthropic_api, claude_cli, openai_api
 from django_core_micha.assistant.drivers.base import DriverError
@@ -153,7 +153,7 @@ def test_protects_initial_native_body_and_tool_continuation(driver_type, change,
 
 
 @pytest.mark.parametrize("driver_type", [openai_api.OpenAIDriver, anthropic_api.AnthropicDriver])
-def test_protected_provider_error_never_logs_body(driver_type, protected_setup, caplog):
+def test_protected_provider_error_never_logs_body(driver_type, protected_setup, caplog, monkeypatch):
     class ProviderFailure(Exception):
         status_code = 400
         body = {"message": SYNTHETIC_ACCOUNT}
@@ -172,8 +172,17 @@ def test_protected_provider_error_never_logs_body(driver_type, protected_setup, 
     assert failure.value.__cause__ is None
     # A definitive provider rejection releases the reservation: nothing is charged.
     assert list(AIGuardReservation.objects.values_list("status", flat=True)) == ["released"]
-    assert SYNTHETIC_ACCOUNT not in caplog.text
+    assert (f"Protected assistant provider failed driver={ROUTE_OF[driver_type]} status=400 error=ProviderFailure"
+            in caplog.messages)
     assert SYNTHETIC_ACCOUNT not in str(client.requests)
+
+    monkeypatch.setattr(completion, "_make_driver", lambda *_: driver_type(client))
+    with pytest.raises(DriverError, match="protected_content_unavailable"):
+        async_to_sync(completion.acomplete)(user, prompt=protected, model=MODEL_OF[driver_type])
+    assert len(client.requests) == 2
+    assert caplog.messages.count(
+        f"Protected assistant provider failed driver={ROUTE_OF[driver_type]} status=400 error=ProviderFailure") == 2
+    assert SYNTHETIC_ACCOUNT not in caplog.text
 
 
 @pytest.mark.asyncio

@@ -31,6 +31,7 @@ from .hooks import (AfterTurnResult, build_system_prompt,
 from .history import build_history, latest_summary
 from .limits import get_limit
 from .models import AssistantChat, AssistantSummary, AssistantTurn
+from .warmup import wait_for_route
 
 log = logging.getLogger(__name__)
 TITLE_DEFAULT = AssistantChat._meta.get_field("title").default
@@ -586,6 +587,7 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
                     access_lost = True
                     task.cancel()
                     return
+        await wait_for_route(turn.driver)  # before the last check, so that nothing is waited for after it
         # Checked once more right before the provider call: the watcher's first look comes one interval later.
         if not await access_ok():
             access_lost = True

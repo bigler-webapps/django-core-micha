@@ -41,6 +41,13 @@ def log_provider_error(driver, model, exc):
         return
 
 
+def log_protected_provider_error(driver, exc):
+    """Log a failed protected call without anything the provider or the person wrote."""
+    status = getattr(exc, "status_code", None)
+    log.warning("Protected assistant provider failed driver=%s status=%s error=%s",
+                driver, status if isinstance(status, int) else None, type(exc).__name__)
+
+
 class DriverError(Exception):
     def __init__(self, code="provider_error", message=None):
         self.code = code

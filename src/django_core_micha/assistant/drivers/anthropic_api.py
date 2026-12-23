@@ -1,12 +1,9 @@
 """Anthropic Messages driver with native tool use; every request passes the ai_guard."""
 import json
-import logging
 from types import SimpleNamespace
 from .base import (DEFAULT_MAX_OUTPUT_TOKENS, DriverError, open_call, pop_billing,
-                   invoke_tool, map_effort, tool_specs, log_provider_error,
+                   invoke_tool, map_effort, tool_specs, log_provider_error, log_protected_provider_error,
                    estimate_tokens, disclosure_client, prepare_disclosure)
-
-log = logging.getLogger(__name__)
 
 
 class AnthropicDriver:
@@ -40,8 +37,9 @@ class AnthropicDriver:
                     if response_schema is not None:
                         output_config["format"] = {"type": "json_schema", "schema": response_schema}
                     options = {"model": model, "system": system, "messages": rows,
-                        "max_tokens": max_tokens, "tools": list(specs) or None,
-                        "output_config": output_config}
+                        "max_tokens": max_tokens, "output_config": output_config}
+                    if specs:
+                        options["tools"] = list(specs)  # the field is left out without tools: null is refused
                     return client.messages.stream(**options)
                 prompt_bytes = len(json.dumps(rows, ensure_ascii=False).encode()) + len(system.encode())
                 input_estimate, _ = estimate_tokens(prompt_bytes, max_tokens)
@@ -102,7 +100,7 @@ class AnthropicDriver:
             raise
         except Exception as exc:
             if disclosure is not None and disclosure.active:
-                log.warning("Protected assistant provider failed driver=anthropic_api")
+                log_protected_provider_error("anthropic_api", exc)
             else:
                 log_provider_error("anthropic_api", model, exc)
             code = "quota_exceeded" if getattr(exc, "status_code", None) == 429 else "provider_error"

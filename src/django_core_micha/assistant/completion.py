@@ -15,6 +15,7 @@ from .drivers.base import DriverError, RequestCounter, protected_failure_code
 from .limits import get_limit
 from .turns import _make_driver
 from .structured import check_schema, validation_error
+from .warmup import wait_for_route
 
 
 @dataclass(frozen=True)
@@ -82,6 +83,7 @@ async def acomplete(user, *, prompt, system="", model=None, effort=None, purpose
     usage_incomplete = False
     structured_data = None
     try:
+        await wait_for_route(driver)
         provider = _make_driver(driver, credential)
         rounds = get_limit("max_repair_rounds") if response_schema is not None else 0
         current_messages = [{"role": "user", "content": prompt}]

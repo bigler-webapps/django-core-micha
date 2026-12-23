@@ -8,3 +8,5 @@ class AssistantConfig(AppConfig):
 
     def ready(self):
         from . import audit_config  # noqa: F401
+        from .warmup import start_in_server
+        start_in_server()

@@ -1,15 +1,30 @@
+import json
 import logging
 from types import SimpleNamespace as NS
 
+import httpx
+import httpx2
 import pytest
+from anthropic import AsyncAnthropic
 from asgiref.sync import async_to_sync
 from django.contrib.auth import get_user_model
+from openai import AsyncOpenAI
 
-from django_core_micha.assistant.drivers.base import DriverError
+from django_core_micha.assistant import completion
+from django_core_micha.assistant.drivers.anthropic_api import AnthropicDriver
+from django_core_micha.assistant.drivers.base import DriverError, log_protected_provider_error
+from django_core_micha.assistant.drivers.openai_api import OpenAIDriver
+from django_core_micha.assistant.hooks import ToolSpec
 
-from .release_support import model_row, release  # noqa: F401
+from .release_support import CLAUDE_MODEL, OPENAI_MODEL, model_row, release  # noqa: F401
 
 MODEL = "model-test"
+SCHEMA = {"type": "object", "properties": {"answer": {"type": "string"}},
+          "required": ["answer"], "additionalProperties": False}
+PROVIDERS = {
+    "openai": (OpenAIDriver, AsyncOpenAI, httpx, OPENAI_MODEL),
+    "anthropic": (AnthropicDriver, AsyncAnthropic, httpx2, CLAUDE_MODEL),
+}
 
 
 class ProviderFailure(Exception):
@@ -110,3 +125,68 @@ def test_log_provider_error_extracts_fields_from_arbitrary_bodies_and_redacts_an
     assert "status=422" in first and "code=bad_schema" in first and "param=tools[0]" in first and "message=bad value" in first
     assert "model=m-2" in second and "status=400" in second and "sk-ant-api03" not in second and "[REDACTED]" in second
     assert "status=None" in third and "ValueError" in third and "plain failure" in third
+
+
+def test_a_protected_failure_keeps_a_text_status_code_out_of_the_log(caplog):
+    error = ProviderFailure("synthetic provider text", {"message": "synthetic message"})
+    with caplog.at_level(logging.WARNING, logger="django_core_micha.assistant.drivers.base"):
+        log_protected_provider_error("openai_api", error)
+    assert caplog.messages == ["Protected assistant provider failed driver=openai_api status=None error=ProviderFailure"]
+
+
+# The request body the real provider SDKs put on the wire, without network.
+
+
+@pytest.fixture
+def request_body_user(release):
+    release(models=[OPENAI_MODEL, CLAUDE_MODEL])
+    return get_user_model().objects.create_user(username="request-body-user", password="pw")
+
+
+def _recording_driver(provider, bodies):
+    """The real driver and SDK client; the transport records the body and refuses the request."""
+    driver_type, client_type, http, _ = PROVIDERS[provider]
+
+    def handle(request):
+        bodies.append(json.loads(request.content))
+        return http.Response(400, json={"type": "error", "error": {"type": "invalid_request_error", "message": "no"}})
+
+    return driver_type(client_type(api_key="sk-test", http_client=http.AsyncClient(transport=http.MockTransport(handle))))
+
+
+def _chat_call(driver, model, user, tools):
+    async def consume():
+        async for _ in driver.stream(model=model, user=user, messages=[{"role": "user", "content": "hello"}],
+                                     system="system", tools=tools):
+            pass
+
+    with pytest.raises(DriverError, match="provider_error"):
+        async_to_sync(consume)()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("provider", list(PROVIDERS))
+def test_a_chat_call_sends_the_tools_field_only_with_tools(provider, request_body_user):
+    bodies = []
+    driver = _recording_driver(provider, bodies)
+    model = PROVIDERS[provider][3]
+    _chat_call(driver, model, request_body_user, [])
+    _chat_call(driver, model, request_body_user,
+               [ToolSpec("lookup", "Read records", "Read records", {}, lambda *_: None)])
+    without, with_tool = bodies
+    assert "tools" not in without
+    assert [tool["name"] for tool in with_tool["tools"]] == ["lookup"]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("provider", list(PROVIDERS))
+def test_a_completion_with_an_answer_schema_sends_no_tools_field(provider, request_body_user, monkeypatch):
+    bodies = []
+    driver = _recording_driver(provider, bodies)
+    monkeypatch.setattr(completion, "_make_driver", lambda *_: driver)
+    with pytest.raises(DriverError, match="provider_error"):
+        async_to_sync(completion.acomplete)(request_body_user, prompt="question", model=PROVIDERS[provider][3],
+                                            response_schema=SCHEMA)
+    assert len(bodies) == 1
+    assert "tools" not in bodies[0]
+    assert "json_schema" in json.dumps(bodies[0])

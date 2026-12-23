@@ -1,12 +1,9 @@
 """OpenAI Responses API driver with native function calls; every request passes the ai_guard."""
 import json
-import logging
 from types import SimpleNamespace
 from .base import (DEFAULT_MAX_OUTPUT_TOKENS, DriverError, arguments_json, invoke_tool,
                    map_effort, tool_specs, open_call, pop_billing, log_provider_error,
-                   estimate_tokens, disclosure_client, prepare_disclosure)
-
-log = logging.getLogger(__name__)
+                   log_protected_provider_error, estimate_tokens, disclosure_client, prepare_disclosure)
 
 
 class OpenAIDriver:
@@ -48,7 +45,9 @@ class OpenAIDriver:
                 completed_response = False
                 try:
                     request = {"model": model, "input": input_rows, "stream": True, "store": False,
-                        "tools": list(specs) or None, "reasoning": {"effort": map_effort("openai_api", effort)}}
+                        "reasoning": {"effort": map_effort("openai_api", effort)}}
+                    if specs:
+                        request["tools"] = list(specs)  # the field is left out without tools, never sent as null
                     if response_schema is not None:
                         request["text"] = {"format": {"type": "json_schema", "name": "completion",
                             "strict": True, "schema": response_schema}}
@@ -111,7 +110,7 @@ class OpenAIDriver:
             raise
         except Exception as exc:
             if disclosure is not None and disclosure.active:
-                log.warning("Protected assistant provider failed driver=openai_api")
+                log_protected_provider_error("openai_api", exc)
             else:
                 log_provider_error("openai_api", model, exc)
             code = "quota_exceeded" if getattr(exc, "status_code", None) == 429 else "provider_error"
