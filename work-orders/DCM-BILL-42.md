@@ -129,3 +129,7 @@ Orchestrator notes (2026-12-23):
 - Release: 5.4.0 is on PyPI (`publish.yml` run 51320353498 on `3ae6625`). The first two runs failed at the collection of `test_driver_logging.py` (import of `httpx`), nothing was uploaded; the Orchestrator of DCM-BILL-41 repaired it in `c127c9b`. Earlier runs skip the tests while the version is already on PyPI, so the red test showed only at the release.
 - The amendment of DCM-BILL-41 (`resume` refused in a free app, reviewed there) landed before the upload and is part of 5.4.0.
 - Full local core suite on `758d2d0`: 3919 of 3920 green, two flakes recorded. The red one, `test_checkout_restart.py`, relied on two rows getting different timestamps (coarse Windows clock) and is repaired after the release; test only, read by the Orchestrator.
+- Maana: `5702a2f` pins 5.4.0 and declares `DCM_AI_PAID = True` in the same commit (backend suite 2556 passed, 4 skipped, test management 77 passed; two review rounds by fresh native reviewers, the closing one without findings); `a2bfb12` raises the pin to 5.4.1.
+- Staging read 2026-12-23: the sum of the app for its paying account in 2026-12 is 3814 micros (0.003814 USD), free 0; BCO staging holds exactly this row for maana/staging/2026-12.
+- 5.4.1 (`ed1136c`, `publish.yml` run 51327171561) followed because the staging timing showed a gap of DCM-PRIV-16; see there. The first builds of Maana did not find it for about 10 minutes: uv keeps the package index for that long.
+- No promotion.
