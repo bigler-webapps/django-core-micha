@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "wo": "DCM-BILL-44",
+  "criteria": [
+    {
+      "id": "DCM-BILL-44-T1",
+      "type": "T",
+      "scope": "backend",
+      "select": ["tests/test_usage_report.py"]
+    },
+    {
+      "id": "DCM-BILL-44-T2",
+      "type": "T",
+      "scope": "backend",
+      "select": ["src/django_core_micha/billing/tests/test_ai_metering_account_deletion.py"]
+    },
+    {
+      "id": "DCM-BILL-44-T3",
+      "type": "T",
+      "scope": "backend",
+      "select": [
+        "tests/test_ai_guard.py",
+        "tests/test_ai_guard_abandoned_holds.py",
+        "tests/test_ai_guard_without_billing.py",
+        "src/django_core_micha/billing/tests/test_team_pool_guard.py"
+      ]
+    }
+  ]
+}
