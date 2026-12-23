@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "wo": "DCM-BILL-41",
+  "criteria": [
+    {
+      "id": "DCM-BILL-41-T1",
+      "type": "T",
+      "scope": "backend",
+      "select": ["src/django_core_micha/billing/tests/test_paid_declaration.py"]
+    },
+    {
+      "id": "DCM-BILL-41-T2",
+      "type": "T",
+      "scope": "backend",
+      "select": ["src/django_core_micha/billing/tests/test_paid_declaration.py"]
+    },
+    {
+      "id": "DCM-BILL-41-T3",
+      "type": "T",
+      "scope": "backend",
+      "select": [
+        "src/django_core_micha/billing/tests/test_paid_declaration.py",
+        "tests/test_ai_guard.py",
+        "tests/test_ai_policy_only_install.py"
+      ]
+    }
+  ]
+}

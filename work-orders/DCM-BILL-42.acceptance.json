@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "wo": "DCM-BILL-42",
+  "criteria": [
+    {
+      "id": "DCM-BILL-42-T1",
+      "type": "T",
+      "scope": "backend",
+      "select": ["tests/test_usage_report.py"]
+    },
+    {
+      "id": "DCM-BILL-42-T2",
+      "type": "T",
+      "scope": "backend",
+      "select": [
+        "tests/test_usage_report.py",
+        "tests/test_ai_policy_transport.py",
+        "tests/test_app_config_sync.py"
+      ]
+    }
+  ]
+}
