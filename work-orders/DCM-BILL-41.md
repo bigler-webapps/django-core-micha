@@ -12,7 +12,7 @@ WO-Format: 2
   - **Paid app**: a person of the group "user" pays every AI call with tokens and has the features of the subscription, team or trial. An empty catalogue changes nothing about that: a call without tokens is refused, never free.
   - **Free app**: everybody has all declared features and full access, AI runs up to the monthly limit of the group. The app offers nothing for sale and refuses a purchase and a trial, also when BCO holds a catalogue for it.
   - **Privileged people and operators** stay free in both cases, as today.
-  - **A change from paid to free** loses nothing: a running subscription is still shown and can be cancelled, and its state is still read from BCO. Tokens stay on the account and are not used.
+  - **A change from paid to free** loses nothing: a running subscription is still shown and can be cancelled, and its state is still read from BCO. A scheduled cancellation cannot be taken back there (`resume` is refused). Tokens stay on the account and are not used.
   - **Wrong setup is refused at the start**: a paid app without the billing app, or a value that is neither true nor false.
   - **Landing** without a new version. The changelog entry under "Unreleased" says in its first line that an app that sells has to declare it. The shared version follows with DCM-BILL-42; there Maana declares itself paid in the same commit that raises its pin.
 - Existing capabilities: the guard's one question whether the app sells, `usage_state` with `pays_with_tokens` (read by Maana and the shared page), the free groups in `access_state` and `resolve_effective_billing`.
@@ -21,7 +21,7 @@ WO-Format: 2
 - In scope: the outcomes above in `django-core-micha`, their tests and documentation, the changelog entry.
 - Explicit non-goals / do-not-touch: the version in `pyproject.toml`; `maana`; BCO (the catalogue, limits and models stay there); the shared interface; which functions an app gates; the pins of the other apps (they stay free without a change); any promotion.
 - The open rows of `ai_guard.py` from DCM-BILL-27, 29, 37 and 40 stay open.
-- Carried: none
+- Carried: a08cf83b (DCM-BILL-41)
 
 ## Tier · precondition / gate
 - Tier: 3 (billing).
@@ -34,7 +34,7 @@ WO-Format: 2
 
 ## Required evidence
 - DCM-BILL-41-T1: all four combinations of paid or free with an empty or a filled catalogue, for the groups user, privileged and operator: who pays, which features, which access, what is on offer, whether purchase and trial are refused.
-- DCM-BILL-41-T2: a running subscription in an app that became free is shown, synchronised and can be cancelled; its tokens stay.
+- DCM-BILL-41-T2: a running subscription in an app that became free is shown, synchronised and can be cancelled; its tokens stay; a scheduled cancellation cannot be taken back.
 - DCM-BILL-41-T3: the checks at the start refuse a paid app without the billing app and an invalid value; the existing tests of guard and billing stay green.
 
 ---
@@ -86,6 +86,8 @@ Gate #1 approved by the operator 2026-12-23 (chat of the BCO Expertenchat: "DCM-
 Confirmed by the operator 2026-12-23 in the chat "Core Expert": "ja, DCM-BILL-41 war gemeint".
 
 2026-12-23 · Operator · decision "releases erst nach Ende der Reihe" (chat "Core Expert"): code, tests and changelog land on `main` without a new version; one shared version, the pin in `maana` and the staging checks of DCM-CHAT-49, DCM-PRIV-16, DCM-BILL-41 and DCM-BILL-42 follow with DCM-BILL-42. Parts A to C were adapted to this by the coordinating chat before the start.
+
+2026-12-23 · Operator · decision: `resume` of a scheduled cancellation is refused in a free app (chat of the Orchestrator session, answer "Sperren" to "Soll `resume` einer Kündigung in einer Gratis-App gesperrt werden?"). Adds that sentence to Part A and to DCM-BILL-41-T2 and adopts the carried row a08cf83b.
 
 ## Completion
 
