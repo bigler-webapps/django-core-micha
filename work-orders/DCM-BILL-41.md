@@ -122,5 +122,6 @@ Orchestrator notes (2026-12-23):
 - Existing tests: only their setup changed (they declare `DCM_AI_PAID`); the two E002 tests moved to `billing/tests/test_paid_declaration.py` and now pin the declaration instead of the catalogue.
 - Full suite once with `--full shared-core` (3897 passed, 8 skipped), then the affected files after the later edits.
 - Acceptance selection: the Orchestrator overwrote `DCM-BILL-41.acceptance.json` before the run (T2 one test node instead of the file, T3 six files more). The changed file is not committed; the committed one is the authored version. Its selections all passed: T2's file ran in full as T1, T3's three files are part of the T3 that ran.
+- Release: `publish.yml` run 51311985909 on `e6718fb` succeeded and skipped the upload (published 5.3.1, current 5.3.1).
 - Operator decision open: `resume` of a scheduled cancellation in a free app (carried, left as before).
 - For DCM-BILL-42: Maana declares `DCM_AI_PAID = True` with the pin; the removed `app_config.sells()` and `AppConfig.sells()` count as a removed export when the version is chosen.
