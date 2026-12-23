@@ -126,3 +126,6 @@ Orchestrator notes (2026-12-23):
 - Round 1, not accepted: a test that calls over a Claude subscription are not reported (they never create a reservation, the only source of the report); the load of the hourly sum (measured: pricing 100,000 calls takes 0.2 s).
 - Two findings on the open Maana step are not in the counts; that step is part of this order and follows the release.
 - `.venv-test` did not exist on this PC and was created for the test runs (ignored by git).
+- Release: 5.4.0 is on PyPI (`publish.yml` run 51320353498 on `3ae6625`). The first two runs failed at the collection of `test_driver_logging.py` (import of `httpx`), nothing was uploaded; the Orchestrator of DCM-BILL-41 repaired it in `c127c9b`. Earlier runs skip the tests while the version is already on PyPI, so the red test showed only at the release.
+- The amendment of DCM-BILL-41 (`resume` refused in a free app, reviewed there) landed before the upload and is part of 5.4.0.
+- Full local core suite on `758d2d0`: 3919 of 3920 green, two flakes recorded. The red one, `test_checkout_restart.py`, relied on two rows getting different timestamps (coarse Windows clock) and is repaired after the release; test only, read by the Orchestrator.

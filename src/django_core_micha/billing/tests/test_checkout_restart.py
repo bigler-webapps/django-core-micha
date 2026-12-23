@@ -5,6 +5,7 @@ from datetime import timedelta
 import pytest
 from django.core.cache import cache
 from django.test import RequestFactory
+from django.utils import timezone
 
 from django_core_micha.billing import views
 from django_core_micha.billing.models import CentralPurchase, CheckoutAttempt
@@ -200,7 +201,8 @@ def test_an_open_checkout_of_another_kind_is_left_alone(central, product_id):
 def test_a_product_missing_from_the_catalogue_follows_its_stored_purchase_kind(central, stored, ended):
     user = person("buyer")
     if stored:  # stored before the attempt, so it is not that checkout's payment
-        stored_purchase(user, "old", kind=stored, product_id="retired", status="ended")
+        old = stored_purchase(user, "old", kind=stored, product_id="retired", status="ended")
+        CentralPurchase.objects.filter(pk=old.pk).update(created_at=timezone.now() - timedelta(minutes=1))
     other = _attempt(user, "retired")
 
     assert _checkout(user, "personal")[0] == 200
