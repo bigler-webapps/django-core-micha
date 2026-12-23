@@ -72,4 +72,6 @@ Tier 2 without new logic: one independent review of the diff. No security review
 
 ## Gate record
 
+Gate #1 approved by the operator 2026-12-24 (chat "AUTH-Aufgaben koordinieren": "Freigegeben: DCM-BILL-45 (KI-Konfiguration einmal pro Minute) in django-core-micha", with the note that it gets no version of its own and goes out with the next planned dcm version after 5.5.0).
+
 ## Completion
