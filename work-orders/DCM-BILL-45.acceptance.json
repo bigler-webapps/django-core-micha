@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "wo": "DCM-BILL-45",
+  "criteria": [
+    {
+      "id": "DCM-BILL-45-T1",
+      "type": "T",
+      "scope": "backend",
+      "select": ["tests/test_usage_report.py"]
+    }
+  ]
+}
