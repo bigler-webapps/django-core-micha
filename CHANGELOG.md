@@ -1,9 +1,5 @@
 # Changelog
 
-## Unreleased
-
-- Changed (DCM-BILL-41): in a free app a scheduled cancellation cannot be taken back; `purchases/<id>/resume/` answers 403 `purchase_not_allowed`. Cancelling works as before. No migration.
-
 ## 5.4.0 - 2026-12-23
 
 - An app that sells has to declare it with `DCM_AI_PAID = True`; without the declaration it is free, also when BCO serves a catalogue for it.
@@ -11,6 +7,7 @@
 - Changed: in a paid app a person of the group `user` pays every AI call with tokens, also while the catalogue is empty (`insufficient_tokens`, never free).
 - Changed: in a free app everybody has `access` `active` with source `free` and every declared feature, AI runs up to the group's monthly cap, `me/` lists an empty `catalogue`, `purchase_allowed` is false, `checkout/` and `trial/` are refused, `team/sources/` answers `own_account` and the operator's overview counts every account as `free`. Up to now an app with an empty catalogue left a plain user `read_only` and without features.
 - Changed: after a change from paid to free a running subscription is still listed, synchronised and can be cancelled; tokens stay on the account and are not used.
+- Changed: in a free app a scheduled cancellation cannot be taken back; `purchases/<id>/resume/` answers 403 `purchase_not_allowed`.
 - Changed: the system check `dcm_ai_policy.E002` now refuses a paid app without the billing app (no longer a non-empty catalogue); the new `dcm_ai_policy.E003` refuses a value that is neither true nor false.
 - Removed: `ai_policy.app_config.sells()` and `AppConfig.sells()`; `ai_policy.paid_declaration.ai_paid()` answers who sells.
 - Tests of an app that rely on paying or buying set `DCM_AI_PAID = True`; `billing.tests.purchase_support.setup_central` sets it.

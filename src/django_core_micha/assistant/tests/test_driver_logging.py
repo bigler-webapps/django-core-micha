@@ -1,14 +1,15 @@
+import importlib
 import json
 import logging
 from types import SimpleNamespace as NS
 
-import httpx
 import httpx2
 import pytest
 from anthropic import AsyncAnthropic
 from asgiref.sync import async_to_sync
 from django.contrib.auth import get_user_model
 from openai import AsyncOpenAI
+from openai import __version__ as openai_version
 
 from django_core_micha.assistant import completion
 from django_core_micha.assistant.drivers.anthropic_api import AnthropicDriver
@@ -21,8 +22,10 @@ from .release_support import CLAUDE_MODEL, OPENAI_MODEL, model_row, release  # n
 MODEL = "model-test"
 SCHEMA = {"type": "object", "properties": {"answer": {"type": "string"}},
           "required": ["answer"], "additionalProperties": False}
+# The openai 2 SDK only accepts an httpx client, later majors an httpx2 client; only that module is installed for sure.
+OPENAI_HTTP = importlib.import_module("httpx") if int(openai_version.split(".")[0]) == 2 else httpx2
 PROVIDERS = {
-    "openai": (OpenAIDriver, AsyncOpenAI, httpx, OPENAI_MODEL),
+    "openai": (OpenAIDriver, AsyncOpenAI, OPENAI_HTTP, OPENAI_MODEL),
     "anthropic": (AnthropicDriver, AsyncAnthropic, httpx2, CLAUDE_MODEL),
 }
 
