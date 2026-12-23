@@ -58,7 +58,7 @@ class DriverError(Exception):
 # Why a call could not be admitted or paid. A failed protected call passes exactly these to its caller. The list
 # is closed on purpose: a new code stays hidden there until it is added here.
 REFUSAL_CODES = ("not_served", "model_not_released", "monthly_cap_reached", "insufficient_tokens", "unpriced_route",
-                 "accounting_unavailable", "quota_exceeded")
+                 "accounting_unavailable", "quota_exceeded", "project_owner_unavailable")
 
 
 def protected_failure_code(exc):

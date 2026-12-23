@@ -1,4 +1,5 @@
-"""Rules of purchased teams: payer, members, invitations, bound projects and which tokens pay.
+"""Rules of purchased teams: payer, members, invitations, given seats, the projects the pool pays in and which
+tokens pay.
 
 A person is in at most one live team, as its payer or as a member. Every operation that changes a membership or
 depends on one locks the person's user row first and the team row second.
@@ -18,6 +19,7 @@ from django.utils import timezone
 from django_core_micha.ai_policy.paid_declaration import ai_paid
 
 from . import seat_invitations
+from .config import counts_by_owner, project_owners, project_people
 from .effective import billing_group
 from .models import BillingTeam, BillingTeamInvitation, BillingTeamMember, BillingTeamProject, CentralPurchase
 from .purchase_catalogue import entry
@@ -87,14 +89,31 @@ def entitling_team_purchase(user, app, now):
     return purchase if until and until > now else None
 
 
-def paying_source(user, project_ref):
-    """Which tokens pay a call of ``user`` in a project; falling back from a short pool is the caller's part."""
+def _pool_projects(team, project_refs):
+    """Which references the pool pays in: with ``DCM_BILLING_PROJECTS`` the payer's own projects, else the bound."""
+    if not project_refs:
+        return set()
+    if counts_by_owner():
+        return {ref for ref, owner in project_owners(project_refs).items() if owner == team.payer_id}
+    return set(team.projects.filter(project_ref__in=project_refs).values_list("project_ref", flat=True))
+
+
+def _paying_sources(user, project_refs):
+    """The paying source of each reference, in their order; the app is asked at most once."""
     if not ai_paid() or billing_group(user) in ("privileged", "operator"):
-        return PayingSource(OWN_ACCOUNT)
+        return [PayingSource(OWN_ACCOUNT)] * len(project_refs)
     team = team_of(user)
-    if team and isinstance(project_ref, str) and team.projects.filter(project_ref=project_ref).exists():
-        return PayingSource(TEAM_POOL, team)
-    return PayingSource(OWN_TOKENS)
+    pooled = _pool_projects(team, [ref for ref in project_refs if isinstance(ref, str)]) if team else set()
+    return [PayingSource(TEAM_POOL, team) if isinstance(ref, str) and ref in pooled else PayingSource(OWN_TOKENS)
+            for ref in project_refs]
+
+
+def paying_source(user, project_ref):
+    """Which tokens pay a call of ``user`` in a project; falling back from a short pool is the caller's part.
+
+    Raises ``config.ProjectsUnavailable`` when the app has to name the project's owner and cannot.
+    """
+    return _paying_sources(user, [project_ref])[0]
 
 
 def source_balance(user, project_ref):
@@ -102,8 +121,22 @@ def source_balance(user, project_ref):
 
     The answer of ``GET team/sources/``, for apps. ``source`` is ``team_pool``, ``own_tokens`` or ``own_account``
     (balance ``None``). A pool without balance answers ``own_tokens``, as the guard then falls back to them.
+    Raises ``config.ProjectsUnavailable`` like ``paying_source``.
     """
-    paying = paying_source(user, project_ref)
+    return source_balances(user, [project_ref])[project_ref]
+
+
+def source_balances(user, project_refs):
+    """``{project_ref: source_balance}`` with one question to the app and one balance read per paying source."""
+    answers, result = {}, {}
+    for ref, paying in zip(project_refs, _paying_sources(user, project_refs)):
+        if paying.source not in answers:
+            answers[paying.source] = _with_balance(user, paying)
+        result[ref] = answers[paying.source]
+    return result
+
+
+def _with_balance(user, paying):
     if paying.source == OWN_ACCOUNT:
         return {"source": OWN_ACCOUNT, "balance": None}
     if paying.team:
@@ -171,7 +204,7 @@ def _notify_account(team, address):
     """The existing invitation mail, only when an account has verified the address."""
     known = EmailAddress.objects.filter(email__iexact=address, verified=True, user__is_active=True).first()
     if known:
-        seat_invitations._notify(team.pk, known.user_id, address)
+        seat_invitations.mail_invitation(team, known.user_id, address)
 
 
 def _verified_in_team(team, address):
@@ -216,8 +249,12 @@ def rename(team, payer, name):
 
 
 @transaction.atomic
-def invite(team, payer, email):
-    """Invite an address; the answer is the same whoever, if anyone, holds it."""
+def invite(team, payer, email, *, app_sends_message=False):
+    """Invite an address; the answer is the same whoever, if anyone, holds it.
+
+    ``app_sends_message``: the calling app tells the person itself, so the core sends no mail. The HTTP API never
+    sets it.
+    """
     team = _payer_team(team, payer)
     address = _address(email)
     # One of the team's own people already has a place: no row and no mail, the same answer.
@@ -226,7 +263,8 @@ def invite(team, payer, email):
         if cap is None or _occupied(team) >= cap:
             raise TeamError("team_full", 409)
         team.invitations.create(email=address)
-        _notify_account(team, address)
+        if not app_sends_message:
+            _notify_account(team, address)
     return dict(seat_invitations.INVITED)
 
 
@@ -239,6 +277,75 @@ def withdraw(team, payer, invitation_id):
     if invitation.status != PENDING:
         raise TeamError("invitation_gone", 410)
     _close(invitation, BillingTeamInvitation.WITHDRAWN)
+
+
+@transaction.atomic
+def withdraw_by_address(payer, email):
+    """End the pending invitation of the payer's live team to an address; whether there was one.
+
+    For apps, which know the address and no invitation id.
+    """
+    try:
+        address = _address(email)
+    except TeamError:
+        return False  # no invitation can have been made for it
+    team = BillingTeam.objects.select_for_update().filter(payer_id=payer.pk, dissolved_at__isnull=True).first()
+    if team is None:
+        return False
+    return bool(team.invitations.filter(email=address, status=PENDING).update(
+        status=BillingTeamInvitation.WITHDRAWN))
+
+
+@transaction.atomic
+def give_seat(team, payer, user_id):
+    """Give a member of the payer's own projects a seat that is valid at once, without their consent.
+
+    Only with ``DCM_BILLING_PROJECTS``. Whoever could lose a seat or a subscription by it gets none, and every
+    such reason reads alike. A repeated request takes no second place and sends no second mail.
+    """
+    if not counts_by_owner():
+        raise TeamError("projects_not_by_owner", 404)
+    if team is None or team.payer_id != payer.pk:  # refused before another person's row is locked
+        raise TeamError("not_team_payer", 403)
+    if type(user_id) is not int:
+        raise TeamError("invalid_user", 400)
+    user = _lock_user(user_id)
+    team = _payer_team(team, payer)
+    person = next((row for row in project_people(payer) if row.user_id == user_id), None)
+    if person is None:
+        raise TeamError("not_project_member", 404)
+    if team.members.filter(user_id=user_id).exists():
+        return
+    # Without an active account and an address the person could not be told of the seat.
+    if user is None or not user.is_active or not user.email or _in_or_becoming_team(user):
+        raise TeamError("cannot_take_seat", 409)
+    # An open invitation of this person must not hold a second place; a refusal below rolls this back.
+    addresses = set(_verified_emails(user))
+    if person.email:
+        addresses.add(person.email.lower())
+    team.invitations.filter(status=PENDING, email__in=addresses).update(status=BillingTeamInvitation.ENDED)
+    cap = max_members(team)
+    if cap is None or _occupied(team) >= cap:
+        raise TeamError("team_full", 409)
+    BillingTeamMember.objects.create(team=team, user_id=user.pk)
+    seat_invitations.mail_given_seat(team.payer_id, user.pk, user.email)
+
+
+def people_of_payer(team, payer):
+    """The persons of the payer's own projects, each with whether they have a seat or an open seat invitation.
+
+    ``invited`` compares only the address the app names, never an address of the account.
+    """
+    if not counts_by_owner():
+        raise TeamError("projects_not_by_owner", 404)
+    if team is None or team.payer_id != payer.pk:
+        raise TeamError("not_team_payer", 403)
+    seated = set(team.members.values_list("user_id", flat=True))
+    invited = set(team.invitations.filter(status=PENDING).values_list("email", flat=True))
+    return [{"user_id": person.user_id, "email": person.email, "name": person.name,
+             "seat": person.user_id in seated,
+             "invited": person.email is not None and person.email.lower() in invited}
+            for person in project_people(payer)]
 
 
 @transaction.atomic
@@ -346,14 +453,22 @@ def checked_project_ref(value):
     raise TeamError("invalid_project", 400)
 
 
+def _refuse_binding_by_owner():
+    """With ``DCM_BILLING_PROJECTS`` the owner decides; stored bindings stay as they are and have no effect."""
+    if counts_by_owner():
+        raise TeamError("projects_follow_owner", 409)
+
+
 @transaction.atomic
 def bind(team, payer, project_ref):
+    _refuse_binding_by_owner()
     team = _payer_team(team, payer)
     team.projects.get_or_create(project_ref=checked_project_ref(project_ref))
 
 
 @transaction.atomic
 def unbind(team, payer, project_ref):
+    _refuse_binding_by_owner()
     team = _payer_team(team, payer)
     team.projects.filter(project_ref=checked_project_ref(project_ref)).delete()
 

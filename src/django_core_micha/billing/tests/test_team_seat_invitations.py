@@ -6,12 +6,14 @@ import pytest
 from django.contrib.auth import get_user_model
 from django.core import mail
 from django.core.cache import cache
-from django.test import RequestFactory, override_settings
+from django.test import Client, RequestFactory, override_settings
 
 from django_core_micha.billing import operator, seat_invitations
 from django_core_micha.billing.services import access_state
-from django_core_micha.billing.team_service import invite, withdraw
-from django_core_micha.billing.tests.purchase_support import TEAM_CATALOGUE, setup_central
+from django_core_micha.billing.team_service import invite, withdraw, withdraw_by_address
+from django_core_micha.billing.tests.purchase_support import (
+    PREFIX, TEAM_CATALOGUE, setup_central, use_billing_urls,
+)
 from django_core_micha.billing.tests.team_support import invitation_to, join, paid_team, person
 
 pytestmark = pytest.mark.django_db
@@ -100,6 +102,48 @@ def test_a_mail_that_cannot_be_sent_is_logged_and_keeps_the_invitation(team, mon
     monkeypatch.setattr(seat_invitations, "send_mail", send)
     _invite_with_a_broken_mail_path(team, caplog, django_capture_on_commit_callbacks)
     assert seen["fail_silently"] is False
+
+
+def test_an_app_that_sends_the_message_itself_gets_no_mail_from_the_core(team, django_capture_on_commit_callbacks):
+    target = person("quiet")
+    with django_capture_on_commit_callbacks(execute=True):
+        for address in (target.email, "nobody@example.test"):
+            assert invite(team, team.payer, address, app_sends_message=True) == {"status": "invited"}
+    assert mail.outbox == []
+    assert invitation_to(team, target)
+    withdraw(team, team.payer, invitation_to(team, target).pk)
+    with django_capture_on_commit_callbacks(execute=True):
+        invite(team, team.payer, target.email)
+    assert len(mail.outbox) == 1  # the silent invitation started no cooldown
+
+
+def test_the_http_api_cannot_suppress_the_mail(team, settings, django_capture_on_commit_callbacks):
+    use_billing_urls(settings)
+    target = person("loud")
+    client = Client()
+    client.force_login(team.payer)
+    with django_capture_on_commit_callbacks(execute=True):
+        response = client.post(f"{PREFIX}team/invitations/?app_sends_message=true",
+                               data=json.dumps({"email": target.email, "app_sends_message": True}),
+                               content_type="application/json")
+    assert response.status_code == 202
+    [message] = mail.outbox
+    assert message.to == [target.email]
+
+
+def test_the_app_ends_a_pending_invitation_by_its_address(central, team):
+    target, member = person("reserved"), person("member")
+    join(team, member)
+    other = paid_team(central, person("other"), "team-2")
+    invite(team, team.payer, target.email)
+    invite(other, other.payer, target.email)
+
+    assert withdraw_by_address(member, target.email) is False  # a member is not the payer
+    assert withdraw_by_address(team.payer, f"  {target.email.upper()} ") is True
+    assert team.invitations.get(email=target.email).status == "withdrawn"
+    assert invitation_to(other, target)
+    for address in (target.email, "nobody@example.test", "no address", None):
+        assert withdraw_by_address(team.payer, address) is False
 
 
 def test_a_pending_invitation_grants_no_access_and_does_not_look_ended(team):

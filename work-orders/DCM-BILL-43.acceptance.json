@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "wo": "DCM-BILL-43",
+  "criteria": [
+    {
+      "id": "DCM-BILL-43-T1",
+      "type": "T",
+      "scope": "backend",
+      "select": ["src/django_core_micha/billing/tests/test_project_owner_pays.py"]
+    },
+    {
+      "id": "DCM-BILL-43-T2",
+      "type": "T",
+      "scope": "backend",
+      "select": ["src/django_core_micha/billing/tests/test_give_seat.py"]
+    },
+    {
+      "id": "DCM-BILL-43-T3",
+      "type": "T",
+      "scope": "backend",
+      "select": ["src/django_core_micha/billing/tests/test_team_seat_invitations.py"]
+    },
+    {
+      "id": "DCM-BILL-43-T4",
+      "type": "T",
+      "scope": "backend",
+      "select": [
+        "src/django_core_micha/billing/tests/test_team_api.py",
+        "src/django_core_micha/billing/tests/test_team_pool_guard.py",
+        "src/django_core_micha/billing/tests/test_team_pool.py",
+        "src/django_core_micha/billing/tests/test_team_membership.py",
+        "src/django_core_micha/assistant/tests/test_team_pool_payer.py",
+        "tests/test_ai_guard.py"
+      ]
+    }
+  ]
+}

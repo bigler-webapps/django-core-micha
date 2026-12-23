@@ -167,11 +167,13 @@ One person pays a `team_monthly` purchase (the payer), invites members by e-mail
 
 A project is identified by an opaque reference of the app (not empty, up to 200 characters, no leading or trailing blanks, no `NUL` and no comma, because `team/sources/` separates references by commas; binding, unbinding and asking refuse anything else with `invalid_project`). The app attests the reference of the project it is working in; never take it unchecked from a client.
 
+An app whose projects belong to one person each sets `DCM_BILLING_PROJECTS` instead of binding projects, see "Projects that count by their owner".
+
 ### Which tokens pay
 
-The app passes the project reference to the guard: `ai_guard.reserve(user, reference=..., ..., team="<project_ref>")`. `team` is a string or `None`; anything else raises `ValueError("team_must_be_a_project_reference")`. The core decides from the user's membership and the team's bindings.
+The app passes the project reference to the guard: `ai_guard.reserve(user, reference=..., ..., team="<project_ref>")`. `team` is a string or `None`; anything else raises `ValueError("team_must_be_a_project_reference")`. The core decides from the user's membership and the team's bindings, or with `DCM_BILLING_PROJECTS` from the user's membership and the project's owner.
 
-For the calls the core makes itself the app passes the same reference this way. The reference of `team` and of the hook comes from the app's server side: the guard checks team membership and binding, not whether the user may work in that project, so an app never forwards a client's value without checking that access.
+For the calls the core makes itself the app passes the same reference this way. The reference of `team` and of the hook comes from the app's server side: the guard checks team membership and binding (or owner), not whether the user may work in that project, so an app never forwards a client's value without checking that access.
 
 | Call | How the project reaches the guard | Where the fallback shows |
 | --- | --- | --- |
@@ -190,6 +192,8 @@ A reservation has one of three modes: `free`, `tokens` or `pool`.
 | No project, any other project, or not in the team that bound it | Own tokens: mode `tokens`, `pool_fallback` false |
 | `privileged` or `operator`, or a free app | No tokens: mode `free`, monthly USD cap (`monthly_cap_reached`) |
 
+With `DCM_BILLING_PROJECTS`, read "a project of the team's payer" for "a bound project": the pool pays exactly when the project belongs to the payer of the live team the caller pays for or has a seat in. Own tokens pay everywhere else, also in a seat holder's own project and in a project the app does not know.
+
 One call has one source and is never split. With neither enough pool nor own tokens the call is denied `insufficient_tokens`. To show a notice, the app reads `pool_fallback` from the returned reservation, or from the completion result, the extraction result or the turn JSON. The only per-person limit of a member is the group cap; there are no per-member ceilings.
 
 **Abandoned holds.** A reservation a crashed worker left open is released without a charge: a text call after one hour, a speech call after 24 hours, in every mode, which frees own tokens, team pool and monthly cap. No job is needed: the next `reserve` it would weigh on closes it, and `usage_state` closes the user's own. References starting `chat-turn:` are left to the assistant's settlement by estimate. A `settle` that arrives afterwards debits nothing and does not count against the cap; it writes the cost record and returns the released row. A `reserve` that repeats the reference is admitted anew.
@@ -202,25 +206,71 @@ All routes need a signed-in user, enforce CSRF on every mutation and answer `Cac
 
 | Endpoint | Who | Request | Response |
 | --- | --- | --- | --- |
-| `GET team/` | anyone | | `{"team": null or {...}, "invitations": [...]}`, see below |
+| `GET team/` | anyone | | `{"team": null or {...}, "invitations": [...]}`, see below; with `DCM_BILLING_PROJECTS` also `"projects_by_owner": true` |
 | `POST team/invitations/` | payer | `{"email": <string>}` (required) | 202 `{"status":"invited"}`. 400 `invalid_email`; 409 `team_full`; 403 `not_team_payer` |
 | `DELETE team/invitations/<id>/` | payer | | 200 `{"status":"withdrawn"}`. 403 `not_team_payer` (also for an id that is not of the payer's team); 410 `invitation_gone` (no longer pending) |
 | `POST team/invitations/<id>/accept/` | addressee | | 200 `{"status":"accepted"}`. 403 `not_invited`; 410 `invitation_gone`; 409 `already_in_team`, `team_full` |
 | `POST team/invitations/<id>/decline/` | addressee | | 200 `{"status":"declined"}`. 403 `not_invited`; 410 `invitation_gone` |
 | `DELETE team/members/<user_id>/` | payer | | 200 `{"status":"removed"}`. 403 `not_team_payer`; 404 `unknown_member` (the payer or a non-member) |
 | `POST team/leave/` | member | | 200 `{"status":"left"}`. 403 `not_team_member` (also for the payer) |
-| `PUT team/bindings/<project_ref>/` | payer | | 200 `{"project_ref":...,"bound":true}`, idempotent. 400 `invalid_project`; 403 `not_team_payer` |
+| `PUT team/bindings/<project_ref>/` | payer | | 200 `{"project_ref":...,"bound":true}`, idempotent. 400 `invalid_project`; 403 `not_team_payer`; 409 `projects_follow_owner` (with `DCM_BILLING_PROJECTS`) |
 | `DELETE team/bindings/<project_ref>/` | payer | | 200 `{"project_ref":...,"bound":false}`, also when it was not bound. Same errors |
-| `GET team/sources/?projects=<ref>,...` | anyone | at most 100 references | `{"sources": {"<ref>": {"source", "balance"}}}`. 400 `invalid_project`, `too_many_projects` |
+| `GET team/sources/?projects=<ref>,...` | anyone | at most 100 references | `{"sources": {"<ref>": {"source", "balance"}}}`. 400 `invalid_project`, `too_many_projects`; 503 `project_owner_unavailable` |
+| `GET team/people/` | payer | | `{"people": [{"user_id", "email", "name", "seat", "invited"}]}`. 404 `projects_not_by_owner`; 403 `not_team_payer`; 503 `project_people_unavailable` |
+| `POST team/seats/` | payer | `{"user_id": <integer>}` (required) | 200 `{"status":"seated"}`, also when a person `people` still names already has a seat here. 404 `projects_not_by_owner`, `not_project_member`; 403 `not_team_payer`; 400 `invalid_user`; 409 `cannot_take_seat`, `team_full`; 503 `project_people_unavailable` |
 | `POST team/name/` | payer | `{"name": <string or null>}` (required) | 200 `{"name","own_name"}`. 400 `invalid_name`; 403 `not_team_payer` |
 
 The team name is trimmed and holds 1 to 80 characters without control characters, format characters (bidirectional overrides and zero-width characters, the joiner of combined emoji included), line or paragraph separators and other blank characters (such as the Hangul fillers). `null` or an empty name returns to the product name; a missing field or a body that is no JSON object is `invalid_name`. Every `name` and `team_name` of the team API is the own name (`own_name`), else the product name. The own name belongs to the team, so a new team after a dissolved one starts without it.
 
 `team` in `GET team/` is, for the payer, `{"role":"payer","name","own_name","payer_name","pool_balance","period_end","max_members","members":[{"user_id","name","email"}],"invitations":[{"id","email","created_at"}],"projects":[<ref>]}` with the pending invitations of the team; for a member `{"role":"member","name","payer_name","pool_balance","period_end","projects":[<ref>]}`. The team's `period_end` is the end of its current period (ISO date-time or null), without the renewal grace; `own_name` is a string or null. A member's `email` is the address they were invited under and have verified, never the account's primary address, and null when none matches. `max_members` is null when the current catalogue does not state it. The top-level `invitations` are the pending invitations to the caller's verified addresses: `{"id","team_name","payer_name","can_accept","period_end"}`; `period_end` is the end of the inviting team's current period (ISO date-time or null). Accepting closes the team's other pending invitations to the person's verified addresses; `can_accept` is false while the person is in a team or about to pay their own, and when the team has no room. `payer_name` is the payer's full name, else their e-mail, else their username.
 
-An invitation answers the same for every well-formed address, whoever holds it; only a full team of the payer differs. An address that the payer or a member has verified creates no invitation and no mail and takes no place. The person with an account under that verified address answers it in the app. The invitation mail goes only to an address an active account has verified, is sent detached from the request and at most once per team and address per 24 hours.
+An invitation answers the same for every well-formed address, whoever holds it; only a full team of the payer differs. An address that the payer or a member has verified creates no invitation and no mail and takes no place. The person with an account under that verified address answers it in the app. The invitation mail goes only to an address an active account has verified, is sent detached from the request and at most once per team and address per 24 hours (with `DCM_BILLING_PROJECTS`: at most one seat mail per payer and person, see below).
+
+For apps, in Python only:
+
+- `team_service.invite(team, payer, email, app_sends_message=True)` makes the same invitation and answer, and the core sends no mail because the app tells the person itself. The HTTP API cannot set it.
+- `team_service.withdraw_by_address(payer, email)` ends the pending invitation of the payer's live team to that address and returns whether there was one. No team, no pending invitation or an unusable address is `False`, not an error.
 
 `team/sources/` names for the signed-in user which tokens a call in each project is paid from: `team_pool` with the pool balance (member or payer, bound project, pool balance above zero), `own_account` with `null` (groups that pay no tokens, and everybody in a free app), otherwise `own_tokens` with the own balance. It matches the guard when the pool is empty or large enough. With a partly used pool it shows `team_pool`, and a call larger than what is left (after open reservations) falls back at reserve and is marked `pool_fallback`.
+
+### Projects that count by their owner (`DCM_BILLING_PROJECTS`)
+
+Opt-in for an app whose projects belong to one person each and that knows who is invited to them. Unset (or empty), everything above applies unchanged. The setting is an object of the app, or its dotted path, with two answers:
+
+```python
+class Projects:
+    def owners(self, project_refs):  # {project_ref: owner's user id (int)}, no entry for an unknown reference
+        ...
+
+    def people(self, payer):  # [{"user_id": int | None, "email": str | None, "name": str}, ...]
+        ...
+
+projects = Projects()  # in myapp/billing_projects.py: the object the setting names, not the class
+
+# settings.py
+DCM_BILLING_PROJECTS = "myapp.billing_projects.projects"
+```
+
+**The contract.**
+
+- Both answers only read: they use the app's database only, make no external call and write nothing. `owners` runs under the locks of the AI guard and more than once per call; `give_seat` asks `people` under the locks of the person and the team.
+- `owners(project_refs)` answers many references in one call, with a mapping that holds only references it was asked for. Each value is the integer user id of the one owner; an unknown reference has no entry (not `None`).
+- `people(payer)` lists the persons of the projects this payer owns. A member has a `user_id` and, only if the app shows it to the payer anyway, an `email`. An open project invitation has `user_id` `None` and the address the payer typed. Every entry has a display name `name` (a string). Repeated entries of one person or address are merged, an open invitation to an address (case-insensitive) that a listed member has is that member, and an entry of the payer is ignored. The core shows the payer what this list names and never adds an address from an account.
+
+A setting that cannot be imported, or names a class or an object without both answers, fails the system check `dcm_billing.E007`.
+
+**When the app cannot answer.** An answer that raises or does not have the shape above is never replaced by a guess:
+
+- `owners`: the guard refuses the call without a charge, `AIUsageDenied("project_owner_unavailable")` (also `ExtractionDenied` with status 503 and the chat turn's `error_code`, for protected calls too). `paying_source` and `source_balance` raise `billing.config.ProjectsUnavailable`, and `team/sources/` answers 503 `project_owner_unavailable`. It is asked only for a person in a live team who pays tokens: everybody else pays as before whatever the app would say.
+- `people`: `team/people/` and `team/seats/` answer 503 `project_people_unavailable`. `GET team/` still answers; a member without a name on the account then has an empty `name`.
+
+**Bindings.** Stored bindings are kept and have no effect: `GET team/` lists `projects` as `[]`, and binding or unbinding (also `team_service.bind` and `unbind`) is refused `projects_follow_owner`.
+
+**Given seats.** `team_service.give_seat(team, payer, user_id)` (`POST team/seats/`) gives a member of the own projects a seat that is valid at once, without their consent. `people` must name them as a member (with this `user_id`); an open project invitation is not enough (`not_project_member`). Whoever has a seat elsewhere, pays for a team or has an unfinished team purchase gets none, and neither does an inactive account or an account without an e-mail address, so that every given seat has its mail; all are `cannot_take_seat`, so the payer learns no reason. A person `people` still names who already has the seat here keeps it and is answered as before. A full team is `team_full`. A pending seat invitation of this team to a verified address of the person, or to the address the app names, is ended and holds no second place; the payer sees it disappear, so a payer who invited a guessed address and then gives the seat learns from this that the address is a verified address of the person. The person can give the seat back (`POST team/leave/`); while they hold it they cannot buy a team themselves. A person who leaves the payer's projects keeps the seat until the app or the payer takes it back (`team_service.remove_member`).
+
+**Persons of the page.** In `GET team/people/`, `seat` says whether the `user_id` holds a seat in this team, and `invited` whether a seat invitation is open for the address the app names (never one of the account). In `GET team/`, a member's `name` is the account's full name, else the app's name from `people`.
+
+**Seat mails.** The mail about a given seat (to the account's address) and the invitation mail speak of a seat in a subscription, in German and English, with the project name and without an address or a price. At most one of them is sent per payer and person in 24 hours, detached from the request: who was mailed an invitation and is given the seat within that time gets no second mail, so the invitation mail already says that the payer can give the seat directly, without a consent, and how to give it back.
 
 ## Effective billing
 
@@ -229,6 +279,16 @@ An invitation answers the same for every well-formed address, whoever holds it; 
 `effective.plan` is the product id of the active personal subscription, else of the running team purchase of the user's team, else of the active trial, else `free`. `effective.features` follows "Central purchases" above.
 
 ## AI cost metering and token debits
+
+Deleting a member keeps settled guard calls paid by another person's team for monthly reporting.
+The paying team, month, model, pinned price, usage and amounts remain. The guard removes the user,
+clears the fingerprint, purpose and release reason, and replaces each reference with an independent
+random value. The creation timestamp is set to the start of the recorded month, and the resolution
+timestamp is cleared. Own-token, free and unfinished calls disappear. Deleting the payer removes
+the team's anonymised pool calls. Calls belonging to surviving members remain, and open calls
+settle without a debit once the team is gone. A payer and a member deleted in two transactions at
+the same moment can leave that member's anonymised rows of the gone team; they name nobody and no
+report counts them. The team is not locked for this, because that would deadlock with a settlement.
 
 A token is CHF 0.01. Amounts are integer pico-CHF (10^-12 CHF); conversion
 rounds once per call at that quantum, never at the cent. Each account retains

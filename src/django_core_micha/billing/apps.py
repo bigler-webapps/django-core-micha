@@ -21,4 +21,8 @@ class BillingConfig(AppConfig):
             problem = features_setting_problem()
             if problem:
                 errors.append(Error(problem, id="dcm_billing.E006"))
+            from .config import projects_setting_problem
+            problem = projects_setting_problem()
+            if problem:
+                errors.append(Error(problem, id="dcm_billing.E007"))
             return errors

@@ -133,3 +133,4 @@ Orchestrator notes (2026-12-23):
 - Checked in a throwaway environment with the versions of CI (openai 3.76.1, anthropic 2.25.0, Django 6.1.4, Python 3.14 instead of 3.15): full suite 3920 passed, 7 skipped, 0 failed; the repaired file also with openai 2 (10 passed).
 - 5.4.0 is on PyPI: `publish.yml` run 51320353498 on `3ae6625` passed (3914 passed, 6 skipped) and uploaded wheel and sdist.
 - For DCM-BILL-42: Maana declares `DCM_AI_PAID = True` with the pin; the removed `app_config.sells()` and `AppConfig.sells()` count as a removed export when the version is chosen.
+- Staging read in Maana, 2026-12-23 with 5.4.0: `DCM_AI_PAID` is True and `ai_paid()` answers True; the paying account is in the group `user` and pays with tokens; no message of the `dcm_ai_policy` checks. Now on 5.4.1: `/api/healthz` 200 with `a2bfb12`, database, cache, migrations and config ok.

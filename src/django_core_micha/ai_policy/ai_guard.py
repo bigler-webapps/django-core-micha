@@ -10,8 +10,9 @@ A hold that a crashed worker left open is released without a charge by the next 
 settles their holds by estimate.
 
 ``team`` is the app's project reference (a ``str``): billing decides from the user's membership and the
-team's bound projects whether the team pool pays. A call the pool cannot cover is paid from the user's own
-tokens and marked ``pool_fallback``; one call has one source.
+team's bound projects, or with ``DCM_BILLING_PROJECTS`` from the project's owner, whether the team pool pays.
+A call the pool cannot cover is paid from the user's own tokens and marked ``pool_fallback``; one call has one
+source. An app that cannot name the owner refuses the call, so that no guessed source pays.
 """
 
 import hashlib
@@ -44,7 +45,11 @@ ABANDONED_REASON = "abandoned_hold"
 
 
 class AIUsageDenied(Exception):
-    """A call refused before it reached the provider; ``code`` is one of ``CODES``."""
+    """A call refused before it reached the provider.
+
+    ``code`` is one of ``CODES``, or ``project_owner_unavailable`` where ``DCM_BILLING_PROJECTS`` is set and the
+    app cannot name the owner of the project.
+    """
 
     def __init__(self, code):
         super().__init__(code)
@@ -146,16 +151,21 @@ def _reserve_for_project(user, project_ref, tokens):
     """The payment fields of a call in a project: the team pool when it covers the call, else own tokens.
 
     Runs under the user lock. The team lock comes second and serialises the holds against one pool; the
-    paying source is read again under it, so a dissolved team or an unbound project pays nothing from it.
+    paying source is read again under it, so a dissolved team, an unbound project or a new owner pays nothing
+    from it.
     """
     _require_billing()
+    from django_core_micha.billing.config import ProjectsUnavailable
     from django_core_micha.billing.models import BillingTeam
     from django_core_micha.billing.services import token_balance
     from django_core_micha.billing.team_service import paying_source
-    team = paying_source(user, project_ref).team
-    if team is not None:
-        BillingTeam.objects.select_for_update().get(pk=team.pk)
+    try:
         team = paying_source(user, project_ref).team
+        if team is not None:
+            BillingTeam.objects.select_for_update().get(pk=team.pk)
+            team = paying_source(user, project_ref).team
+    except ProjectsUnavailable as exc:
+        raise AIUsageDenied(exc.code) from None
     if team is None:
         return _reserve_own_tokens(user, tokens)
     if tokens <= token_balance(team) - _open_tokens(pool_team_id=team.pk, mode="pool"):
@@ -178,7 +188,8 @@ def settle(reference, *, input_tokens=0, output_tokens=0, cache_read_tokens=0, c
         if row is None:
             raise ValueError("unknown_reservation")
         if row.status == "settled":
-            _record_metering(row, row.usage)  # idempotent per reference; the pinned amounts stay untouched
+            if row.user_id is not None:
+                _record_metering(row, row.usage)  # idempotent per reference
             return row
         abandoned = row.status == "released" and row.release_reason == ABANDONED_REASON
         if row.status == "released" and not abandoned:
@@ -292,8 +303,12 @@ def _close_abandoned_for(user, project_ref=None):
     """Close the abandoned holds that weigh on a call of ``user``: their own and those on the paying team pool."""
     scope = Q(user=user)
     if project_ref is not None and _billing_installed():
+        from django_core_micha.billing.config import ProjectsUnavailable
         from django_core_micha.billing.team_service import paying_source
-        team = paying_source(user, project_ref).team
+        try:
+            team = paying_source(user, project_ref).team
+        except ProjectsUnavailable:
+            team = None  # only the own holds are closed here; the reservation itself refuses the call
         if team is not None:
             scope |= Q(mode="pool", pool_team_id=team.pk)
     _close_abandoned(scope)

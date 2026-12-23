@@ -165,7 +165,7 @@ REFUSED = "protected_content_unavailable"
 # A failed protected call: (what the provider request raises, the code the caller gets).
 FAILURES = [*(pytest.param(DriverError(code, DETAIL), code, id=code) for code in (
                 "not_served", "model_not_released", "monthly_cap_reached", "insufficient_tokens", "unpriced_route",
-                "accounting_unavailable", "quota_exceeded")),
+                "accounting_unavailable", "quota_exceeded", "project_owner_unavailable")),
             pytest.param(DriverError("provider_error", DETAIL), REFUSED, id="provider-error"),
             pytest.param(DriverError("invalid_output", DETAIL), REFUSED, id="unlisted-code"),
             pytest.param(DriverError("access_lost", DETAIL), REFUSED, id="access-lost-code"),

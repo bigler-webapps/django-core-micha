@@ -1,6 +1,7 @@
 """A searched text is not searched again, and a busy detector is waited for. Synthetic data only."""
 
 import asyncio
+import io
 import json
 import re
 import time
@@ -238,6 +239,36 @@ def test_an_unavailable_detector_fails_at_once(monkeypatch, chat_session):
     with pytest.raises(DriverError, match="protected_content_unavailable"):
         chat_session()
     assert len(attempts) == 1
+
+
+@pytest.mark.parametrize("configured,limit", [(None, 9), (2, 6)])
+def test_a_request_may_wait_in_the_detectors_queue_on_top_of_its_search_time(settings, monkeypatch, configured, limit):
+    settings.DCM_ASSISTANT_MASKING_DETECTOR_URL = "http://localhost:1234"
+    settings.DCM_ASSISTANT_MASKING_DETECTOR_CREDENTIAL = "synthetic"
+    if configured is None:
+        del settings.DCM_ASSISTANT_MASKING_DETECTOR_TIMEOUT
+    else:
+        settings.DCM_ASSISTANT_MASKING_DETECTOR_TIMEOUT = configured
+    limits = []
+
+    class Response(io.BytesIO):
+        status = 200
+
+        def geturl(self):
+            return "http://localhost:1234/v1/detect"
+
+    class Opener:
+        def open(self, request, timeout):
+            limits.append(timeout)
+            return Response(json.dumps(found(TEXT)).encode())
+
+    async def wait_for(awaitable, timeout):
+        limits.append(timeout)
+        return await awaitable
+    monkeypatch.setattr(masking_detector.urllib.request, "build_opener", lambda *_: Opener())
+    monkeypatch.setattr(masking_detector.asyncio, "wait_for", wait_for)
+    assert asyncio.run(MaskingDetector().detect(TEXT, TYPES)) == found(TEXT)
+    assert limits == [limit, limit]
 
 
 @pytest.mark.parametrize("status,busy", [(429, True), (503, False), (504, False)])

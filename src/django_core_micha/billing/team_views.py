@@ -10,6 +10,7 @@ from django.views.decorators.csrf import csrf_protect
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
 from . import team_service
+from .config import ProjectsUnavailable, counts_by_owner, project_people
 from .seat_invitations import payer_name
 from .services import token_balance
 
@@ -32,6 +33,8 @@ def _team_api(view):
             result = view(request, *args, **kwargs)
         except team_service.TeamError as exc:
             return _answer({"detail": exc.code}, exc.status)
+        except ProjectsUnavailable as exc:
+            return _answer({"detail": exc.code}, 503)
         return _answer(*result) if isinstance(result, tuple) else _answer(result)
 
     return wrapped
@@ -42,21 +45,37 @@ def _period_end(team):
     return end.isoformat() if end else None
 
 
+def _member_names(team, members):
+    """``{user_id: name}``: from the account, else with ``DCM_BILLING_PROJECTS`` from the app, else empty."""
+    names = {row.user_id: row.user.get_full_name() or "" for row in members}
+    if counts_by_owner() and not all(names.values()):
+        try:
+            for person in project_people(team.payer):
+                if person.user_id in names and not names[person.user_id]:
+                    names[person.user_id] = person.name
+        except ProjectsUnavailable:
+            pass  # logged where it failed; the payer still sees and manages the seats
+    return names
+
+
 def _team_body(user, team):
     """The user's own team; only the payer sees members, invitations and the member cap."""
     is_payer = team.payer_id == user.pk
+    # Stored bindings have no effect where projects count by their owner, so none is listed there.
+    bound = [] if counts_by_owner() else list(team.projects.order_by("pk").values_list("project_ref", flat=True))
     body = {"role": "payer" if is_payer else "member", "name": team_service.team_name(team),
             "payer_name": payer_name(team.payer), "pool_balance": token_balance(team),
             "period_end": _period_end(team),  # the period's real end, without the renewal grace
-            "projects": list(team.projects.order_by("pk").values_list("project_ref", flat=True))}
+            "projects": bound}
     if is_payer:
         body["own_name"] = team.own_name
         body["max_members"] = team_service.max_members(team)
         members = list(team.members.select_related("user").order_by("created_at", "pk"))
         # Never the account's primary address: the payer only learns what they typed themselves.
         invited = team_service.invited_addresses(team, [row.user_id for row in members])
+        names = _member_names(team, members)
         body["members"] = [
-            {"user_id": row.user_id, "name": row.user.get_full_name() or "", "email": invited[row.user_id]}
+            {"user_id": row.user_id, "name": names[row.user_id], "email": invited[row.user_id]}
             for row in members]
         body["invitations"] = [
             {"id": row.pk, "email": row.email, "created_at": row.created_at.isoformat()}
@@ -75,8 +94,11 @@ def _received(row):
 @_team_api
 def overview(request):
     team = team_service.team_of(request.user)
-    return {"team": _team_body(request.user, team) if team else None,
+    body = {"team": _team_body(request.user, team) if team else None,
             "invitations": [_received(row) for row in team_service.open_invitations_for(request.user)]}
+    if counts_by_owner():  # absent otherwise: an app without the setting keeps its answer
+        body["projects_by_owner"] = True
+    return body
 
 
 def _body_field(request, key, missing=None):
@@ -170,13 +192,19 @@ def _requested_refs(value):
 @_team_api
 def sources(request):
     refs = _requested_refs(request.GET.get("projects", ""))
+    return {"sources": team_service.source_balances(request.user, refs)}
+
+
+@require_GET
+@_team_api
+def people(request):
+    return {"people": team_service.people_of_payer(team_service.team_of(request.user), request.user)}
+
+
+@csrf_protect
+@require_POST
+@_team_api
+def seats(request):
     team = team_service.team_of(request.user)
-    bound = set(team.projects.filter(project_ref__in=refs).values_list("project_ref", flat=True)) if team else set()
-    # For one user the source depends only on whether the project is bound, so each case is asked once.
-    cases, result = {}, {}
-    for ref in refs:
-        case = ref in bound
-        if case not in cases:
-            cases[case] = team_service.source_balance(request.user, ref)
-        result[ref] = cases[case]
-    return {"sources": result}
+    team_service.give_seat(team, request.user, _body_field(request, "user_id"))
+    return {"status": "seated"}
