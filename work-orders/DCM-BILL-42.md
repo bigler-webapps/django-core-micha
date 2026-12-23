@@ -8,7 +8,7 @@ WO-Format: 2
 - Goal: BCO sees what AI costs in every app. Since DCM-BILL-27 removed the old sender, the costs stay in the app.
 - Expected outcome:
   - **Reported by itself**: an app that reads its AI configuration from BCO also reports its AI costs there, at the latest one hour after a call. No new service, no new setting, no step in the app. It works in apps without the billing part too.
-  - **What is sent**: for the current and the previous month, per account the sum in USD and the part that was free of charge for the person. The account is the same number BCO already knows from purchases; a call paid by a team counts for the account that pays the team. No name, no e-mail address, no text, no single call.
+  - **What is sent**: for the current and the previous month, per account the sum in USD and the part that was free of charge for the person. The account is the same number BCO already knows from purchases; a call paid by a team counts for the account that pays the team. No name, no e-mail address, no text, no single call. A call paid by a team whose row no longer exists (the payer's account was deleted) is left out and never counted for the member; BCO keeps the last amount of the deleted account.
   - **What counts**: every finished call at the price fixed when it started, also when the tokens on the account did not cover it. Calls over a Claude subscription cost nothing extra and are not reported.
   - **A state, not a queue**: every report carries the full sums of the month, so a failed or lost report is made good by the next one. BCO being unreachable, old or refusing never disturbs AI calls or the reading of the configuration; the log names the error code.
   - **Shared release** of DCM-CHAT-49, DCM-PRIV-16, DCM-BILL-41 and this order as the next free minor version; the entries under "Unreleased" become its changelog, and its first line says that an app that sells has to declare `DCM_AI_PAID`. No migration.
@@ -24,14 +24,14 @@ WO-Format: 2
 ## Tier · precondition / gate
 - Tier: 3 (billing; account numbers and amounts leave the app).
 - Effort: 3/10.
-- Precondition: BCO-BILL-11 is deployed on staging, DCM-BILL-41 has landed (one writer at a time in this repo).
+- Precondition: BCO-BILL-11 is deployed on staging (met 2026-12-23, `fcdcafd`), DCM-BILL-41 has landed (one writer at a time in this repo).
 
 ## Risks
 - **More than intended leaves the app.** The report holds the month, account numbers and amounts, nothing else; a test pins the whole body.
 - **Load**: the sums are taken over the calls of two months once an hour, not at every configuration read.
 
 ## Required evidence
-- DCM-BILL-42-T1: the exact body for free, token-paid and team-paid calls, for text and audio, including a call above the balance; open and released calls and other months do not count; the same with and without the billing app installed.
+- DCM-BILL-42-T1: the exact body for free, token-paid and team-paid calls, for text and audio, including a call above the balance; a call of a team whose row is gone is left out and not counted for the member; open and released calls and other months do not count; the same with and without the billing app installed.
 - DCM-BILL-42-T2: once an hour and not at every read; a refusal, a missing route or a timeout is logged with its code and disturbs neither the configuration nor the next report.
 
 ---
@@ -45,7 +45,8 @@ WO-Format: 2
 - Payer of a team: `src/django_core_micha/billing/models.py` (`BillingTeam.payer`); account reference as sent with a purchase: `src/django_core_micha/billing/purchase_checkout.py:172`
 - Transport: `src/django_core_micha/ai_policy/transport.py`; the running process: `src/django_core_micha/ai_policy/management/commands/sync_ai_policy.py`; reading of the configuration: `ai_policy/app_config_sync.py`; condition `bco_configured` in `ai_policy/app_config.py`
 - Month as the limits count it: `src/django_core_micha/ai_policy/cap_ledger.py` (`month_start`)
-- Receiving side: route, body and answers in the Completion of `bigler-consult/work-orders/BCO-BILL-11.md`
+- Receiving side: `bigler-consult/docs/api-contract.md`, "Monthly AI cost state of an app (BCO-BILL-11)"; one month per call, at most 5000 accounts and 2 MiB; the transport of the core limits only answers today
+- Tests in `maana` that fake the detector have to clear the cache between tests (DCM-PRIV-16)
 - Tests: `tests/test_ai_policy_transport.py`, `tests/test_app_config_sync.py`, `tests/test_ai_guard_without_billing.py`; new test `tests/test_usage_report.py`
 - Release: `pyproject.toml`, `CHANGELOG.md`
 - Maana: `backend/backend/settings.py:39` (billing settings), `backend/backend/e2e_settings.py`
@@ -78,7 +79,7 @@ Tier 3: general lenses and `sec_review`, concurrently. No frontend in the diff.
 - Register through `wo.py`. A push of `pyproject.toml` or `src/**` to `main` publishes at once: push code, version and changelog together, only own files (`work-orders/flakes.jsonl` is foreign), and confirm the release on PyPI. Minor release, normal flow.
 - Report the published version to the coordinating chat at once, before the Maana step: jg-ferien waits for it.
 - Maana afterwards, on `develop`: pin and declaration in ONE commit, otherwise Maana becomes free on staging. Check first that no other session writes there (`work-orders/MAANA-TRN-7.md` is foreign). No promotion.
-- Staging read for the whole series: health 200 and `pip show`; backend memory before and after, and proof that the provider packages were loaded at the start of the server (DCM-CHAT-49, Completion); time of a first and a second search of the same synthetic text (DCM-PRIV-16); a person of the group "user" still pays with tokens (DCM-BILL-41); BCO staging holds a cost row of Maana whose sum equals the one computed in the app.
+- Staging read for the whole series: health 200 and `pip show`; backend memory before and after, and proof that the provider packages were loaded at the start of the server (DCM-CHAT-49, Completion); time of a first and a second search of the same synthetic text, and two simultaneous first searches of about 1200 characters each (DCM-PRIV-16 and its rows in `work-orders/carried.md`); a person of the group "user" still pays with tokens (DCM-BILL-41); BCO staging holds a cost row of Maana whose sum equals the one computed in the app.
 - Then set all four orders to `done`, each with its evidence in its Completion.
 
 ## Gate record
@@ -86,5 +87,7 @@ Tier 3: general lenses and `sec_review`, concurrently. No frontend in the diff.
 Gate #1 approved by the operator 2026-12-23 (BCO Expertenchat: "Freigegeben, alle Cores übergibst du dem Core Expert zur Koordination", answer to: implement both orders, BCO up to staging, then a new core version with Maana on staging)
 
 2026-12-23 · Operator · decision "releases erst nach Ende der Reihe" (chat "Core Expert"): code, tests and changelog land on `main` without a new version; one shared version, the pin in `maana` and the staging checks of DCM-CHAT-49, DCM-PRIV-16, DCM-BILL-41 and DCM-BILL-42 follow with DCM-BILL-42. Parts A to C were adapted to this by the coordinating chat before the start.
+
+2026-12-23 · coordinating chat "Core Expert": the case of a deleted payer added on the answer of the BCO Expertenchat, which owns the content; the approved scope is unchanged.
 
 ## Completion
