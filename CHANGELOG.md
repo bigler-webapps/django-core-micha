@@ -6,6 +6,10 @@
 - Fixed: a chat answer, completion or chat title that offers no tools is no longer refused by Anthropic (400 `tools: Input should be a valid list`). The requests to Anthropic and OpenAI have no `tools` field without tools.
 - Changed: a server process (gunicorn, daphne, uvicorn) loads the provider packages of the configured API routes in the background after its start, so that the first answer does not wait for the import. Management commands, among them `runserver`, and tests do not load them.
 - Changed: the log line of a failed protected call also names the HTTP status and the exception class.
+- DCM-PRIV-16 (remembered masking results, waiting under load). No migration, no new setting.
+- Changed: a text that the detector has searched is not sent to it again, for all people, chats and server processes of an app, until the text or the searched types change. The shared cache (`CACHES["default"]`) holds for 7 days the positions and types found, under a fingerprint keyed with `SECRET_KEY`, never the text. A long text is searched and kept in parts. Without the cache the text is searched as before. After a new detector model or core rule, `RESULT_GENERATION` in `assistant/masking_reuse.py` voids all entries. A test of an app that fakes `MaskingDetector.detect` has to clear the cache between tests.
+- Changed: when the detector is busy (429), masking waits and asks again within the total limit of 30 seconds instead of failing at once. Other refusals still fail at once.
+- Changed: where a text over 1200 characters is split now follows its content, so that unchanged later parts are usually recognised again after a change. Parts can be shorter than before (800 to 1200 characters), so the first search of a long text can take a few more requests.
 
 ## 5.3.1 - 2026-12-22
 

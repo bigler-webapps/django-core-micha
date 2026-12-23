@@ -162,6 +162,12 @@ Accepted findings of a closing review pass that were deliberately not fixed. One
 | 2026-12-23 | DCM-CHAT-49 | `src/django_core_micha/assistant/tests/test_provider_warmup.py` (`test_a_failing_import_leaves_the_call_to_report_its_own_error`) | asserts neither that the warmup tried the import nor its warning, so a warmup that skips the import would pass | defect |
 | 2026-12-23 | DCM-CHAT-49 | `src/django_core_micha/assistant/tests/test_provider_warmup.py` (module start test, worker branch of the gunicorn test) | only the end of the thread is asserted, not that a package was imported | nit |
 | 2026-12-23 | DCM-CHAT-49 | `src/django_core_micha/assistant/tests/test_provider_warmup.py` (the two loading-wait tests) | a fixed 50 ms sleep stands in for an event before `not call.done()` | nit |
+| 2026-12-23 | DCM-PRIV-16 | `src/django_core_micha/assistant/masking_detector.py` (`MaskingDetector.detect`) | not measured, derived from the detector limits: a request queued in the detector waits up to 4 s for the running one and then searches its own part (about 2.5 s for 1200 characters), so it can pass the 5 s limit of one request; that fails at once, only a 429 is waited for. Check with the staging timing of DCM-BILL-42 | defect |
+| 2026-12-23 | DCM-PRIV-16 | `src/django_core_micha/assistant/masking.py` (`_part_end`) | calculated, not measured: parts of 800 to 1200 characters instead of almost 1200 make the first search of a long text take a few more requests and about 6 percent more time; check with the staging timing of DCM-BILL-42 | nit |
+| 2026-12-23 | DCM-PRIV-16 | `src/django_core_micha/assistant/tests/test_masking_reuse.py` | no test shows that a client other than `MaskingDetector` neither reads nor writes kept results | nit |
+| 2026-12-23 | DCM-PRIV-16 | `src/django_core_micha/assistant/tests/test_masking_reuse.py` (`test_only_the_changed_part_of_a_long_text_is_searched_again`) | after a longer edit up to half of the parts may be searched again and the test still passes | nit |
+| 2026-12-23 | DCM-PRIV-16 | `src/django_core_micha/assistant/tests/test_masking_reuse.py` | no direct test of `_part_end` (no whitespace, whitespace only near the start, size bounds) and none of a detector that hangs past the total limit | nit |
+| 2026-12-23 | DCM-PRIV-16 | `src/django_core_micha/assistant/tests/conftest.py` (`_empty_cache`) | clears the cache before each test only; the last test leaves its entries to test folders that run later in the same session | nit |
 
 ## Resolved
 

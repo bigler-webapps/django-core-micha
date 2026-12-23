@@ -15,6 +15,10 @@ class MaskingError(ValueError):
         super().__init__(code)
 
 
+class DetectorBusy(MaskingError):
+    """The detector refused only because it is occupied; the same request can succeed later."""
+
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         raise urllib.error.HTTPError(req.full_url, code, "redirect refused", headers, fp)
@@ -25,6 +29,8 @@ class MaskingDetector:
         try:
             timeout = self._timeout()
             return await asyncio.wait_for(asyncio.to_thread(self._detect, text, types), timeout=timeout)
+        except DetectorBusy:
+            raise
         except (TimeoutError, TypeError, ValueError):
             raise MaskingError() from None
 
@@ -67,5 +73,9 @@ class MaskingDetector:
             from .masking import _validate_spans
             _validate_spans(result, text, types)
             return result
+        except urllib.error.HTTPError as error:
+            if error.code == 429:
+                raise DetectorBusy() from None
+            raise MaskingError() from None
         except Exception:
             raise MaskingError() from None

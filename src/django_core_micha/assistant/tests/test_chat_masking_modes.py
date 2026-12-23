@@ -75,7 +75,8 @@ def test_message_context_and_replay(selected, settings, monkeypatch, kind):
     body = json.dumps(client.requests)
     assert '"selected": "[MASKED]"' in body.replace('\\', '')
     assert "synthetic date" not in body and body.count(PRIVATE) == (1 if kind is None else 0)
-    assert [text for text, _ in calls] == ([PRIVATE, PRIVATE] if kind == "free_text" else [PRIVATE])
+    # The message and the context field are the same text: it is searched once.
+    assert [text for text, _ in calls] == [PRIVATE]
     async_to_sync(turns.run_turn)(chat, user, "second", emit)
     history = [item for item in client.requests[-1]["input"] if item.get("role") == "user"]
     assert history[0]["content"] == expected
