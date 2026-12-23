@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "wo": "DCM-PRIV-16",
+  "criteria": [
+    {
+      "id": "DCM-PRIV-16-T1",
+      "type": "T",
+      "scope": "backend",
+      "select": ["src/django_core_micha/assistant/tests/test_masking_reuse.py"]
+    },
+    {
+      "id": "DCM-PRIV-16-T2",
+      "type": "T",
+      "scope": "backend",
+      "select": ["src/django_core_micha/assistant/tests/test_masking_reuse.py"]
+    },
+    {
+      "id": "DCM-PRIV-16-T3",
+      "type": "T",
+      "scope": "backend",
+      "select": [
+        "src/django_core_micha/assistant/tests/test_masking_reuse.py",
+        "src/django_core_micha/assistant/tests/test_chat_masking_modes.py",
+        "src/django_core_micha/assistant/tests/test_mcp_disclosure.py",
+        "src/django_core_micha/assistant/tests/test_mcp_masking_modes.py",
+        "src/django_core_micha/assistant/tests/test_protected_provider_disclosure.py"
+      ]
+    }
+  ]
+}
