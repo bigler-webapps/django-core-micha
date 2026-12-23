@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Changed (DCM-BILL-41): in a free app a scheduled cancellation cannot be taken back; `purchases/<id>/resume/` answers 403 `purchase_not_allowed`. Cancelling works as before. No migration.
+
 ## 5.4.0 - 2026-12-23
 
 - An app that sells has to declare it with `DCM_AI_PAID = True`; without the declaration it is free, also when BCO serves a catalogue for it.

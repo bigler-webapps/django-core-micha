@@ -110,6 +110,12 @@ def test_a_subscription_of_an_app_that_became_free_is_shown_synchronised_and_can
     assert ("POST", "/v1/purchases/p-1/cancel") in central.paths
     assert get_me(user)["purchases"][0]["status"] == "cancel_scheduled"
 
+    central.replies[("POST", "/v1/purchases/p-1/resume")] = (200, purchase(user))  # only the lock refuses
+    assert post(views.purchase_resume, user, None, "p-1") == (403, {"detail": "purchase_not_allowed"})
+    assert ("POST", "/v1/purchases/p-1/resume") not in central.paths
+    assert post(views.purchase_resume, user, None, "unknown")[0] == 403  # refused before the purchase is looked up
+    assert get_me(user)["purchases"][0]["status"] == "cancel_scheduled"
+
     central.purchases[:] = [purchase(user, status="ended")]
     assert sync_purchases()["applied"] == 1  # the state is still read from the central service
     assert get_me(user)["purchases"][0]["status"] == "ended"

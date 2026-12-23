@@ -1,6 +1,8 @@
 """Cancel and resume the signed-in user's own central purchase."""
 from django.conf import settings
 
+from django_core_micha.ai_policy.paid_declaration import ai_paid
+
 from .central_payments import CentralPaymentClient, CentralRefused, CentralUnavailable
 from .models import CentralPurchase
 from .purchase_checkout import PASS_THROUGH
@@ -20,7 +22,12 @@ def cancel(user, purchase_id):
 
 
 def resume(user, purchase_id):
-    """Take a scheduled cancellation back while the period runs; returns the updated row."""
+    """Take a scheduled cancellation back while the period runs; returns the updated row.
+
+    A free app refuses it: nobody pays for AI there, so no subscription is revived.
+    """
+    if not ai_paid():
+        raise PurchaseActionError("purchase_not_allowed", 403)
     return _change(user, purchase_id, "resume_purchase")
 
 

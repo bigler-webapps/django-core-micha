@@ -34,6 +34,7 @@ Whether an app sells is its own declaration `DCM_AI_PAID`, never a consequence o
 | `access` of a `user` | By subscription, team or trial | `active`, source `free`, no end |
 | `catalogue` of `me/` | The entries of the configuration state | Empty |
 | `checkout/`, `trial/` | As described below | Refused: `purchase_not_allowed`, or `unknown_product` for a product the catalogue does not hold |
+| `purchases/<id>/cancel/`, `purchases/<id>/resume/` | As described below | A running subscription can be cancelled; `resume/` is refused: `purchase_not_allowed` |
 | `effective.purchase_allowed` | True except for `operator` | False |
 
 `privileged` and `operator` users pay nothing in both. The served flag, the released models, the caps and masking apply in both.
@@ -131,7 +132,7 @@ A checkout the user left unpaid is repeated with the same reference when product
 
 `POST trial/` errors: 403 `purchase_not_allowed`; 404 `no_trial`; 409 `trial_already_used`.
 
-`cancel/` and `resume/` errors: 404 `purchase_not_found` (also for another user's purchase); 400, 404, 409 or 422 with the BCO code; 502 `payments_unavailable`.
+`cancel/` and `resume/` errors: 403 `purchase_not_allowed` (`resume/` in a free app, whatever the id, see "Paid and free apps"); 404 `purchase_not_found` (also for another user's purchase); 400, 404, 409 or 422 with the BCO code; 502 `payments_unavailable`.
 
 ### Teams
 
