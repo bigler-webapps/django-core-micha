@@ -19,6 +19,14 @@
         "src/django_core_micha/assistant/tests/test_driver_logging.py",
         "src/django_core_micha/assistant/tests/test_protected_provider_disclosure.py"
       ]
+    },
+    {
+      "id": "DCM-CHAT-49-T3",
+      "type": "T",
+      "scope": "backend",
+      "select": [
+        "src/django_core_micha/assistant/tests/test_provider_warmup.py"
+      ]
     }
   ]
 }
