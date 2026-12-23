@@ -6,6 +6,7 @@ from django.conf import settings
 from django.db import transaction, IntegrityError
 from django.db.models import Q, Sum
 from django.utils import timezone
+from django_core_micha.ai_policy.paid_declaration import ai_paid
 from .models import TokenAccount, TokenEntry, TokenDebitSource, AICostRecord, CentralPurchase, TrialActivation, BillingTeam, TeamAccessEnd
 from .refunded_credits import withhold_restored
 
@@ -73,9 +74,10 @@ def free_group_user_ids(user_ids=None):
     return found
 
 def access_state(user):
-    """Operators and privileged users always work (active, source free); everybody else by purchase, team or trial."""
+    """Everybody in a free app, and operators and privileged users always, work (active, source free); everybody else
+    of a paid app by purchase, team or trial."""
     from .effective import billing_group
-    if billing_group(user) in FREE_GROUPS: return AccessState("active","free",None)
+    if not ai_paid() or billing_group(user) in FREE_GROUPS: return AccessState("active","free",None)
     now=timezone.now(); candidates=[]; ends=[]
     app=getattr(settings,"DCM_BILLING_APP","")
     for row in CentralPurchase.objects.filter(user=user,app=app,kind="personal_monthly"):

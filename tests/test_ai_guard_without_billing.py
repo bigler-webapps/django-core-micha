@@ -9,8 +9,8 @@ from django.apps import apps
 from rest_framework.test import APIClient
 
 from django_core_micha.ai_policy.ai_guard import AIUsageDenied, release, reserve, settle, usage_state
-from django_core_micha.ai_policy.checks import selling_requires_billing_check
-from django_core_micha.ai_policy.tests.ai_config_support import SELLING, caps, store_config
+from django_core_micha.ai_policy.checks import paid_declaration_check
+from django_core_micha.ai_policy.tests.ai_config_support import caps, store_config
 
 pytestmark = [
     pytest.mark.django_db,
@@ -46,12 +46,13 @@ def test_served_release_and_cap_are_enforced_without_billing(user):
     assert usage_state(user)["used_usd"] == 0.012
 
 
-def test_a_user_that_must_pay_tokens_is_denied_without_billing_and_the_check_fails(user):
-    store_config(catalogue=SELLING)
+def test_a_user_that_must_pay_tokens_is_denied_without_billing_and_the_check_fails(user, settings):
+    store_config()
+    settings.DCM_AI_PAID = True
     assert denied(user, "paid") == "insufficient_tokens"
-    assert [error.id for error in selling_requires_billing_check(None)] == ["dcm_ai_policy.E002"]
-    store_config(catalogue=[])
-    assert selling_requires_billing_check(None) == []
+    assert [error.id for error in paid_declaration_check(None)] == ["dcm_ai_policy.E002"]
+    settings.DCM_AI_PAID = False
+    assert paid_declaration_check(None) == []
 
 
 def test_group_api_is_reachable_with_only_ai_policy_installed(django_user_model):

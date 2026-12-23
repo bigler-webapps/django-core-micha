@@ -12,6 +12,7 @@ def _user(email): return get_user_model().objects.create_user(username=email,ema
 
 def test_subscription_status_mapping_ended_access_stays_read_only(settings):
     settings.DCM_BILLING_APP=APP
+    settings.DCM_AI_PAID=True
     now=timezone.now()
     def state(status,end):
         u=_user(f"{status}@example.com")

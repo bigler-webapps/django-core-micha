@@ -9,6 +9,7 @@ from django.db.models import Count, Sum, Q
 from django.http import JsonResponse
 from django.utils import timezone
 
+from django_core_micha.ai_policy.paid_declaration import ai_paid
 from django_core_micha.auth.permissions import can_view_users_admin
 from .models import AICostRecord, BillingTeam, BillingTeamMember, CentralPurchase, TokenEntry, TrialActivation
 from .services import entitled, free_group_user_ids, models_q_expiry, subscription_access, team_access_ends
@@ -96,8 +97,12 @@ def overview(request):
     parsed=_month(request.GET.get("month"))
     if not parsed: return _response({"detail":"invalid_month"},400)
     month,start,end=parsed; now=timezone.now(); app=getattr(settings,"DCM_BILLING_APP","")
-    running,_=_access(app,now); free=free_group_user_ids()  # operators and privileged users: access without a purchase
-    by_source={"subscription":defaultdict(int),"team":0,"trial":0,"free":len(free)}
+    if ai_paid():
+        running,_=_access(app,now); free=free_group_user_ids()  # operators and privileged users: access without a purchase
+        free_count=len(free)
+    else:  # everybody is free: counted, no purchase or person read
+        running,free,free_count={},set(),get_user_model().objects.filter(is_active=True).count()
+    by_source={"subscription":defaultdict(int),"team":0,"trial":0,"free":free_count}
     for user_id,rows in running.items():
         if user_id in free: continue
         _end,source,product_id=_winner(rows)
@@ -118,7 +123,7 @@ def overview(request):
     ai_total["audio_seconds"]=str(ai_total["seconds"] or 0)
     used=-token_totals.get("debit",0); cost=ai_total["cost"] or 0
     per_token=(2*cost+used)//(2*used) if used else None
-    return _response({"app":app,"month":month,"accounts":{"active":len(free)+sum(1 for user_id in running if user_id not in free),"by_source":by_source},"tokens":{"granted":token_totals.get("grant",0)+token_totals.get("purchase",0),"used":used,"expired":expired},"ai_cost":{"calls":ai_total["calls"] or 0,"usd_micros":cost,"audio_seconds":ai_total["audio_seconds"],"by_model":by_model,"by_purpose":by_purpose,"usd_micros_per_used_token":per_token}})
+    return _response({"app":app,"month":month,"accounts":{"active":free_count+sum(1 for user_id in running if user_id not in free),"by_source":by_source},"tokens":{"granted":token_totals.get("grant",0)+token_totals.get("purchase",0),"used":used,"expired":expired},"ai_cost":{"calls":ai_total["calls"] or 0,"usd_micros":cost,"audio_seconds":ai_total["audio_seconds"],"by_model":by_model,"by_purpose":by_purpose,"usd_micros_per_used_token":per_token}})
 
 
 @_operator("GET")
@@ -134,13 +139,16 @@ def accounts(request):
     count=users.count(); rows=list(users.order_by("email","pk")[(page-1)*page_size:page*page_size]); ids=[u.pk for u in rows]
     if not ids: return _response({"count":count,"page":page,"page_size":page_size,"results":[]})
     now=timezone.now()
-    running,ends=_access(getattr(settings,"DCM_BILLING_APP",""),now,ids); free=free_group_user_ids(ids)
+    running,ends=_access(getattr(settings,"DCM_BILLING_APP",""),now,ids)
+    paid=ai_paid(); free=free_group_user_ids(ids) if paid else set(ids)
     balances=defaultdict(int)
     for x in TokenEntry.objects.filter(account__user_id__in=ids,kind__in=("grant","purchase","adjustment"),remaining__gt=0).filter(models_q_expiry(now)).values("account__user_id").annotate(total=Sum("remaining")): balances[x["account__user_id"]]=x["total"] or 0
     results=[]
     for user in rows:
         if user.pk in free:
             state={"status":"active","source":"free","ends_at":None}; plan=term=None
+            if not paid and user.pk in running:  # a free app still shows who is being charged
+                term,_source,plan=_winner(running[user.pk])
         elif user.pk in running:
             term,source,plan=_winner(running[user.pk]); state={"status":"active","source":source,"ends_at":term.isoformat()}
         else:

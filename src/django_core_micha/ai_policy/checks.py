@@ -56,11 +56,13 @@ def removed_settings_check(app_configs, **kwargs):
             for name, work_order in REMOVED_SETTINGS if hasattr(settings, name)]
 
 
-def selling_requires_billing_check(app_configs, **kwargs):
-    """A state with a catalogue sells tokens; without the billing app no token could be debited."""
-    from .app_config import sells
-
-    if apps.is_installed("django_core_micha.billing") or not sells():
-        return []
-    return [Error("The AI configuration sells (its catalogue is not empty) but django_core_micha.billing is not "
-                  "installed, so no token could be debited.", id="dcm_ai_policy.E002")]
+def paid_declaration_check(app_configs, **kwargs):
+    """``DCM_AI_PAID`` is true or false; a paid app needs the billing app to debit its tokens."""
+    declared = getattr(settings, "DCM_AI_PAID", False)
+    if type(declared) is not bool:
+        return [Error("DCM_AI_PAID must be True or False; it is not read from the environment.",
+                      id="dcm_ai_policy.E003")]
+    if declared and not apps.is_installed("django_core_micha.billing"):
+        return [Error("DCM_AI_PAID is True but django_core_micha.billing is not installed, so no token could be "
+                      "debited.", id="dcm_ai_policy.E002")]
+    return []

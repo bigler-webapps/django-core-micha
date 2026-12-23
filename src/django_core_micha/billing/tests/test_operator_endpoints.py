@@ -19,7 +19,7 @@ ROW_KEYS={"user_id","email","name","access","plan_key","term_ends_at","token_bal
 
 @pytest.fixture(autouse=True)
 def security_settings():
-    with override_settings(DCM_BILLING_APP=APP,SECURITY_DEFAULT_LEVEL="basic",SECURITY_LEVELS=("basic","strong"),INVITE_MIN_ROLE_LEVEL=2,AUTH_POLICY_WRITE_MIN_ROLE_LEVEL=3,INVITE_ADMIN_ROLES=(),ROLE_DEFINITIONS={"user":{"level":1}},DEFAULT_ROLE_CODE="user"):
+    with override_settings(DCM_AI_PAID=True,DCM_BILLING_APP=APP,SECURITY_DEFAULT_LEVEL="basic",SECURITY_LEVELS=("basic","strong"),INVITE_MIN_ROLE_LEVEL=2,AUTH_POLICY_WRITE_MIN_ROLE_LEVEL=3,INVITE_ADMIN_ROLES=(),ROLE_DEFINITIONS={"user":{"level":1}},DEFAULT_ROLE_CODE="user"):
         yield
 
 def user(email, **kwargs): return get_user_model().objects.create_user(username=email,email=email,**kwargs)
@@ -63,6 +63,16 @@ def test_overview_month_aggregates_scoped_rows_and_excludes_withdrawal_expiry():
     assert data["ai_cost"]["usd_micros"]==150 and data["ai_cost"]["usd_micros_per_used_token"]==30
     assert [x["model"] for x in data["ai_cost"]["by_model"]]==["m1","m2"]
     assert "secret-team" not in response.content.decode().lower()
+
+def test_a_free_app_counts_every_active_account_as_free(settings):
+    settings.DCM_AI_PAID=False
+    admin=user("op-free@example.test",is_staff=True,is_superuser=True)
+    subscriber=user("free-sub@example.test"); bought=sub(subscriber); user("free-gone@example.test",is_active=False)
+    accounts=body(operator.overview(request("get","/",admin)))["accounts"]
+    assert accounts=={"active":2,"by_source":{"subscription":{},"team":0,"trial":0,"free":2}}  # the running subscription is no source of access
+    rows=body(operator.accounts(request("get","/",admin,query="q=free-sub")))["results"]
+    assert rows[0]["access"]=={"status":"active","source":"free","ends_at":None}
+    assert (rows[0]["plan_key"],rows[0]["term_ends_at"])==("basic",bought.period_end.isoformat())  # still being charged
 
 @pytest.mark.parametrize("query",[{"month":"2025-13"},{"month":"2025-1"},{"month":"9999-12"}])
 def test_overview_rejects_invalid_month(query):

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- An app that sells has to declare it with `DCM_AI_PAID = True`; without the declaration it is free, also when BCO serves a catalogue for it.
+- DCM-BILL-41 (whether people pay for AI is the app's decision). No migration. `DCM_AI_PAID` is `True` or `False` (default), the same in staging and production, not read from the environment.
+- Changed: in a paid app a person of the group `user` pays every AI call with tokens, also while the catalogue is empty (`insufficient_tokens`, never free).
+- Changed: in a free app everybody has `access` `active` with source `free` and every declared feature, AI runs up to the group's monthly cap, `me/` lists an empty `catalogue`, `purchase_allowed` is false, `checkout/` and `trial/` are refused, `team/sources/` answers `own_account` and the operator's overview counts every account as `free`. Up to now an app with an empty catalogue left a plain user `read_only` and without features.
+- Changed: after a change from paid to free a running subscription is still listed, synchronised and can be cancelled; tokens stay on the account and are not used.
+- Changed: the system check `dcm_ai_policy.E002` now refuses a paid app without the billing app (no longer a non-empty catalogue); the new `dcm_ai_policy.E003` refuses a value that is neither true nor false.
+- Removed: `ai_policy.app_config.sells()` and `AppConfig.sells()`; `ai_policy.paid_declaration.ai_paid()` answers who sells.
+- Tests of an app that rely on paying or buying set `DCM_AI_PAID = True`; `billing.tests.purchase_support.setup_central` sets it.
 - DCM-CHAT-49 (AI calls without tools, first answer after a start). No migration.
 - Fixed: a chat answer, completion or chat title that offers no tools is no longer refused by Anthropic (400 `tools: Input should be a valid list`). The requests to Anthropic and OpenAI have no `tools` field without tools.
 - Changed: a server process (gunicorn, daphne, uvicorn) loads the provider packages of the configured API routes in the background after its start, so that the first answer does not wait for the import. Management commands, among them `runserver`, and tests do not load them.

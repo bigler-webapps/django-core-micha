@@ -1,10 +1,11 @@
 """Effective billing entitlements derived locally; no stored rules or revisions.
 
 The group comes from ``ai_policy.groups.group_for`` (superuser -> operator,
-assigned -> privileged, else user). A user's features come from the catalogue
-entries of the active central subscription, the team purchase of the user's team
-and the trial; privileged and operator users hold every declared feature without
-buying.
+assigned -> privileged, else user). In a paid app (``DCM_AI_PAID``) a user's
+features come from the catalogue entries of the active central subscription, the
+team purchase of the user's team and the trial; privileged and operator users
+hold every declared feature without buying. In a free app everybody holds every
+declared feature and nobody may purchase.
 Usage limits are enforced centrally by the USD cap in ``ai_policy``, so every
 ``LIMITS`` field is None here. No request data is trusted here.
 """
@@ -15,6 +16,8 @@ from django.apps import apps
 from django.conf import settings
 from django.core.exceptions import PermissionDenied
 from django.utils import timezone
+
+from django_core_micha.ai_policy.paid_declaration import ai_paid
 
 from .models import CentralPurchase, TrialActivation
 from .purchase_catalogue import declared_features, entry, features_of
@@ -64,14 +67,15 @@ def resolve_effective_billing(*, app, user, paid_plan=None, now=None):
     now = now or timezone.now()
     group = billing_group(user)
     products = _purchased_products(user, app, now)
-    if group in ("privileged", "operator"):
+    paid = ai_paid()
+    if not paid or group in ("privileged", "operator"):
         features = {item["key"] for item in declared_features()}
     else:
         features = {key for product_id in products for key in features_of(entry(product_id))}
     plan = products[0] if products else "free"
     return EffectiveBilling(group=group, plan=plan, features=frozenset(features),
         monthly_tokens=None, monthly_chf=None, request_chf=None, warning=None,
-        purchase_allowed=group != "operator", expires_at=None, reason=None,
+        purchase_allowed=paid and group != "operator", expires_at=None, reason=None,
         internal_usage=group == "operator")
 
 

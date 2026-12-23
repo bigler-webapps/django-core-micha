@@ -21,7 +21,7 @@ ME_KEYS={"access","tokens","usage_state","balance","purchases","trial","catalogu
 REMOVED_KEYS=("plans","subscription","team","team_subscription","seat","contract","contracts","team_state","can_portal","can_cancel")
 
 @pytest.fixture(autouse=True)
-def billing_app(settings): settings.DCM_BILLING_APP=APP
+def billing_app(settings): settings.DCM_BILLING_APP=APP; settings.DCM_AI_PAID=True
 
 def user(email,**kwargs): return get_user_model().objects.create_user(username=email,email=email,**kwargs)
 def get(u):

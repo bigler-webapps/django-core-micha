@@ -256,7 +256,8 @@ def test_an_interrupted_stream_settles_an_estimate_flagged_as_such(provider, use
 @BOTH
 @pytest.mark.parametrize("options,code", DENIALS)
 def test_a_guard_denial_reaches_the_user_and_makes_no_provider_call(provider, options, code, user, release,
-                                                                    monkeypatch):
+                                                                    monkeypatch, settings):
+    settings.DCM_AI_PAID = code == "insufficient_tokens"
     release(models=[OPENAI_MODEL, CLAUDE_MODEL], **options)
     client = Client()
     run, frames, _chat = _prepare_turn(monkeypatch, user, provider, client)
@@ -313,7 +314,8 @@ def test_a_rejected_completion_request_releases_its_reservation(provider, user, 
 
 @BOTH
 @pytest.mark.parametrize("options,code", DENIALS)
-def test_a_completion_denial_makes_no_provider_call(provider, options, code, user, release, monkeypatch):
+def test_a_completion_denial_makes_no_provider_call(provider, options, code, user, release, monkeypatch, settings):
+    settings.DCM_AI_PAID = code == "insufficient_tokens"
     release(models=[OPENAI_MODEL, CLAUDE_MODEL], **options)
     client = Client()
     with pytest.raises(DriverError) as error:

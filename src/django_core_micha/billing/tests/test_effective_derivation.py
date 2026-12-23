@@ -11,6 +11,7 @@ pytestmark = pytest.mark.django_db
 @pytest.fixture(autouse=True)
 def billing_settings(settings):
     settings.DCM_BILLING_APP = "synthetic"
+    settings.DCM_AI_PAID = True
     declare_features(settings, "chat")
     seed_entries(subscription_entry("personal", features=["chat"]))
 

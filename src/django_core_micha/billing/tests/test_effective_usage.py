@@ -19,6 +19,7 @@ pytestmark = pytest.mark.django_db
 @pytest.fixture
 def actor(settings):
     settings.DCM_BILLING_APP = "synthetic"
+    settings.DCM_AI_PAID = True
     declare_features(settings, "chat", "paid")
     seed_entries(subscription_entry("personal", features=["chat"]),
                  subscription_entry("paid", features=["chat", "paid"]))

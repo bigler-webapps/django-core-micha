@@ -6,6 +6,8 @@ class BillingConfig(AppConfig):
     label = "dcm_billing"
     def ready(self):
         from . import audit_config
+        from django_core_micha.ai_policy.checks import paid_declaration_check
+        register(paid_declaration_check)  # also without ai_policy; the registry keeps one function once
         @register()
         def billing_config_check(app_configs, **kwargs):
             from django.conf import settings

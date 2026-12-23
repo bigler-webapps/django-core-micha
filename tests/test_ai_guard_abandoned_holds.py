@@ -52,7 +52,8 @@ def test_an_abandoned_hold_is_closed_without_a_charge(monkeypatch, settings, tmp
         bind(team, following, project)
         debit_tokens(team, 1000 - tokens, purpose="use", reference="drain")
     following = following or holder
-    store_config(catalogue=[] if payer == "free" else TEAM_CATALOGUE, prices=PRICES, groups=caps(user=usd))
+    settings.DCM_AI_PAID = payer != "free"
+    store_config(catalogue=TEAM_CATALOGUE, prices=PRICES, groups=caps(user=usd))
     if payer == "tokens":
         grant_tokens(holder, tokens, reference="g", purpose="test")
     owner = team if payer == "pool" else holder

@@ -26,6 +26,11 @@ def user(django_user_model):
     return django_user_model.objects.create_user("member")
 
 
+@pytest.fixture
+def paid(settings):
+    settings.DCM_AI_PAID = True
+
+
 def denied(user, reference="r", **kwargs):
     kwargs = {"model": "m-std", **CALL, **kwargs}
     with pytest.raises(AIUsageDenied) as error:
@@ -37,7 +42,7 @@ def admit(user, reference, **kwargs):
     return reserve(user, reference=reference, purpose="chat", **{"model": "m-std", **CALL, **kwargs})
 
 
-def test_each_denial_code_is_raised_in_its_situation(user):
+def test_each_denial_code_is_raised_in_its_situation(user, settings):
     store_config(served=False)
     assert denied(user) == "not_served"
     store_config(models=[{"id": "m-std", "family": "openai", "tier": "standard", "efforts": ["low"], "default_effort": "low"},
@@ -47,7 +52,8 @@ def test_each_denial_code_is_raised_in_its_situation(user):
     assert denied(user, max_input_tokens=None) == "unpriced_route"  # an unbounded cost is not priced
     store_config(groups=caps(user=0))
     assert denied(user) == "monthly_cap_reached"
-    store_config(catalogue=SELLING)
+    store_config()
+    settings.DCM_AI_PAID = True
     grant_tokens(user, 5, reference="g1", purpose="test")
     assert denied(user) == "insufficient_tokens"  # needs 6
     grant_tokens(user, 1, reference="g2", purpose="test")
@@ -72,7 +78,8 @@ def test_a_speech_route_served_under_prices_only_is_reserved_settled_and_release
         bind(team, team.payer, "project-1")
         join(team, speaker)
         project = "project-1"
-    store_config(catalogue=[] if payer == "free" else TEAM_CATALOGUE, prices=SPEECH_PRICES)
+    settings.DCM_AI_PAID = payer != "free"
+    store_config(catalogue=TEAM_CATALOGUE, prices=SPEECH_PRICES)
     if payer == "tokens":
         grant_tokens(speaker, 500, reference="g", purpose="test")
 
@@ -143,7 +150,8 @@ def test_cap_admits_up_to_the_limit_counting_open_reservations_and_release_frees
     assert denied(user, reference="f", max_input_tokens=1000, max_output_tokens=1000) == "monthly_cap_reached"
 
 
-def test_user_paying_tokens_in_a_selling_app_is_not_limited_by_the_cap(user):
+@pytest.mark.usefixtures("paid")
+def test_user_paying_tokens_in_a_paid_app_is_not_limited_by_the_cap(user):
     store_config(catalogue=SELLING, groups=caps(user=0.001))
     grant_tokens(user, 1000, reference="g", purpose="test")
     for ref in ("a", "b", "c"):
@@ -154,7 +162,8 @@ def test_user_paying_tokens_in_a_selling_app_is_not_limited_by_the_cap(user):
     assert state["pays_with_tokens"] is True and state["used_usd"] == 0.0
 
 
-def test_privileged_and_operator_debit_no_tokens_even_in_a_selling_app(user, django_user_model):
+@pytest.mark.usefixtures("paid")
+def test_privileged_and_operator_debit_no_tokens_even_in_a_paid_app(user, django_user_model):
     store_config(catalogue=SELLING)
     UserBillingGroup.objects.create(user=user, group="privileged")
     boss = django_user_model.objects.create_superuser("boss", password="x")
@@ -166,8 +175,8 @@ def test_privileged_and_operator_debit_no_tokens_even_in_a_selling_app(user, dja
     assert not TokenEntry.objects.filter(kind="debit").exists()
 
 
-def test_user_is_free_up_to_the_cap_in_an_app_that_does_not_sell(user):
-    store_config(catalogue=[])
+def test_user_is_free_up_to_the_cap_in_a_free_app(user):
+    store_config(catalogue=SELLING)  # the catalogue does not make the app paid
     row = admit(user, "free-user")
     assert row.mode == "free"
     settle("free-user", **USAGE)
@@ -175,7 +184,8 @@ def test_user_is_free_up_to_the_cap_in_an_app_that_does_not_sell(user):
     assert usage_state(user)["used_usd"] == 0.012
 
 
-def test_settle_is_idempotent_and_replay_after_a_price_refresh_charges_nothing_more(user):
+def test_settle_is_idempotent_and_replay_after_a_price_refresh_charges_nothing_more(user, settings):
+    settings.DCM_AI_PAID = True
     store_config(catalogue=SELLING)
     grant_tokens(user, 100, reference="g", purpose="test")
     admit(user, "paid")
@@ -192,6 +202,7 @@ def test_settle_is_idempotent_and_replay_after_a_price_refresh_charges_nothing_m
     assert TokenEntry.objects.filter(kind="debit", reference="ai-guard:paid").count() == 1
     assert AICostRecord.objects.filter(reference="paid", purpose="chat").count() == 1
 
+    settings.DCM_AI_PAID = False
     store_config(catalogue=[])
     admit(user, "free-call")
     store_config(catalogue=[], prices={"m-std": {**PRICE, "usd_per_million_input": 50}})
@@ -233,6 +244,7 @@ def test_team_must_be_a_project_reference(user, team):
     assert not AIGuardReservation.objects.exists()
 
 
+@pytest.mark.usefixtures("paid")
 def test_no_team_and_a_project_reference_outside_a_team_pay_with_own_tokens(user):
     store_config(catalogue=SELLING)
     grant_tokens(user, 100, reference="g", purpose="test")
@@ -243,6 +255,7 @@ def test_no_team_and_a_project_reference_outside_a_team_pay_with_own_tokens(user
     assert token_balance(user) == 100 - 2 * 6
 
 
+@pytest.mark.usefixtures("paid")
 def test_price_card_and_usage_state(user):
     store_config(catalogue=SELLING)
     assert price_card("m-std") == PRICE
@@ -288,6 +301,7 @@ def test_actual_cost_above_the_reservation_is_counted_in_full_in_the_cap_ledger(
     assert denied(user, reference="next") == "monthly_cap_reached"
 
 
+@pytest.mark.usefixtures("paid")
 def test_own_token_settle_above_the_balance_records_the_overrun(user):
     store_config(catalogue=SELLING)
     grant_tokens(user, 7, reference="g", purpose="test")
@@ -300,6 +314,7 @@ def test_own_token_settle_above_the_balance_records_the_overrun(user):
     assert settle("fits", **USAGE).overrun_tokens == 0
 
 
+@pytest.mark.usefixtures("paid")
 def test_settle_replay_after_a_price_card_change_keeps_the_pinned_amounts_and_one_cost_record(user, django_user_model):
     store_config(catalogue=SELLING)
     boss = django_user_model.objects.create_superuser("boss", password="x")

@@ -10,6 +10,7 @@ Settings are read with `getattr(settings, name, default)`.
 
 | Setting | Purpose |
 | --- | --- |
+| `DCM_AI_PAID` | Whether people pay for AI in this app: `True` or `False` (default), see "Paid and free apps". |
 | `DCM_BILLING_APP` | The application key. Purchases, trials, checkout attempts and cost records are scoped by it. |
 | `DCM_BILLING_FEATURES` | The app's features as `[{"key": "chat", "label": "Chat"}]` (see "Central purchases"). Unset means that nothing is declared; a set but unusable value is the system check error `dcm_billing.E006`. |
 | `DCM_BILLING_REPORT_TOKEN_SHA256` | A list of lowercase SHA-256 hex digests of the bearer tokens accepted by the cost report. Empty by default. |
@@ -21,6 +22,27 @@ Settings are read with `getattr(settings, name, default)`.
 Outside `ENV_TYPE` `local` and `test`, a missing payment URL or credential or an invalid environment is the system check error `dcm_billing.E005`. HTTP is allowed only in local or test environments for loopback, localhost, `.localhost`, `.test` or single-label service hosts; all other hosts require TLS. The client sends bearer authentication and `X-BCO-App` and `X-BCO-Environment` headers, does not follow redirects and uses a bounded timeout. Secret values must not be logged or returned.
 
 The following settings are not supported. Each one still set fails the system check `dcm_ai_policy.E001` (the entries of `REMOVED_SETTINGS` in `ai_policy/checks.py` tagged `DCM-BILL-30`): `DCM_BILLING_FILE`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `DCM_BILLING_AUTOMATIC_TAX`, `DCM_BILLING_SUCCESS_URL`, `DCM_BILLING_CANCEL_URL`, `DCM_BILLING_CHECKOUT_CONTEXTS`, `DCM_BILLING_TEAM_CONTEXT`, `DCM_BILLING_PORTAL_RETURN_URL`, `DCM_BILLING_WITHDRAWAL_ENABLED`, `DCM_BILLING_DECLARATION_CONFIRM_URL`, `DCM_BILLING_CANCELLATION_URL`, `DCM_BILLING_REMINDER_ENABLED` and `DCM_BILLING_REMINDER_LANGUAGE_FALLBACK`. The check is registered by `ai_policy`, so it runs only where that app is installed and `manage.py check` runs.
+
+## Paid and free apps
+
+Whether an app sells is its own declaration `DCM_AI_PAID`, never a consequence of the catalogue. It is written into the app's settings, the same in staging and production, and is not an environment variable. The system check `dcm_ai_policy.E002` refuses a paid app without the billing app and `dcm_ai_policy.E003` a value that is neither `True` nor `False`; a process that runs without the checks treats such a value as paid.
+
+| | Paid app (`True`) | Free app (`False` or unset) |
+| --- | --- | --- |
+| Who pays a call | A person of the group `user` with tokens, also while the catalogue is empty (`insufficient_tokens`, never free) | Nobody; the group's monthly cap applies |
+| Features of a `user` | Those of the subscription, team or trial | Every declared feature |
+| `access` of a `user` | By subscription, team or trial | `active`, source `free`, no end |
+| `catalogue` of `me/` | The entries of the configuration state | Empty |
+| `checkout/`, `trial/` | As described below | Refused: `purchase_not_allowed`, or `unknown_product` for a product the catalogue does not hold |
+| `effective.purchase_allowed` | True except for `operator` | False |
+
+`privileged` and `operator` users pay nothing in both. The served flag, the released models, the caps and masking apply in both.
+
+A change from paid to free loses nothing: purchases are still synchronised and listed, a running subscription can be cancelled (and a scheduled cancellation taken back), teams keep their members and bindings, and tokens stay on the account and the team pool without being used. They still expire as before. The operator's account list of a free app shows every account with source `free`, but its `plan_key` and `term_ends_at` still name a running subscription, team or trial, so the operator sees who is still being charged.
+
+The declaration does not reach the metering functions an app calls itself (`billing.metering.reserve_ai_cost`, `reserve_ai_duration`), which debit tokens in either kind of app.
+
+The rest of this contract describes a paid app where it speaks of buying or paying.
 
 ## Central purchases
 
@@ -163,7 +185,7 @@ A reservation has one of three modes: `free`, `tokens` or `pool`.
 | Member or payer in a bound project, the pool covers the call | Team pool: mode `pool`, `pool_team_id` set |
 | The same, the pool cannot cover the call | Own tokens: mode `tokens`, `pool_fallback` true |
 | No project, any other project, or not in the team that bound it | Own tokens: mode `tokens`, `pool_fallback` false |
-| `privileged` or `operator`, or an app that does not sell | No tokens: mode `free`, monthly USD cap (`monthly_cap_reached`) |
+| `privileged` or `operator`, or a free app | No tokens: mode `free`, monthly USD cap (`monthly_cap_reached`) |
 
 One call has one source and is never split. With neither enough pool nor own tokens the call is denied `insufficient_tokens`. To show a notice, the app reads `pool_fallback` from the returned reservation, or from the completion result, the extraction result or the turn JSON. The only per-person limit of a member is the group cap; there are no per-member ceilings.
 
@@ -195,11 +217,11 @@ The team name is trimmed and holds 1 to 80 characters without control characters
 
 An invitation answers the same for every well-formed address, whoever holds it; only a full team of the payer differs. An address that the payer or a member has verified creates no invitation and no mail and takes no place. The person with an account under that verified address answers it in the app. The invitation mail goes only to an address an active account has verified, is sent detached from the request and at most once per team and address per 24 hours.
 
-`team/sources/` names for the signed-in user which tokens a call in each project is paid from: `team_pool` with the pool balance (member or payer, bound project, pool balance above zero), `own_account` with `null` (groups that pay no tokens), otherwise `own_tokens` with the own balance. It matches the guard when the pool is empty or large enough. With a partly used pool it shows `team_pool`, and a call larger than what is left (after open reservations) falls back at reserve and is marked `pool_fallback`.
+`team/sources/` names for the signed-in user which tokens a call in each project is paid from: `team_pool` with the pool balance (member or payer, bound project, pool balance above zero), `own_account` with `null` (groups that pay no tokens, and everybody in a free app), otherwise `own_tokens` with the own balance. It matches the guard when the pool is empty or large enough. With a partly used pool it shows `team_pool`, and a call larger than what is left (after open reservations) falls back at reserve and is marked `pool_fallback`.
 
 ## Effective billing
 
-`resolve_effective_billing` derives the current entitlements locally; `require_purchase_permission` raises `PermissionDenied` when they do not allow a purchase. The group comes from `ai_policy.groups.group_for`, all limits are `None`, `purchase_allowed` is true for every group except `operator`, and `internal_usage` is true only for `operator`. The monthly USD cap of a group and the model release come from the configuration state and are enforced by `ai_policy.ai_guard`.
+`resolve_effective_billing` derives the current entitlements locally; `require_purchase_permission` raises `PermissionDenied` when they do not allow a purchase. The group comes from `ai_policy.groups.group_for`, all limits are `None`, `purchase_allowed` is true in a paid app for every group except `operator`, and `internal_usage` is true only for `operator`. The monthly USD cap of a group and the model release come from the configuration state and are enforced by `ai_policy.ai_guard`.
 
 `effective.plan` is the product id of the active personal subscription, else of the running team purchase of the user's team, else of the active trial, else `free`. `effective.features` follows "Central purchases" above.
 

@@ -140,9 +140,6 @@ class AppConfig:
     def catalogue(self):
         return self.data["catalogue"]
 
-    def sells(self):
-        return bool(self.data["catalogue"])
-
     def group_cap_usd(self, group):
         return self.data["groups"][group]["monthly_cap_usd"]
 
@@ -247,7 +244,3 @@ def prices():
 
 def catalogue():
     return _config_or_none(lambda c: list(c.catalogue)) or []
-
-
-def sells():
-    return bool(_config_or_none(lambda c: c.sells()))

@@ -15,6 +15,8 @@ from django.core.validators import validate_email
 from django.db import transaction
 from django.utils import timezone
 
+from django_core_micha.ai_policy.paid_declaration import ai_paid
+
 from . import seat_invitations
 from .effective import billing_group
 from .models import BillingTeam, BillingTeamInvitation, BillingTeamMember, BillingTeamProject, CentralPurchase
@@ -25,7 +27,7 @@ log = logging.getLogger(__name__)
 
 TEAM_POOL = "team_pool"
 OWN_TOKENS = "own_tokens"
-OWN_ACCOUNT = "own_account"  # a group that pays no tokens anywhere
+OWN_ACCOUNT = "own_account"  # pays no tokens anywhere: a free group, or anybody in a free app
 PENDING = BillingTeamInvitation.PENDING
 _MAX_EMAIL = BillingTeamInvitation._meta.get_field("email").max_length
 _MAX_PROJECT_REF = BillingTeamProject._meta.get_field("project_ref").max_length
@@ -87,7 +89,7 @@ def entitling_team_purchase(user, app, now):
 
 def paying_source(user, project_ref):
     """Which tokens pay a call of ``user`` in a project; falling back from a short pool is the caller's part."""
-    if billing_group(user) in ("privileged", "operator"):
+    if not ai_paid() or billing_group(user) in ("privileged", "operator"):
         return PayingSource(OWN_ACCOUNT)
     team = team_of(user)
     if team and isinstance(project_ref, str) and team.projects.filter(project_ref=project_ref).exists():

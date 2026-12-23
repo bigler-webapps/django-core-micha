@@ -23,7 +23,7 @@ FREE = {"status": "active", "source": "free", "ends_at": None}
 @pytest.fixture(autouse=True)
 def settings_for_the_app():
     with override_settings(
-        DCM_BILLING_APP=APP, SECURITY_DEFAULT_LEVEL="basic", SECURITY_LEVELS=("basic", "strong"),
+        DCM_AI_PAID=True, DCM_BILLING_APP=APP, SECURITY_DEFAULT_LEVEL="basic", SECURITY_LEVELS=("basic", "strong"),
         INVITE_MIN_ROLE_LEVEL=2, AUTH_POLICY_WRITE_MIN_ROLE_LEVEL=3, INVITE_ADMIN_ROLES=(),
         ROLE_DEFINITIONS={"user": {"level": 1}}, DEFAULT_ROLE_CODE="user",
     ):

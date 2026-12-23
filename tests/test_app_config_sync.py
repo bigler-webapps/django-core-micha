@@ -48,7 +48,7 @@ def test_sync_stores_the_state_and_serves_it_to_the_readers():
     assert app_config.operator_subscription() is False
     assert app_config.group_cap_usd("user") == 7
     assert app_config.prices()["m-std"]["usd_per_million_output"] == 10
-    assert app_config.catalogue() == SELLING and app_config.sells() is True
+    assert app_config.catalogue() == SELLING
 
 
 @BCO
@@ -166,7 +166,7 @@ def test_local_state_file_is_read_when_no_bco_is_configured(tmp_path, monkeypatc
     path = tmp_path / "state.json"
     path.write_text(json.dumps(config_body(catalogue=SELLING)))
     with override_settings(DCM_AI_CONFIG_FILE=str(path)):
-        assert app_config.served() is True and app_config.sells() is True
+        assert app_config.served() is True and app_config.catalogue() == SELLING
         call_command("sync_ai_policy")
         assert not AIConfigState.objects.exists()
         path.write_text("{not json")

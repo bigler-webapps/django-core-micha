@@ -168,6 +168,9 @@ Accepted findings of a closing review pass that were deliberately not fixed. One
 | 2026-12-23 | DCM-PRIV-16 | `src/django_core_micha/assistant/tests/test_masking_reuse.py` (`test_only_the_changed_part_of_a_long_text_is_searched_again`) | after a longer edit up to half of the parts may be searched again and the test still passes | nit |
 | 2026-12-23 | DCM-PRIV-16 | `src/django_core_micha/assistant/tests/test_masking_reuse.py` | no direct test of `_part_end` (no whitespace, whitespace only near the start, size bounds) and none of a detector that hangs past the total limit | nit |
 | 2026-12-23 | DCM-PRIV-16 | `src/django_core_micha/assistant/tests/conftest.py` (`_empty_cache`) | clears the cache before each test only; the last test leaves its entries to test folders that run later in the same session | nit |
+| 2026-12-23 | DCM-BILL-41 | `src/django_core_micha/billing/purchase_actions.py` (`resume`) | a free app still lets a person take back a scheduled cancellation and so go on paying for what is free; Part A names only showing and cancelling, the operator has not decided on resume, and no test covers it | defect |
+| 2026-12-23 | DCM-BILL-41 | `src/django_core_micha/billing/metering.py` (`reserve_ai_cost`, `reserve_ai_duration`) | they do not read `DCM_AI_PAID` and debit tokens also in a free app; no app imports them (billing docs say it, the changelog line "tokens are not used" does not) | nit |
+| 2026-12-23 | DCM-BILL-41 | `src/django_core_micha/billing/tests/test_paid_declaration.py` | no paid-app contrast shows that the team-pool call of the free-app test would draw on the pool; `pays_with_tokens` false without a stored configuration in a free app is not pinned | nit |
 
 ## Resolved
 

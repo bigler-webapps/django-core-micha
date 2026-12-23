@@ -12,4 +12,4 @@ class AIPolicyConfig(AppConfig):
         from . import checks
 
         register(checks.removed_settings_check)
-        register(checks.selling_requires_billing_check)
+        register(checks.paid_declaration_check)

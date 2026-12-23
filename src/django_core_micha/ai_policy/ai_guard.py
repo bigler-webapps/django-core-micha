@@ -30,6 +30,7 @@ from . import cap_ledger, guard_pricing
 from .app_config import AUDIO_PRICE_KEYS, current_config
 from .groups import group_for
 from .models import AIGuardReservation
+from .paid_declaration import ai_paid
 
 log = logging.getLogger(__name__)
 
@@ -109,7 +110,7 @@ def reserve(user, *, reference, purpose, model, max_input_tokens=None, max_outpu
         month = cap_ledger.month_start()
         values = {"reference": reference, "user": user, "app": config.app_id, "month": month, "group": group,
                   "purpose": purpose, "model": model, "request_fingerprint": fingerprint, "price": entry}
-        if group == "user" and config.sells():
+        if group == "user" and ai_paid():
             if team is not None:
                 payment = _reserve_for_project(user, team, tokens)
             else:
@@ -130,7 +131,7 @@ def _open_tokens(**owner):
 
 def _require_billing():
     if not _billing_installed():
-        raise AIUsageDenied("insufficient_tokens")  # a selling app without billing can debit nothing
+        raise AIUsageDenied("insufficient_tokens")  # a paid app without billing can debit nothing
 
 
 def _reserve_own_tokens(user, tokens):
@@ -320,9 +321,10 @@ def usage_state(user):
     config = current_config()
     month = cap_ledger.month_start()
     resets_on = (month + timedelta(days=31)).replace(day=1).isoformat()
+    pays_with_tokens = group == "user" and ai_paid()
     if config is None:
-        return {"group": group, "cap_usd": 0.0, "used_usd": 0.0, "remaining_usd": 0.0, "pays_with_tokens": False,
-                "resets_on": resets_on}
+        return {"group": group, "cap_usd": 0.0, "used_usd": 0.0, "remaining_usd": 0.0,
+                "pays_with_tokens": pays_with_tokens, "resets_on": resets_on}
     cap = cap_ledger.cap_micros(config.group_cap_usd(group))
     used = 0
     if getattr(user, "pk", None):
@@ -330,7 +332,7 @@ def usage_state(user):
         used = cap_ledger.used_micros(user, config.app_id, month)
     return {"group": group, "cap_usd": cap_ledger.usd_from_micros(cap), "used_usd": cap_ledger.usd_from_micros(used),
             "remaining_usd": cap_ledger.usd_from_micros(max(0, cap - used)),
-            "pays_with_tokens": group == "user" and config.sells(), "resets_on": resets_on}
+            "pays_with_tokens": pays_with_tokens, "resets_on": resets_on}
 
 
 def price_card(model):

@@ -15,6 +15,7 @@ def test_purchased_features_are_those_of_the_bought_product_only(settings):
     now = timezone.now()
     user = get_user_model().objects.create_user(username="synthetic-grant")
     settings.DCM_BILLING_APP = "synthetic"
+    settings.DCM_AI_PAID = True
     declare_features(settings, "paid", "free")
     seed_entries(subscription_entry("paid", features=["paid"]))
     CentralPurchase.objects.create(user=user, app="synthetic", purchase_id="synthetic-grant", product_id="paid",
