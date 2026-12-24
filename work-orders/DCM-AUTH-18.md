@@ -49,13 +49,13 @@ WO-Format: 2
 ## B. Implementation map
 
 - Paths relative to `src/django_core_micha/`.
-- Who may in: `auth/adapters.py:16` (`InvitationOnlySocialAdapter.is_open_for_signup`), `:55` (general registration stays closed), `auth/social.py` (`provider_vouched_email`), `auth/signals.py:280` (`force_auto_connect_on_email_match`), `:264` (`prevent_password_wipe`).
-- Settings: `settings/settings_base.py:449-456` (`SOCIALACCOUNT_*`, `AUTO_SIGNUP` True), `:458` (providers), `:498-505` (headless return addresses), `:421` (limits, `signup` per address).
-- What a registration does: `auth/views.py:599-765` (`register_confirm`: rules checked again, transaction, confirmed `EmailAddress`, profile mark, `apply_registration_context`), `:286` (serializer an app may extend); throttles `:316`; rules `auth/policy.py:303` (`get_policy_state`).
+- Who may in: `auth/adapters.py:16` (`InvitationOnlySocialAdapter.is_open_for_signup`), `:55` (general registration stays closed), `auth/social.py` (`provider_vouched_email`), `auth/signals.py:279` (`force_auto_connect_on_email_match`), `:264` (`prevent_password_wipe`).
+- Settings: `settings/settings_base.py:457-463` (`SOCIALACCOUNT_*`, `AUTO_SIGNUP` True), `:466` (providers), `:508` (headless return addresses), `:433` (limits, `signup` per address).
+- What a registration does: `auth/views.py:611-795` (`register_confirm`: rules checked again, transaction, confirmed `EmailAddress`, profile mark, `apply_registration_context`), `:292` (serializer an app may extend); throttles `:322`; rules `auth/policy.py:303` (`get_policy_state`).
 - Overrides of `apply_registration_context` in the apps: jg-ferien, maana, hram, each called with a dictionary that may be empty.
 - Library (read only): `allauth/headless/socialaccount/views.py` (`ProviderSignupView` with the started registration of the session, `ManageProvidersView`), `allauth/socialaccount/internal/flows/signup.py`, `flows/connect.py` (`validate_disconnect`), `socialaccount/adapter.py` (`is_email_verified`: Microsoft is unconfirmed unless configured).
-- Password: `invitations/mixins.py:180` (`reset_request`), `invitations/views.py:204` (`had_password`); changing it goes through allauth headless `account/password/change`.
-- One's own data: `auth/views.py:369` (`current`), serializer in `auth/serializers.py`; other people's data come from the same serializer.
+- Password: `invitations/mixins.py:213` (`reset_request`), `invitations/views.py:210` (`had_password`); changing it goes through allauth headless `account/password/change`.
+- One's own data: `auth/views.py:375` (`current`), serializer in `auth/serializers.py`; other people's data come from the same serializer.
 - Audit: `auth/signals.py:217-260`, `auth/_audit_helpers.py`.
 
 ---
