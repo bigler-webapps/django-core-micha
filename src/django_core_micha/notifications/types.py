@@ -43,6 +43,9 @@ class NotificationType:
     # reach axis to actually be legible to the user in ui-core-micha's
     # NotificationSettings (NOTIF-26 scope H).
     label_key: str | None = None
+    # False keeps the type out of the preferences/ list of the settings surface, for a
+    # type that only carries a delivery and offers the user no choice of its own.
+    settings_listed: bool = True
     # Optional browser-push presentation. Labels are text-registry keys resolved
     # per recipient at delivery time; apps never store rendered labels in content.
     push_icon: str | None = None

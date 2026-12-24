@@ -30,6 +30,8 @@ class NotificationPreferenceSerializer(serializers.ModelSerializer):
         language = _recipient_language(user)
         rows = []
         for key, ntype in iter_registered_event_types():
+            if not ntype.settings_listed:
+                continue
             has_active_channel = (
                 bool(resolve_channels(ntype, user, override=["email", "push"])) if ntype.active else None
             )

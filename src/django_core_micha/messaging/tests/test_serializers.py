@@ -1,3 +1,5 @@
+from datetime import timedelta
+
 import pytest
 from cryptography.fernet import Fernet
 from django.contrib.auth import get_user_model
@@ -123,6 +125,8 @@ def test_last_message_is_none_bounded_and_reflects_special_kinds(serializer_doma
     assert len(excerpt) <= 140 and excerpt == long_body[:140]
 
     poll_message, poll = _poll_message(conversation, users[0], question="Pick one")
+    # A coarse clock can give two messages the same time, and then the random id decides.
+    Message.objects.filter(pk=poll_message.pk).update(created_at=poll_message.created_at + timedelta(seconds=1))
     last = serialize_conversation(conversation, participant)["last_message"]
     assert last["id"] == str(poll_message.id) and last["kind"] == "poll" and last["excerpt"] == "Pick one"
 
@@ -130,6 +134,7 @@ def test_last_message_is_none_bounded_and_reflects_special_kinds(serializer_doma
     deleted.deleted_at = deleted.created_at
     deleted.body = deleted.title = deleted.link_target = None
     deleted.save(update_fields=["deleted_at", "body", "title", "link_target"])
+    Message.objects.filter(pk=deleted.pk).update(created_at=poll_message.created_at + timedelta(seconds=2))
     last = serialize_conversation(conversation, participant)["last_message"]
     assert last["id"] == str(deleted.id) and last["excerpt"] == ""
 

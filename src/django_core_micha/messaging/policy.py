@@ -24,6 +24,19 @@ class MembershipSnapshot:
     remove_absent: bool = False
 
 
+@dataclass(frozen=True)
+class AnnouncementMail:
+    """What an app answers from the optional `announcement_mail(*, actor, conversation)`:
+    mail is offered for an announcement, goes out under the notification category
+    `level`, and is chosen at first when `default` is true (only reported to the client).
+
+    Other optional policy methods, read with `getattr` (absent: behaves as before):
+    `has_access_without_membership`, `visible_participants`, `message_link(*, conversation,
+    message)` and `viewable_conversation_ids(*, actor, conversations)`."""
+    level: str
+    default: bool = False
+
+
 class MessagingPolicy(Protocol):
     def can_open_direct(self, *, actor: User, target: User, scope: ScopeRef | None) -> bool: ...
     def can_view_conversation(self, *, actor: User, conversation: ConversationRef) -> bool: ...

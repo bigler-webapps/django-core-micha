@@ -4,9 +4,7 @@ from __future__ import annotations
 import uuid
 
 from django.contrib.auth import get_user_model
-from django.core import signing
 from django.db import transaction
-from django.db.models import Count, Max, Q
 from django.shortcuts import get_object_or_404
 from django.http import FileResponse, Http404
 from django.utils import timezone
@@ -19,8 +17,12 @@ from rest_framework.permissions import IsAuthenticated
 
 from .models import (Conversation, ConversationParticipant, Message, MessagingScope,
                      MessageThreadReceipt, Poll, resolve_messaging_app, MessagingTenantResolutionError)
-from .policy import get_messaging_policy
-from .serializers import MessageInputSerializer, PollInputSerializer, serialize_conversation, serialize_message, serialize_poll
+from . import access, announcement_mail
+from .conversation_list import conversation_page, list_limit
+from .history import build_page, decorate, page_limit, paginate_rows, requested_position
+from .serializers import (MessageInputSerializer, PollInputSerializer, add_viewer_state,
+                          serialize_conversation_detail, serialize_conversation_row, serialize_message,
+                          serialize_person, serialize_poll)
 from .services import (MessagingPermissionDenied, add_reaction, archive_conversation,
                        batch_read_status, close_poll, create_conversation, create_poll, edit_message, mark_read,
                        mark_thread_read, open_direct, read_status, remove_reaction,
@@ -28,25 +30,12 @@ from .services import (MessagingPermissionDenied, add_reaction, archive_conversa
                        vote_poll)
 from .models import MessageAttachment
 
-CURSOR_SALT = "django_core_micha.messaging.cursor.v1"
-
 
 def _poll_response(poll, user):
     poll = Poll.objects.select_related("message__conversation__app").prefetch_related("options__votes").get(pk=poll.pk)
     result = serialize_poll(poll)
     result["voted_option_ids"] = [str(option_id) for option_id in poll.options.filter(votes__user=user).values_list("id", flat=True)]
     return result
-
-
-def _with_reply_count(queryset):
-    """Free `reply_count`/`last_reply_at` on serialize_message for a list endpoint —
-    a soft-deleted reply row still counts, so no filter narrows the `replies` join.
-    An aggregate annotate() forces a GROUP BY, which silently drops Message.Meta's
-    default ordering (QuerySet.ordered goes False — Django only auto-applies default
-    ordering when query.group_by is None) — re-assert it explicitly or pagination
-    cursors (and plain list order) become undefined, most visibly on Postgres where a
-    GROUP BY with no ORDER BY has no guaranteed row order at all."""
-    return queryset.annotate(reply_count=Count("replies", distinct=True), last_reply_at=Max("replies__created_at")).order_by("created_at", "id")
 
 
 def _thread_receipt(message, user):
@@ -57,62 +46,28 @@ def _thread_receipt(message, user):
 
 
 def _message_response(message, user):
-    data = serialize_message(message)
+    data = add_viewer_state(serialize_message(message), message, user)
     data["thread_last_read_at"] = _thread_receipt(message, user)
     return data
 
 
-def _message_page_response(request, queryset, user):
-    """Cursor-paginated message list, with thread_last_read_at attached via exactly
+def _serialize_rows(rows, user):
+    """Viewer-specific projection of a page: thread_last_read_at is attached via exactly
     one bulk query for the whole page (not per row) — the N+1 case this WO guards
-    against."""
-    rows, next_cursor = _paginate_rows(request, queryset)
+    against; own reactions and votes come from the prefetched rows."""
     receipts = dict(MessageThreadReceipt.objects.filter(user=user, root_id__in=[row.id for row in rows]).values_list("root_id", "last_read_at"))
     results = []
     for row in rows:
-        data = serialize_message(row)
+        data = add_viewer_state(serialize_message(row), row, user)
         data["thread_last_read_at"] = receipts.get(row.id)
         results.append(data)
-    return Response({"results": results, "next_cursor": next_cursor})
+    return results
 
 
-def _cursor(value):
-    return signing.dumps(value, salt=CURSOR_SALT, compress=True)
-
-
-def _decode_cursor(value):
-    if not value:
-        return None
-    try:
-        result = signing.loads(value, salt=CURSOR_SALT)
-        if not isinstance(result, dict) or set(result) != {"created_at", "id"}:
-            raise ValueError
-        return result
-    except Exception as exc:
-        raise ValidationError({"cursor": "Invalid cursor."}) from exc
-
-
-def _limit(request):
-    try:
-        value = int(request.query_params.get("limit", 50))
-    except (TypeError, ValueError) as exc:
-        raise ValidationError({"limit": "Must be an integer."}) from exc
-    if not 1 <= value <= 100:
-        raise ValidationError({"limit": "Must be between 1 and 100."})
-    return value
-
-
-def _paginate_rows(request, queryset):
-    limit, cursor = _limit(request), _decode_cursor(request.query_params.get("cursor"))
-    if cursor:
-        queryset = queryset.filter(Q(created_at__gt=cursor["created_at"]) | Q(created_at=cursor["created_at"], id__gt=cursor["id"]))
-    rows = list(queryset[: limit + 1])
-    next_cursor = None
-    if len(rows) > limit:
-        rows.pop()
-        last = rows[-1]
-        next_cursor = _cursor({"created_at": last.created_at.isoformat(), "id": str(last.id)})
-    return rows, next_cursor
+def _message_page_response(request, queryset, user):
+    """Forward cursor-paginated message list, oldest first."""
+    rows, next_cursor = paginate_rows(request, queryset)
+    return Response({"results": _serialize_rows(rows, user), "next_cursor": next_cursor})
 
 
 def _idempotency_request_id(request, values):
@@ -146,16 +101,29 @@ def _idempotency_request_id(request, values):
 
 class MessagingView(APIView):
     permission_classes = [IsAuthenticated]
+    def _access_conversation(self, request, conversation_id):
+        conversation = get_object_or_404(Conversation.objects.select_related("app", "scope", "user_low", "user_high"), pk=conversation_id)
+        return conversation, access.resolve(request.user, conversation)
+
     def _viewer_conversation(self, request, conversation_id):
-        conversation = get_object_or_404(Conversation.objects.select_related("app", "scope"), pk=conversation_id)
+        """Whoever may read the chat: member, guest or reader."""
+        conversation, found = self._access_conversation(request, conversation_id)
         # A denied view is deliberately indistinguishable from a missing object.
-        if not get_messaging_policy(conversation.app.app_key).can_view_conversation(actor=request.user, conversation=conversation):
+        if not found.can_read:
+            raise NotFound()
+        return conversation
+
+    def _writer_conversation(self, request, conversation_id):
+        """Whoever may write in the chat: member or guest (not a mere reader)."""
+        conversation, found = self._access_conversation(request, conversation_id)
+        if not found.can_write:
             raise NotFound()
         return conversation
 
     def _participant_conversation(self, request, conversation_id):
-        conversation = self._viewer_conversation(request, conversation_id)
-        if not ConversationParticipant.objects.filter(conversation=conversation, user=request.user, removed_at__isnull=True).exists():
+        """Members only, for what a guest has no row for (archive, preferences)."""
+        conversation, found = self._access_conversation(request, conversation_id)
+        if found.level != access.MEMBER:
             raise NotFound()
         return conversation
 
@@ -174,13 +142,14 @@ class ConversationListView(MessagingView):
         participant_filters = {"participants__user": request.user, "participants__removed_at__isnull": True}
         if request.query_params.get("include_archived") != "true":
             participant_filters["participants__archived_at__isnull"] = True
-        qs = Conversation.objects.select_related("app", "scope").filter(**participant_filters)
+        qs = Conversation.objects.select_related("app", "scope", "user_low", "user_high").filter(**participant_filters)
         for field in ("scope_kind", "content_type", "object_id"):
             if request.query_params.get(field):
                 qs = qs.filter(**{f"scope__{field.replace('scope_', '')}": request.query_params[field]})
-        rows = [c for c in qs.order_by("-last_message_at", "-created_at") if get_messaging_policy(c.app.app_key).can_view_conversation(actor=request.user, conversation=c)]
-        # Conversation ordering differs from the chronological message cursor.
-        return Response({"results": [serialize_conversation(c, c.participants.get(user=request.user)) for c in rows[:100]], "next_cursor": None})
+        # Every row has a live participant row of this person: the member rule applies.
+        # The order of chats differs from the chronological message cursor.
+        rows, participants, next_cursor = conversation_page(request.user, qs, limit=list_limit(request), cursor=request.query_params.get("cursor"))
+        return Response({"results": [serialize_conversation_row(c, participants[c.pk]) for c in rows], "next_cursor": next_cursor})
 
 
 class DirectConversationView(MessagingView):
@@ -195,8 +164,7 @@ class DirectConversationView(MessagingView):
         # Core resolves the tenant above; the app policy decides whether this
         # target may be addressed in it before open_direct creates any rows.
         conversation = self._service(lambda: open_direct(actor=request.user, target=target, app=app, scope=scope))
-        participant = ConversationParticipant.objects.get(conversation=conversation, user=request.user)
-        return Response(serialize_conversation(conversation, participant), status=status.HTTP_201_CREATED)
+        return Response(serialize_conversation_detail(conversation, request.user, access.resolve(request.user, conversation)), status=status.HTTP_201_CREATED)
 
 
 class ConversationCreateView(MessagingView):
@@ -207,14 +175,51 @@ class ConversationCreateView(MessagingView):
         if not isinstance(participant_ids, list): raise ValidationError({"participant_ids": "Must be a list."})
         users = list(get_user_model().objects.filter(pk__in=participant_ids))
         conversation = self._service(lambda: create_conversation(actor=request.user, app=scope.app, scope=scope, kind=self.kind, title=request.data.get("title"), participant_users=users, external_key=request.data.get("external_key")))
-        return Response(serialize_conversation(conversation, ConversationParticipant.objects.get(conversation=conversation, user=request.user)), status=status.HTTP_201_CREATED)
+        return Response(serialize_conversation_detail(conversation, request.user, access.resolve(request.user, conversation)), status=status.HTTP_201_CREATED)
+
+
+class ConversationDetailView(MessagingView):
+    def get(self, request, conversation_id):
+        conversation, found = self._access_conversation(request, conversation_id)
+        if not found.can_read:
+            raise NotFound()
+        return Response(serialize_conversation_detail(conversation, request.user, found))
+
+
+class AnnouncementMailView(MessagingView):
+    """What the author is offered before sending an announcement: whether mail is
+    offered, what is chosen at first, and to how many people it would go."""
+    def get(self, request, conversation_id):
+        conversation, found = self._access_conversation(request, conversation_id)
+        if not found.can_read:
+            raise NotFound()
+        if not announcement_mail.can_announce(request.user, conversation, found):
+            raise PermissionDenied()
+        offer = announcement_mail.offer(request.user, conversation)
+        if offer is None:
+            return Response({"offered": False, "default": False, "recipient_count": 0})
+        count = len(announcement_mail.mail_recipients(conversation, author=request.user, level=offer.level))
+        return Response({"offered": True, "default": bool(offer.default), "recipient_count": count})
+
+
+class ConversationParticipantsView(MessagingView):
+    def get(self, request, conversation_id):
+        conversation = self._viewer_conversation(request, conversation_id)
+        return Response({"results": [serialize_person(user) for user in access.visible_people(request.user, conversation)]})
 
 
 class ConversationMessagesView(MessagingView):
     def get(self, request, conversation_id):
         conversation = self._viewer_conversation(request, conversation_id)
-        queryset = _with_reply_count(Message.objects.filter(conversation=conversation, reply_to__isnull=True).select_related("conversation__app", "sender").prefetch_related("attachments", "reactions", "poll__options__votes"))
-        return _message_page_response(request, queryset, request.user)
+        include_replies = request.query_params.get("include_replies") == "true"
+        all_messages = Message.objects.filter(conversation=conversation)
+        mode, value = requested_position(request)
+        if mode is None:
+            visible = all_messages if include_replies else all_messages.filter(reply_to__isnull=True)
+            return _message_page_response(request, decorate(visible), request.user)
+        page = build_page(mode, value, all_messages=all_messages, include_replies=include_replies, limit=page_limit(request))
+        return Response({"results": _serialize_rows(page["rows"], request.user), "older_cursor": page["older_cursor"],
+                         "newer_cursor": page["newer_cursor"], "has_older": page["has_older"], "has_newer": page["has_newer"]})
     def post(self, request, conversation_id):
         conversation = self._viewer_conversation(request, conversation_id); data = MessageInputSerializer(data=request.data); data.is_valid(raise_exception=True)
         values = _idempotency_request_id(request, data.validated_data)
@@ -257,7 +262,7 @@ class ConversationAttachmentView(MessagingView):
                     if isinstance(exc, DjangoValidationError):
                         raise ValidationError({"files": exc.messages}) from exc
                     raise
-        message = Message.objects.select_related("conversation__app", "sender").prefetch_related("attachments", "reactions", "poll__options__votes").get(pk=message.pk)
+        message = decorate(Message.objects.filter(pk=message.pk)).get()
         return Response(_message_response(message, request.user), status=status.HTTP_201_CREATED if created else status.HTTP_200_OK)
 
 
@@ -280,7 +285,7 @@ class AttachmentDownloadView(MessagingView):
 
 class MessageDetailView(MessagingView):
     def _message(self, request, message_id):
-        message = get_object_or_404(Message.objects.select_related("conversation__app", "sender").prefetch_related("attachments", "reactions", "poll__options__votes"), pk=message_id)
+        message = get_object_or_404(decorate(Message.objects.all()), pk=message_id)
         self._viewer_conversation(request, message.conversation_id); return message
     def get(self, request, message_id): return Response(_message_response(self._message(request, message_id), request.user))
     def patch(self, request, message_id):
@@ -295,18 +300,18 @@ class MessageDetailView(MessagingView):
 
 class ReactionView(MessagingView):
     def post(self, request, message_id):
-        message = get_object_or_404(Message, pk=message_id); self._participant_conversation(request, message.conversation_id)
+        message = get_object_or_404(Message, pk=message_id); self._writer_conversation(request, message.conversation_id)
         self._service(lambda: add_reaction(actor=request.user, message=message, emoji=request.data.get("emoji")))
-        refreshed = Message.objects.select_related("conversation__app", "sender").prefetch_related("reactions", "attachments", "poll__options__votes").get(pk=message.pk)
+        refreshed = decorate(Message.objects.filter(pk=message.pk)).get()
         return Response(_message_response(refreshed, request.user))
     def delete(self, request, message_id, emoji):
-        message = get_object_or_404(Message, pk=message_id); self._participant_conversation(request, message.conversation_id)
+        message = get_object_or_404(Message, pk=message_id); self._writer_conversation(request, message.conversation_id)
         self._service(lambda: remove_reaction(actor=request.user, message=message, emoji=emoji)); return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class ConversationReadView(MessagingView):
     def post(self, request, conversation_id):
-        conversation = self._participant_conversation(request, conversation_id); self._service(lambda: mark_read(actor=request.user, conversation=conversation)); return Response(status=status.HTTP_204_NO_CONTENT)
+        conversation = self._writer_conversation(request, conversation_id); self._service(lambda: mark_read(actor=request.user, conversation=conversation)); return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class ReadStatusView(MessagingView):
@@ -360,7 +365,7 @@ class ConversationPollView(MessagingView):
 class PollVoteView(MessagingView):
     def post(self, request, poll_id):
         poll = get_object_or_404(Poll.objects.select_related("message__conversation__app"), pk=poll_id)
-        self._participant_conversation(request, poll.message.conversation_id)
+        self._writer_conversation(request, poll.message.conversation_id)
         poll = self._service(lambda: vote_poll(actor=request.user, poll=poll, option_ids=request.data.get("option_ids") or []))
         return Response(_poll_response(poll, request.user))
 
@@ -368,7 +373,7 @@ class PollVoteView(MessagingView):
 class PollCloseView(MessagingView):
     def post(self, request, poll_id):
         poll = get_object_or_404(Poll.objects.select_related("message__conversation__app"), pk=poll_id)
-        self._participant_conversation(request, poll.message.conversation_id)
+        self._writer_conversation(request, poll.message.conversation_id)
         poll = self._service(lambda: close_poll(actor=request.user, poll=poll))
         return Response(_poll_response(poll, request.user))
 
@@ -377,16 +382,16 @@ class ThreadView(MessagingView):
     def get(self, request, root_id):
         root = get_object_or_404(Message.objects.select_related("conversation__app"), pk=root_id, reply_to__isnull=True)
         self._viewer_conversation(request, root.conversation_id)
-        queryset = _with_reply_count(Message.objects.filter(reply_to=root).select_related("conversation__app", "sender").prefetch_related("attachments", "reactions", "poll__options__votes"))
-        return _message_page_response(request, queryset, request.user)
+        return _message_page_response(request, decorate(Message.objects.filter(reply_to=root)), request.user)
 
 
 class ThreadReadView(MessagingView):
     def post(self, request, root_id):
         root = get_object_or_404(Message, pk=root_id, reply_to__isnull=True)
-        self._participant_conversation(request, root.conversation_id)
+        self._writer_conversation(request, root.conversation_id)
         receipt = self._service(lambda: mark_thread_read(actor=request.user, root=root))
-        return Response({"last_read_at": receipt.last_read_at})
+        # A guest has no read state: the call succeeds and answers nothing stored.
+        return Response({"last_read_at": receipt.last_read_at if receipt is not None else None})
 
 
 class ConversationConfigView(MessagingView):
@@ -401,4 +406,8 @@ class ConversationConfigView(MessagingView):
 
 class UnreadCountView(APIView):
     permission_classes = [IsAuthenticated]
-    def get(self, request): return Response(unread_counts(actor=request.user))
+    def get(self, request):
+        return Response(unread_counts(
+            actor=request.user,
+            exclude_muted=request.query_params.get("exclude_muted") == "true",
+            exclude_archived=request.query_params.get("exclude_archived") == "true"))

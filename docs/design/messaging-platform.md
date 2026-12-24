@@ -8,7 +8,7 @@ Status: **Binding design** (MSG-1, 2026-07-31; independent review closed). **Con
 
 Messaging is durable shared conversation data; notifications are recipient-specific delivery signals. Messaging uses the existing single Layer-1 socket, produces `notify()` signals, owns no second consumer, and has no client-to-server WebSocket path: every write is authenticated REST. Each registered `app_key` is an isolated tenant; cross-app messaging, key reuse and participant lookup are forbidden.
 
-V1 includes jg parity (direct/group/broadcast/managed, reactions, one-level replies, polls, images, author edit/soft-delete, read ticks, mute/unread, encryption/rotation, break-glass audit, notifications, nullable-sender system messages, per-scope config) and object threads, delivered watermarks, retention, channel preferences, archive and files. Search, typing (v1.x REST-ping candidate), scanner infrastructure, inbound WS and jg migration implementation are non-goals.
+V1 includes jg parity (direct/group/broadcast/managed, reactions, replies (since 5.8.0 to any message of the same chat, see [Messaging 5.8.0](#messaging-580-dcm-msg-14)), polls, images, author edit/soft-delete, read ticks, mute/unread, encryption/rotation, break-glass audit, notifications, nullable-sender system messages, per-scope config) and object threads, delivered watermarks, retention, channel preferences, archive and files. Search, typing (v1.x REST-ping candidate), scanner infrastructure, inbound WS and jg migration implementation are non-goals.
 
 ## Domain model
 
@@ -19,7 +19,7 @@ All public IDs are opaque UUIDs; timestamps are UTC. `app` means `MessagingApp(a
 | `MessagingScope` | `app`, `kind` (`container`,`object`,`global`), nullable `content_type`+`object_id` GenericFK, JSON `config`, timestamps. Global has neither ref; others require both; unique `(app,kind,content_type,object_id)`. An app provisions a canonical scope for one of its own objects with `get_or_create(kind=OBJECT, content_type=..., object_id=...)`; no messaging-side per-model provisioning API is needed. Config holds `dm_policy`, `group_chat_enabled`, `everyone_can_post` and app-validated keys. |
 | `Conversation` | `app`, `scope`, `kind` (`direct`,`group`,`broadcast`,`managed`,`object_thread`), encrypted nullable `title`, `external_key`, canonical direct `user_low/user_high`, `last_message_at`, `retention_policy` (`never` default), nullable `delete_after`, timestamps. Unique direct `(app,scope,user_low,user_high)` and keyed managed/group/broadcast `(app,scope,kind,external_key)`; a non-null `external_key` makes these conversations reusable and idempotent, while an unkeyed call remains an ad-hoc creation for backward compatibility. The group-key migration retains the earliest legacy duplicate key and makes later duplicates unkeyed, preserving all rows. Object threads require an object scope. DMs may be container-scoped or global. |
 | `ConversationParticipant` | `conversation,user`, `membership_source` (`manual`,`provider`), `last_delivered_at`, `last_read_at`, `muted`, nullable `email_enabled/push_enabled` overrides, `archived_at`, `joined_at`, `removed_at`; unique pair. Removed rows retain audit but are not live. |
-| `Message` | `conversation`, nullable `sender`, `kind` (`chat`,`announcement`,`poll`,`system`), encrypted `title/body/link_target`, nullable `reply_to`, `client_request_id`, `edited_at/deleted_at/deleted_by`, timestamps. Reply target is same-conversation root only (depth one); idempotency unique `(conversation,sender,client_request_id)`. |
+| `Message` | `conversation`, nullable `sender`, `kind` (`chat`,`announcement`,`poll`,`system`), encrypted `title/body/link_target`, nullable `reply_to`, `client_request_id`, nullable `mail_requested` and `mail_recipient_count` (5.8.0, announcements only), `edited_at/deleted_at/deleted_by`, timestamps. Reply target is any message of the same conversation, an answer too (since 5.8.0; before, a root only); a thread (`thread/`, `reply_count`) is the direct answers of a message that answers nothing; idempotency unique `(conversation,sender,client_request_id)`. |
 | `MessageReaction` | `message,user,emoji` (validated grapheme, max 16), timestamps; unique triple. |
 | `MessageAttachment` | `message`, encrypted blob key and filename, `content_type,byte_size,sha256,order`, image dimensions/encrypted thumbnail key, `scan_state` and metadata. Blob and thumbnail use the app ring. |
 | `MessageThreadReceipt` | `root,user,last_read_at`, unique pair. |
@@ -28,7 +28,7 @@ All public IDs are opaque UUIDs; timestamps are UTC. `app` means `MessagingApp(a
 
 **Relationship to the existing `django_core_micha.auditlog` subpackage:** deliberately a separate model, not a reuse. `auditlog.AuditEvent` is a generic *change*-audit facility — apps `register()` a model once, listing `redact_fields`, and get automatic signal-driven logging of writes to that model; it has no per-app tenant field and no target GenericFK, and one model can only be registered once process-wide. Messaging's break-glass need is an explicit *read*-access log (who viewed decrypted content and why), not a write audit, and needs per-app tenant scoping (`app`) that `auditlog.AuditEvent` does not carry — so it does not fit the registration model. `MessagingAuditEvent` is therefore its own table, populated by an explicit call from the break-glass code path (never signal-driven), not a second consumer of the generic registry.
 
-The four future seams are schema now: object thread, delivered watermark, retention fields, and participant channel/archive state. `last_delivered_at` means current authenticated realtime fan-out, not email/push acknowledgement. `last_read_at` is jg's explicit-read semantic. `all_read` excludes current non-sender participants. Only moderators see per-recipient detail for non-DMs; **DMs never expose recipient detail**, including to moderators. Archive is participant-local and clears on a new non-self message. `never` is v1's only retention policy.
+The four future seams are schema now: object thread, delivered watermark, retention fields, and participant channel/archive state. `last_delivered_at` means current authenticated realtime fan-out, not email/push acknowledgement. `last_read_at` is jg's explicit-read semantic. `all_read` excludes current non-sender participants. Only moderators see per-recipient detail for non-DMs; **DMs never expose recipient detail**, including to moderators. Archive is participant-local (a person puts a chat away with `archive/`; an app can put chats away for all their people with `set_conversations_archived`) and clears on a new message for everybody but its author. `never` is v1's only retention policy.
 
 ## App hook contract
 
@@ -45,6 +45,8 @@ class MessagingPolicy(Protocol):
  def validate_scope(self, *, actor: User, scope: ScopeRef, conversation_kind: str) -> ScopeConfig: ...
 ```
 
+Optional methods, read with `getattr` (a policy without them behaves as in 5.7.0; the full list with their meaning is in [App checklist](#app-checklist-what-an-app-answers-or-registers)): `has_access_without_membership`, `visible_participants`, `announcement_mail`, `message_link`, `viewable_conversation_ids`.
+
 Self-DM rejection is core-owned. Moderation rights are `edit_any`, `delete_any`, `read_receipt_detail`, `manage_config`, `open_broadcast`, `open_group`, `create_managed`; authors retain edit/delete of own non-deleted messages. Recipient resolution is live before every send: dcm intersects it with current participants and excludes sender/muted recipients for notifications. Provisioning returns `{members, external_key, remove_absent}`; dcm reconciles that snapshot on every create/re-open for every non-direct kind and apps invoke `reconcile_membership(..., trigger="domain_changed")` from their membership-changing signals. dcm upserts provider members and marks absent provider rows removed only when requested, so an empty default snapshot cannot remove manual participants. jg `event_all`/`event_team` becomes managed conversations reconciled by its Event/Registration/Membership signals; its group and broadcast conversations use the same seam. spesix expense-claim derivation uses this identical seam.
 
 ## Encryption-at-rest — hard gate
@@ -55,16 +57,16 @@ If MSG-2 cannot implement rings through `sync-secrets` without cross-app exposur
 
 ## REST contract
 
-Base `/api/messaging/`; authenticated users only. Every read uses `can_view_conversation`. Lists return `{results,next_cursor}` with signed opaque `(created_at,id)` cursor, default/max 50/100; bad cursor is 400. `Idempotency-Key` plus `client_request_id` protects optimistic POST retries.
+Base `/api/messaging/`; authenticated users only. Every read uses `can_view_conversation` (or the access without belonging of 5.8.0, see below; one rule in `messaging/access.py` for every route and service). Lists return `{results,next_cursor}` with signed opaque `(created_at,id)` cursor, default/max 50/100 (messages) and 100/100 (chats); bad cursor is 400. The table below is the contract of 5.7.0; everything 5.8.0 adds or changes is in [Messaging 5.8.0](#messaging-580-dcm-msg-14), which wins where the two differ. `Idempotency-Key` plus `client_request_id` protects optimistic POST retries.
 
 | Endpoint | Contract / permission |
 |---|---|
-| `GET conversations/?scope_kind=&content_type=&object_id=&include_archived=&cursor=` | summaries plus participant-local unread/archive/channels; validated scope/viewer. |
+| `GET conversations/?scope_kind=&content_type=&object_id=&include_archived=&cursor=&limit=` | summaries plus participant-local archive/channels (unread numbers come from `unread-count/`); validated scope/viewer; pages of at most 100 chats. |
 | `POST conversations/direct/` | `{target_user_id,scope?}`; omitted scope = global; `can_open_direct`. |
-| `POST conversations/group|broadcast|managed|object-thread/` | Group `{scope,title,participant_ids,external_key?}`; broadcast/managed `{scope,external_key?}`. A supplied key makes group/broadcast/managed idempotent: an authorized actor re-opens and joins the same conversation; no key remains an ad-hoc creation. Object requires object scope. Respective scope config/capability; providers own live membership for every non-direct kind. |
+| `POST conversations/group|broadcast|managed|object-thread/` | Group `{scope,title,participant_ids,external_key?}`; broadcast/managed `{scope,external_key?}`. A supplied key makes group/broadcast/managed idempotent: an authorized actor re-opens and joins the same conversation (a person with access without belonging does not join, see 5.8.0); no key remains an ad-hoc creation. Object requires object scope. Respective scope config/capability; providers own live membership for every non-direct kind. |
 | `GET/PATCH conversations/{id}/config/` | Scope config; `manage_config`. |
 | `POST conversations/{id}/archive/` / `preferences/` | `{archived}`; `{muted?,email_enabled?:bool|null,push_enabled?:bool|null}`; current participant. |
-| `GET/POST conversations/{id}/messages/?cursor=` | roots ordered chronologically; POST `{kind,body?,title?,link_target?,reply_to?,client_request_id?}`; viewer / `can_post`. |
+| `GET/POST conversations/{id}/messages/?cursor=` | roots ordered chronologically (more modes since 5.8.0); POST `{kind,body?,title?,link_target?,reply_to?,client_request_id?,send_mail?}`; viewer / `can_post`. |
 | `POST conversations/{id}/attachments/` | multipart `files[]`, optional body/reply/client id → chat message + attachments; `can_post`. |
 | `POST conversations/{id}/polls/` | `{question,options,allow_multiple,client_request_id?}`; `can_post`. |
 | `GET/PATCH/DELETE messages/{id}/` | PATCH body/title/link only; DELETE soft delete; viewer then author or `edit_any/delete_any`. |
@@ -72,7 +74,8 @@ Base `/api/messaging/`; authenticated users only. Every read uses `can_view_conv
 | `GET messages/{root_id}/thread/?cursor=`, `POST messages/{root_id}/thread/read/` | replies / `{read_at?}` advances own thread receipt; viewer/current participant. |
 | `POST conversations/{id}/read/`, `GET messages/{id}/read-status/` | `{read_at?}` (server clamps) / `{all_read,delivered_count,recipient_detail?}`; detail requires `read_receipt_detail`, never direct. |
 | `POST polls/{id}/vote/`, `POST polls/{id}/close/` | `{option_ids}` / current poll; participant/open poll, then author or moderator to close. |
-| `GET attachments/{id}/` / `thumbnail/`; `GET unread-count/` | authenticated decrypt-and-stream / `{unread_count,by_conversation}`. |
+| `GET attachments/{id}/` / `thumbnail/`; `GET unread-count/` | authenticated decrypt-and-stream / `{unread_count,by_conversation}` (`?exclude_muted=true&exclude_archived=true` since 5.8.0). |
+| `GET conversations/{id}/`, `GET conversations/{id}/participants/`, `GET conversations/{id}/announcement-mail/` | 5.8.0, see below. |
 
 Inaccessible objects are 404; capability failure is 403. Polls are immutable except vote/close; messages cannot alter sender/conversation/kind/reply/attachments.
 
@@ -175,9 +178,127 @@ differentiate the two. `serialize_conversation` gains `external_key` (`null` whe
 one). It is app-supplied, non-sensitive and already visible to every participant by construction; the
 host owns what it means and how to display it, exactly as with `sender_id`.
 
+## Messaging 5.8.0 (DCM-MSG-14)
+
+Everything below is additive: a call without the new parameters answers as in 5.7.0, new fields are added to existing answers, and the frontend 5.8.0 and 5.10.0 works unchanged. Nothing existing (message, chat, receipt) is moved or rewritten. All paths are below `/api/messaging/`. Errors keep the shapes above: an object the person may not read is 404, a missing right is 403, bad input is 400.
+
+### Access rule (one rule for every route and service)
+
+`messaging/access.py` is asked by every way into a chat: messages (list, single, send, edit, delete), thread, files (download, thumbnail, upload), polls, reactions, read and batch read status, config, people, the chat itself. A person has one of four levels in a chat:
+
+| Level | Who | Reads | Writes |
+|---|---|---|---|
+| member | live participant row (`removed_at` empty) and `can_view_conversation` true | yes | yes, where `can_post` / `moderation_rights` allow |
+| guest | no live row, chat **not** direct, `has_access_without_membership` true (the app is not asked `can_view_conversation`) | yes | yes, same rules as a member |
+| reader | no live row, `can_view_conversation` true | yes | no |
+| nothing | anyone else (also a person who left) | no (404) | no |
+
+`can_post` (per message kind) and `moderation_rights` are still asked for a member and a guest. A reader or a person with nothing who tries to write is refused: 404 on reaction, vote, close, `read/` and `thread/read/`; 403 on sending (message, file, poll). **A chat between two people (`kind` direct) belongs to those two people alone:** the app is never asked `has_access_without_membership`, and anyone who is neither `user_low` nor `user_high` gets nothing, whatever `can_view_conversation` answers. Without `has_access_without_membership` everything is refused as in 5.7.0.
+
+A guest can send, answer, attach files, react, vote, create and close polls, edit and delete (the existing author/`edit_any`/`delete_any` rules) and announce. A guest never becomes a member by this and has no participant row. They get no notification of any kind, no live frame, have nothing unread, and count neither among the readers of a message (`all_read`, `recipient_count`, `read_count`, `recipient_detail`) nor among `member_count`. Opening a chat stores nothing about them and gives no error. Their `POST conversations/{id}/read/` is `204` and stores nothing; `POST messages/{root_id}/thread/read/` is `200 {"last_read_at": null}` and stores nothing. `archive/` and `preferences/` need a live participant row and answer 404 without one. Opening a keyed chat (`external_key`) through `POST conversations/group|broadcast|managed/` adds no participant row for a person who has no live row and access without belonging, whether the call creates the chat or finds it (the app's own participants and the provider's membership are unchanged). A call without a key stays as it is: the creator of an ad-hoc chat joins.
+
+### Reading a chat from its end
+
+`GET conversations/{id}/messages/`. Without any of the parameters below nothing changes: messages that answer nothing, oldest first, `{results, next_cursor}`, `?cursor=` (exclusive), `?limit=` (default 50, 1 to 100).
+
+| Parameter | Meaning |
+|---|---|
+| `include_replies=true` | answers are included, each at its time; works with and without the parameters below |
+| `latest=true` | the newest `limit` messages |
+| `before=<cursor>` | the newest `limit` messages strictly older than the cursor |
+| `after=<cursor>` | the oldest `limit` messages strictly newer than the cursor |
+| `around=<message id>` | the message and its surroundings, at most `limit` in total, the message in the middle; if one side has fewer messages the other side takes the rest |
+
+At most one of `latest`, `before`, `after`, `around` (else 400); none of them together with `cursor` (400). They answer `{results, older_cursor, newer_cursor, has_older, has_newer}`, `results` always oldest first:
+
+- `older_cursor` points before the first message of the page and is null exactly when `has_older` is false. Use it as `before=`.
+- `newer_cursor` points after the last message of the page and is set whenever the page has messages, also when `has_newer` is false, so a client can ask later for new ones with `after=`. An empty page agrees with what the next call returns. Empty `after=` page: `has_older` is true only if a message exists strictly before the cursor (what `before=` with that cursor returns), and `older_cursor` is then the given cursor; `newer_cursor` echoes the given cursor. Empty `before=` page: `has_newer` is true only if a message exists strictly after the cursor, and `newer_cursor` is then the given cursor (otherwise null). Without `include_replies=true` all of this counts first messages only.
+- `around` with a message of another chat or an unknown id is 404; an answer asked for without `include_replies=true` is 400; a malformed id is 400.
+- Cursors are the signed `(created_at, id)` cursors of 5.7.0 (bad cursor: 400). Order and comparison always use both values, so no message is missing or comes twice at a page border, with equal times, or when new messages arrive between two calls.
+
+A client opens a chat with `latest=true&include_replies=true`, reads back with `before=older_cursor` while `has_older`, jumps to a message with `around=`, and catches up with `after=newer_cursor`. A page needs the same number of database calls for 1 and for 100 messages, with answers, quotes, reactions, polls and files.
+
+### Answers and quotes
+
+`POST conversations/{id}/messages/` accepts `reply_to` of **any** message of the same chat, an answer too (another chat: 400; unknown id: 404). Every message projection (`serialize_message`: REST and the live frames `message` and `message_edited`) carries `quote`: null when the message answers nothing, else
+
+```
+{ "id", "deleted", "sender_id", "sender": {"id","display_name"} | null, "kind", "excerpt" }
+```
+
+`excerpt` is the beginning of the text, at most `CONVERSATION_EXCERPT_LENGTH` (140) characters; for a poll it is the question. Of a deleted answered message the quote says only that it is deleted: `{id, deleted: true, sender_id: null, sender: null, kind: null, excerpt: ""}` (no sender, no kind, no text, no poll question). The thread addresses (`messages/{root_id}/thread/`, `thread/read/`) and `reply_count` / `last_reply_at` keep their meaning: the direct answers of a message that answers nothing; an answer to an answer has `reply_count` 0 and no thread of its own, it stands in the course of the chat (`include_replies=true`).
+
+### What is one's own
+
+Every REST answer that carries a message (all list modes, thread, single `GET`, send, `PATCH`, attachments, the reaction answer) adds `reactions[i].reacted` (bool) and, for a poll, `poll.voted_option_ids` (list of strings), next to the existing `thread_last_read_at`. Poll answers (`polls/`, `vote/`, `close/`) keep `voted_option_ids`. **Live frames never carry any of them** (`serialize_message`, `serialize_reactions` and `serialize_poll` stay viewer-independent), so the consumer obligation of the Realtime section applies: merge a frame field-wise and keep `reacted`, `voted_option_ids` and `thread_last_read_at`.
+
+### What a chat says about the person who asks
+
+`GET conversations/{id}/` (readable by member, guest and reader; else 404) answers the conversation object of the list plus:
+
+| Field | Meaning |
+|---|---|
+| `is_member` | the person has a live participant row |
+| `member_count` | live participants |
+| `can_post`, `can_announce`, `can_create_poll` | the person may write (member or guest) **and** `can_post` answers yes for kind `chat`, `announcement`, `poll` |
+| `can_see_read_receipts` | not direct and `read_receipt_detail` in `moderation_rights` |
+| `last_read_at` | the member's read mark, null for a non-member |
+| `first_unread_message_id` | the oldest message after `last_read_at` (answers included), not deleted, not the person's own; null for a non-member or when nothing is unread |
+| `latest_announcement` | `{id, title, excerpt, sender_id, sender, created_at}` of the newest announcement that is not deleted, or null |
+
+Without a participant row `archived_at` is null, `muted` false, `email_enabled` and `push_enabled` null. **A person who may not read the chat** (the create and direct routes do not check reading) gets an answer with no content of it: `last_message`, `latest_announcement`, `first_unread_message_id` and `member_count` are null. `POST conversations/direct/` and `POST conversations/group|broadcast|managed|object-thread/` answer with this same object. **The client decides nothing about rights itself**: it shows what these fields say.
+
+Every conversation object (list rows and the single one) also carries `other_user: {id, display_name}` for a direct chat (null otherwise; never an e-mail address or user name; `display_name` may be null) next to `other_user_id`. List rows still carry `last_message` and `external_key`.
+
+`GET conversations/{id}/participants/` answers `{results: [{id, display_name}]}`: the live participants, ordered by display name then id, narrowed by the app's `visible_participants` (it can only narrow; the core intersects the answer with the live participants). Same read rule as the chat. `recipient_detail` entries of `GET messages/{id}/read-status/` also carry `display_name` (never an address), only for people the app lets this person see; who gets the detail is unchanged (`read_receipt_detail`, never in a direct chat, a guest is not a recipient).
+
+### What a client without membership does itself
+
+A guest (`is_member` false) has no read state and no live channel for the chat. The client therefore: does not call `read/`, `thread/read/`, `archive/` or `preferences/` for it (the first two store nothing, the others are 404); shows no unread number and no "new from here" line (`last_read_at` and `first_unread_message_id` are null); does not expect live frames for the chat and fetches new messages itself with `after=newer_cursor` (on focus, on reconnect, or on a timer), its own sends and reactions coming back in the REST answers; keeps the chat out of the list of "my chats" (the list holds only chats with a participant row) and reaches it by id or by the address the app gives; and does not show the person among the readers.
+
+### Announcement by mail
+
+The author chooses, when writing an announcement, whether it also goes out by mail; the app says whether this is offered and what is chosen at first.
+
+- `GET conversations/{id}/announcement-mail/` answers `{offered, default, recipient_count}`. Only for a person who may announce (`can_announce`), else 403 (an unreadable chat: 404). `offered` false: `default` false, `recipient_count` 0. `recipient_count` is the number of people the mail would go to now, computed by the same function as the stored number. `default` is only reported; the client shows it as the first state of its choice.
+- `POST conversations/{id}/messages/` takes `send_mail` (boolean, omitted = false, so clients of 5.7.0 send no mail). `send_mail: true` with a kind other than `announcement`, or where mail is not offered, is 400. Mail is not offered when the policy has no `announcement_mail`, answers None, names no usable level (a text of 1 to 32 characters that equals its own `.strip()`: blank or padded is not usable), or the app has not registered its messaging notification types.
+- Every message projection carries `mail_requested` (bool or null) and `mail_recipient_count` (int or null). On an announcement they are set (`mail_requested` false gives count 0); on everything else and on messages written before 5.8.0 they are null.
+- Recipients: live participants (muted ones included) whom `resolve_recipients(trigger="message")` returns, without the author, for whom the choice of the person allows e-mail under the level the app names (an address, and their own choice for `(level, email)` in the notification preferences). A participant whose row has `email_enabled` false (their own e-mail switch for this chat) gets no announcement mail; null and true behave as before. In a direct chat only its two people can be recipients, whatever the app names. A person who left gets nothing. The number before sending and the stored number are the same function; `send_message` computes the list once, stores its length as `mail_recipient_count` and sends the mail after commit to that list, without anybody who left or switched the chat's e-mail off in between.
+- Delivery: each such person gets one mail under the type `<app_key>.messaging.announcement`; subject is the announcement title without line breaks (the sender's name if there is no title), text is the whole message text; both travel only as transient values, never in the stored content. The usual new-message notification goes to the usual unmuted recipients with push only, so nobody gets two mails. Without `send_mail` the announcement arrives like any message. Sending twice with the same `client_request_id` creates one message and sends one mail per person. Failure of delivery never rolls back the message.
+
+### Links
+
+The notification `link` of bell, push and mail (both types) is, per message, `message_link(conversation=, message=)` of the policy (`message` None means the chat). Only a path that starts with exactly one `/` is used (no `//`, no backslash, no control character); None, anything else or an exception falls back to `/messaging/conversations/<id>/`, which is also the answer of an app that has no `message_link`.
+
+### Put away
+
+- A person: `POST conversations/{id}/archive/` `{archived}` as before; the live frame `conversation_archived` carries `archived` (true: put away, false: brought back) to that person.
+- An app: the service `set_conversations_archived(*, conversations, archived=True)` puts chats away for (or brings them back to) every live participant at once (`archived_at` is set for every live row), without a notification. The live frame goes only to the live people the app's policy names, muted ones included (`resolve_live_recipients(..., include_muted=True)`). A chat given twice counts once; an empty input returns 0 without a query. There is no HTTP route for it.
+- A new message brings a chat back for everybody but its author, as before.
+- `GET unread-count/?exclude_muted=true&exclude_archived=true` leaves muted and put-away chats out of `unread_count` and `by_conversation`; without the parameters the answer is unchanged. Unread are messages not deleted, not the person's own (system messages without a sender count), after `last_read_at`, in chats the person may read by the same rule as the chat list (a chat the app no longer lets them view is not counted).
+
+### List of chats and speed
+
+`GET conversations/?cursor=&limit=` (default and maximum 100) answers `{results, next_cursor}`; `next_cursor` is set when more follow and is a signed position of the last chat (bad cursor: 400). The order is explicit: `last_message_at` descending with chats without a message first, then `created_at` descending, then `id` descending; a chat already listed does not come twice when messages arrive between two pages, but a chat not yet listed that gets a message moves before the cursor and is not on the later pages, so a client refetches the first page when a live `conversation_upsert` arrives. The list, the unread numbers and a page of messages need the same number of database calls for 1 and for 60 (or 130) chats and for 1 and 100 messages: last message, sender, counterpart name and the person's own participant row are loaded for the whole page at once. The app's `viewable_conversation_ids` makes the right check one call per app instead of one per chat; without it the app is asked chat by chat as before, and the direct-chat rule stays in the core in both cases.
+
+### App checklist: what an app answers or registers
+
+All methods are optional and read with `getattr`; an app that has none behaves exactly as with 5.7.0.
+
+| Method / call | Answer | Used for |
+|---|---|---|
+| `has_access_without_membership(*, actor, conversation) -> bool` | true: `actor` may read and write without belonging | guests; never asked for a direct chat |
+| `visible_participants(*, actor, conversation, participants: list) -> Iterable[user]` | the people `actor` may see | `participants/` and `recipient_detail`; can only narrow |
+| `announcement_mail(*, actor, conversation) -> AnnouncementMail \| None` | `AnnouncementMail(level: str, default: bool = False)` from `django_core_micha.messaging.policy`; None: not offered | the choice of mail for an announcement; `level` is the notification category whose choice per person decides about e-mail |
+| `message_link(*, conversation, message) -> str \| None` | a path of the app (`message` None: the chat) | links of bell, push and mail |
+| `viewable_conversation_ids(*, actor, conversations: list) -> Iterable` | the ids of those `conversations` `actor` may read | the list of chats in one call |
+| `register_messaging_notification_type(app_key)` in `ready()` | registers `<app_key>.messaging.new_message` and `<app_key>.messaging.announcement` | required for any mail of an announcement |
+
+Also to answer as before: `can_post` for kind `chat`, `announcement`, `poll` (it decides `can_post`, `can_announce` and `can_create_poll` of the chat for members and guests) and `moderation_rights` (`read_receipt_detail` decides `can_see_read_receipts`). An app that wants an announcement level mailed by default declares the pair with `notifications.prefs.declare_channel_default(level, "email", settings_url=...)` (an e-mail pair must name the settings page); a person's own choice always wins. `set_conversations_archived(*, conversations, archived=True)` is a service of the core the app calls.
+
 ## Realtime
 
-Every frame is `{envelope:'messaging',type,event_id,app_key,conversation_id,occurred_at,...}` and is emitted only to live policy-resolved users. Frames: `conversation_upsert`, `conversation_archived`, `message`, `message_edited`, `message_deleted`, `attachment_ready`, `reaction`, `poll_updated`, `delivered`, `read_state`, `thread_read_state`, `participant_changed`. **`attachment_ready` is reserved and deliberately unemitted (2026-07-31):** v1 has no scanner and the attachment pipeline validates, re-encodes and persists synchronously, so there is no asynchronous "ready" moment to signal. It stays in the frame vocabulary for the day a scan hook is installed; until then a client must not wait for it. Message frames carry safe serialization/API attachment URLs; receipt frames carry only aggregate unless permitted, never direct detail. **Consumer obligation — the other half of viewer-independence (added 2026-08-01).** Because a frame
+Every frame is `{envelope:'messaging',type,event_id,app_key,conversation_id,occurred_at,...}` and is emitted only to live policy-resolved users. `conversation_archived` carries `{archived: bool}` (true: put away, false: brought back) and goes to the one person who did it, or to every live person of the chat when the app used `set_conversations_archived`. Frames go only to live participants: a person without a participant row gets none and has to ask REST (see [What a client without membership does itself](#what-a-client-without-membership-does-itself)). Frames: `conversation_upsert`, `conversation_archived`, `message`, `message_edited`, `message_deleted`, `attachment_ready`, `reaction`, `poll_updated`, `delivered`, `read_state`, `thread_read_state`, `participant_changed`. **`attachment_ready` is reserved and deliberately unemitted (2026-07-31):** v1 has no scanner and the attachment pipeline validates, re-encodes and persists synchronously, so there is no asynchronous "ready" moment to signal. It stays in the frame vocabulary for the day a scan hook is installed; until then a client must not wait for it. Message frames carry safe serialization/API attachment URLs; receipt frames carry only aggregate unless permitted, never direct detail. **Consumer obligation — the other half of viewer-independence (added 2026-08-01).** Because a frame
 carries no viewer-specific field *by construction*, a client that merges a frame by **replacing** the
 cached object silently destroys the viewer-specific state it had learned from REST: `voted_option_ids`,
 a reaction's own-`reacted` flags, `thread_last_read_at`. The rule that keeps one viewer's state off
@@ -197,9 +318,10 @@ Per-app event type registration is `mode='event'`, messaging category, `resoluti
 | Event | channels | persistent | feed | safe contract |
 |---|---|---|---|---|
 | New chat/announcement/poll/attachment message | email,push | yes: one `Notification` + recipient/delivery rows | no | message dedup, sensitive preview transient |
+| Announcement written with `send_mail` (5.8.0) | email under the type `<app_key>.messaging.announcement`; the usual notification above carries push only | yes | no | title and text transient only; see [Announcement by mail](#announcement-by-mail) |
 | edit/delete; reaction; poll vote/close; delivery/read; archive/membership | none | no | n/a | realtime only; later alert needs a new type/design |
 
-Delivery failure cannot roll back the durable message.
+Delivery failure cannot roll back the durable message. The `link` of a notification (bell, push and mail) is the address the app names with `message_link`, or `/messaging/conversations/<id>/` when it names none (see [Links](#links)). A person without a participant row (access without belonging) never gets a notification of any kind.
 
 ## Attachments
 

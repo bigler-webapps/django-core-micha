@@ -83,6 +83,10 @@ An optional `NotificationType.email_impact_key` identifies a registered notifica
 the existing registry language fallback and content parameters merged with transient
 delivery context. If the impact is absent or any declared text cannot be resolved or
 formatted, the complete legacy body is rendered once with its line breaks preserved.
+
+`NotificationType.settings_listed` (default True) decides whether a registered event type is
+a row of `notification_types` in `GET preferences/`; a type that only carries a delivery and
+offers the user no choice of its own sets it False.
 `email_variants` optionally maps body keys to complete dictionaries, for example
 `{"outage.body": {"impact_key": "outage.impact", "fact_keys": (("start.label", "start.value"),), "detail_key": "outage.detail"}}`.
 `impact_key` is required; `fact_keys` defaults to empty and `detail_key` to None.

@@ -141,6 +141,10 @@ class Message(UUIDModel):
     link_target = EncryptedTextField(null=True, blank=True, app_key_accessor="messaging_app_key")
     reply_to = models.ForeignKey("self", null=True, blank=True, on_delete=models.SET_NULL, related_name="replies")
     client_request_id = models.UUIDField(null=True, blank=True)
+    # Announcements only: whether the author chose mail, and to how many people it went.
+    # Null on every other message and on rows written before the choice existed.
+    mail_requested = models.BooleanField(null=True, blank=True)
+    mail_recipient_count = models.PositiveIntegerField(null=True, blank=True)
     edited_at = models.DateTimeField(null=True, blank=True)
     deleted_at = models.DateTimeField(null=True, blank=True)
     deleted_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="messaging_deleted_messages")

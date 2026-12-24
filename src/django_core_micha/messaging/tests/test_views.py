@@ -289,7 +289,10 @@ def test_thread_pagination_and_poll_permissions(api_domain):
 
 @pytest.mark.django_db
 @override_settings(ROOT_URLCONF="django_core_micha.api_urls")
-def test_poll_voted_option_ids_is_per_viewer_and_embedded_in_message(api_domain):
+def test_poll_voted_option_ids_is_per_viewer_and_embedded_in_message(api_domain, monkeypatch):
+    from django_core_micha.messaging.realtime import publish_messaging_event
+    from django_core_micha.messaging.serializers import serialize_message
+
     _, _, conversation, users = api_domain
     client = APIClient(); client.force_authenticate(users["author"])
     poll = client.post(f"/messaging/conversations/{conversation.id}/polls/", {"question": "q", "options": ["a", "b"]}, format="json")
@@ -307,12 +310,21 @@ def test_poll_voted_option_ids_is_per_viewer_and_embedded_in_message(api_domain)
     author_message = author_view.get(f"/messaging/messages/{message_id}/")
     viewer_message = client.get(f"/messaging/messages/{message_id}/")
     assert author_message.data["poll"]["id"] == poll_id and viewer_message.data["poll"]["id"] == poll_id
-    # serialize_message's embedded poll is the viewer-independent core — it must never
-    # carry voted_option_ids, for either viewer, even though each voted differently above.
-    assert "voted_option_ids" not in author_message.data["poll"]
-    assert "voted_option_ids" not in viewer_message.data["poll"]
-    # The core payload itself (aggregate vote_count/voters) is byte-identical for both viewers.
-    assert author_message.data["poll"] == viewer_message.data["poll"]
+    # REST single messages now carry each viewer's own vote next to the core payload ...
+    assert author_message.data["poll"]["voted_option_ids"] == [options["a"]]
+    assert viewer_message.data["poll"]["voted_option_ids"] == [options["b"]]
+    # ... but serialize_message's embedded poll is the viewer-independent core — it must never
+    # carry voted_option_ids, and neither may the live frame built from it, even though each
+    # viewer voted differently above.
+    def core(poll): return {key: value for key, value in poll.items() if key != "voted_option_ids"}
+    projection = serialize_message(Message.objects.select_related("conversation__app", "sender").get(pk=message_id))
+    assert "voted_option_ids" not in projection["poll"]
+    sent = []
+    monkeypatch.setattr("django_core_micha.messaging.realtime.push_to_users", lambda recipients, frame: sent.append(frame))
+    publish_messaging_event(conversation=conversation, users=[], event_type="message", payload={"message_id": str(message_id)})
+    assert "voted_option_ids" not in sent[0]["message"]["poll"] and sent[0]["message"]["poll"] == projection["poll"]
+    # The core payload itself (aggregate vote_count/voters) is identical for both viewers, without that key.
+    assert core(author_message.data["poll"]) == core(viewer_message.data["poll"]) == projection["poll"]
     voters_by_option = {o["text"]: set(o["voters"]) for o in author_message.data["poll"]["options"]}
     assert voters_by_option["a"] == {users["author"].pk} and voters_by_option["b"] == {users["viewer"].pk}
 
@@ -390,11 +402,26 @@ def test_reactions_archive_and_preferences_require_current_participant(api_domai
 
     client.force_authenticate(users["viewer"])
     add = client.post(f"/messaging/messages/{message.id}/reactions/", {"emoji": "\U0001F44D"}, format="json")
-    assert add.status_code == 200 and add.data["reactions"] == [{"emoji": "\U0001F44D", "count": 1}]
+    assert add.status_code == 200 and add.data["reactions"] == [{"emoji": "\U0001F44D", "count": 1, "reacted": True}]
     assert client.delete(f"/messaging/messages/{message.id}/reactions/%F0%9F%91%8D/").status_code == 204
     assert client.post(f"/messaging/conversations/{conversation.id}/archive/", {}, format="json").status_code == 204
     prefs = client.post(f"/messaging/conversations/{conversation.id}/preferences/", {"muted": True}, format="json")
     assert prefs.status_code == 200 and prefs.data["muted"] is True
+
+
+@pytest.mark.django_db
+@override_settings(ROOT_URLCONF="django_core_micha.api_urls")
+def test_a_reaction_call_with_the_wrong_method_for_its_address_is_405(api_domain):
+    _, _, conversation, users = api_domain
+    message = Message.objects.create(conversation=conversation, sender=users["author"], body="reactable")
+    client = APIClient()
+    client.force_authenticate(users["viewer"])
+    collection, single = f"/messaging/messages/{message.id}/reactions/", f"/messaging/messages/{message.id}/reactions/%F0%9F%91%8D/"
+
+    assert client.delete(collection).status_code == 405
+    assert client.post(single, {}, format="json").status_code == 405
+    assert client.post(collection, {"emoji": "\U0001F44D"}, format="json").status_code == 200
+    assert client.delete(single).status_code == 204
 
 
 @pytest.mark.django_db

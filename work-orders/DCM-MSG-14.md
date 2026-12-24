@@ -94,3 +94,50 @@ Row DCM-MSG-14, short title "Chat: Verlauf, Zugang, Ankündigung". The push to `
 Gate #1 approved by the operator 2026-12-24 (answer "Ja, freigeben" in the Expertenchat to the question naming DCM-MSG-14, UCM-MSG-21 and JG-UX-92).
 
 ## Completion
+
+
+Delivered as 5.8.0 (additive). Contract for the frontend: `docs/design/messaging-platform.md`.
+
+Reviews beside the ledger. Round 1 ran the four lenses; the Google lenses cut the diff off near its end (test files). Two
+native Claude reviewer passes, not counted in the ledger, closed that: a security pass over F03 to F07 (two defects, both
+fixed: the single view of a chat showed content to a person without read access, and a guest became a member by opening a
+keyed chat; F03 and F07 without finding) and a tests pass over the cut files (defects in the tests, fixed). One fix round,
+then a second review of the fixes (engineering, sec_review) without a blocker.
+
+Edits by the Orchestrator after the last review, each checked by the messaging tests: the announcement mail goes only to
+those of the counted people who are still in the chat and have not switched its e-mail off (the fix worker had let a
+person who left receive it, against the named risk); the chats handed to the app policy in the unread numbers and in
+put-away-for-all are loaded with their scope; distinct times in tests; the flaky DCM-CI-4 test got distinct times
+(additions only).
+
+T5: existing view tests changed beyond additions where F03 asks for it (`reacted`, `voted_option_ids` in REST answers).
+Reaction routes answer 405 for a wrong method (before, a server error).
+
+Choice to confirm: a person's per-chat e-mail switch (`email_enabled` false) also excludes the announcement mail.
+The Claude workers had no shell, so the hook canary did not run in them: hook coverage of the workers is unverified.
+
+<!-- acceptance:begin -->
+Acceptance (tests, ; derived cause: none)
+
+| ID | Type | Status | Run time | Evidence | Reason |
+|---|---|---|---|---|---|
+| DCM-MSG-14-T1 | T | pass | 2026-12-24 15:57 | .claude/scratch/acceptance-DCM-MSG-14 @6a2eab4+c4c15581; scope backend, 20 tests, batched x5; shared batch wall 27.00s; reported test time 24.12s; files/classes: src.django_core_micha.messaging.tests.test_access_without_membership 4.80s, src.django_core_micha.messaging.tests.test_announcement_mail 3.03s, src.django_core_micha.messaging.tests.test_chat_list 1.97s, src.django_core_micha.messaging.tests.test_history 11.65s, src.django_core_micha.messaging.tests.test_models 0.03s, src.django_core_micha.messaging.tests.test_notifications 0.33s, src.django_core_micha.messaging.tests.test_policy 0.00s, src.django_core_micha.messaging.tests.test_serializers 0.17s, src.django_core_micha.messaging.tests.test_services 1.00s, src.django_core_micha.messaging.tests.test_views 1.06s, src.django_core_micha.messaging.tests.test_ws_inventory 0.08s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup | earlier tree: 6a2eab4+c4c15581 |
+| DCM-MSG-14-T2 | T | pass | 2026-12-24 15:57 | .claude/scratch/acceptance-DCM-MSG-14 @6a2eab4+c4c15581; scope backend, 17 tests, batched x5; shared batch wall 27.00s; reported test time 24.12s; files/classes: src.django_core_micha.messaging.tests.test_access_without_membership 4.80s, src.django_core_micha.messaging.tests.test_announcement_mail 3.03s, src.django_core_micha.messaging.tests.test_chat_list 1.97s, src.django_core_micha.messaging.tests.test_history 11.65s, src.django_core_micha.messaging.tests.test_models 0.03s, src.django_core_micha.messaging.tests.test_notifications 0.33s, src.django_core_micha.messaging.tests.test_policy 0.00s, src.django_core_micha.messaging.tests.test_serializers 0.17s, src.django_core_micha.messaging.tests.test_services 1.00s, src.django_core_micha.messaging.tests.test_views 1.06s, src.django_core_micha.messaging.tests.test_ws_inventory 0.08s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup | earlier tree: 6a2eab4+c4c15581 |
+| DCM-MSG-14-T3 | T | pass | 2026-12-24 15:57 | .claude/scratch/acceptance-DCM-MSG-14 @6a2eab4+c4c15581; scope backend, 30 tests, batched x5; shared batch wall 27.00s; reported test time 24.12s; files/classes: src.django_core_micha.messaging.tests.test_access_without_membership 4.80s, src.django_core_micha.messaging.tests.test_announcement_mail 3.03s, src.django_core_micha.messaging.tests.test_chat_list 1.97s, src.django_core_micha.messaging.tests.test_history 11.65s, src.django_core_micha.messaging.tests.test_models 0.03s, src.django_core_micha.messaging.tests.test_notifications 0.33s, src.django_core_micha.messaging.tests.test_policy 0.00s, src.django_core_micha.messaging.tests.test_serializers 0.17s, src.django_core_micha.messaging.tests.test_services 1.00s, src.django_core_micha.messaging.tests.test_views 1.06s, src.django_core_micha.messaging.tests.test_ws_inventory 0.08s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup | earlier tree: 6a2eab4+c4c15581 |
+| DCM-MSG-14-T4 | T | pass | 2026-12-24 15:57 | .claude/scratch/acceptance-DCM-MSG-14 @6a2eab4+c4c15581; scope backend, 11 tests, batched x5; shared batch wall 27.00s; reported test time 24.12s; files/classes: src.django_core_micha.messaging.tests.test_access_without_membership 4.80s, src.django_core_micha.messaging.tests.test_announcement_mail 3.03s, src.django_core_micha.messaging.tests.test_chat_list 1.97s, src.django_core_micha.messaging.tests.test_history 11.65s, src.django_core_micha.messaging.tests.test_models 0.03s, src.django_core_micha.messaging.tests.test_notifications 0.33s, src.django_core_micha.messaging.tests.test_policy 0.00s, src.django_core_micha.messaging.tests.test_serializers 0.17s, src.django_core_micha.messaging.tests.test_services 1.00s, src.django_core_micha.messaging.tests.test_views 1.06s, src.django_core_micha.messaging.tests.test_ws_inventory 0.08s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup | earlier tree: 6a2eab4+c4c15581 |
+| DCM-MSG-14-T5 | T | pass | 2026-12-24 15:59 | .claude/scratch/acceptance-DCM-MSG-14 @6a2eab4+c8b78b1b; scope backend, 97 tests; wall 9.78s; reported test time 8.02s; files/classes: src.django_core_micha.messaging.tests.test_services 8.02s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup; wall 20.05s; reported test time 8.33s; files/classes: src.django_core_micha.messaging.tests.test_views 8.33s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup; wall 28.53s; reported test time 6.31s; files/classes: src.django_core_micha.messaging.tests.test_serializers 6.31s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup; wall 37.69s; reported test time 6.53s; files/classes: src.django_core_micha.messaging.tests.test_notifications 6.53s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup; wall 39.30s; reported test time 0.00s; files/classes: src.django_core_micha.messaging.tests.test_policy 0.00s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup; wall 47.09s; reported test time 6.03s; files/classes: src.django_core_micha.messaging.tests.test_models 6.03s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup; wall 48.91s; reported test time 0.01s; files/classes: src.django_core_micha.messaging.tests.test_ws_inventory 0.01s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup |  |
+<!-- acceptance:end -->
+
+<!-- closeout:begin -->
+Close-out (generated by closeout_render.py from records; edit only outside these markers)
+
+- Tier: 3
+- Tests: gate backend: GREEN listed 4314 green 4307 red 0 flaky-known 0 (source: .claude/scratch/test-gate/django-core-micha/DCM-MSG-14/backend.json)
+- Acceptance: 5 pass, 0 fail, 0 unclear (source: django-core-micha/work-orders/DCM-MSG-14.md, acceptance block)
+- Review: agy/gemini-helium-medium, agy/gemini-helium-high · lenses: requirements, engineering, tests, sec_review · 37 raised · 27 accepted · worst accepted: defect (source: .claude/scratch/review-quality/ledger.jsonl, .claude/scratch/review-DCM-MSG-14-r1/collected.json, .claude/scratch/review-DCM-MSG-14-r1-patch-delta/collected.json)
+- Findings not accepted: 7f5c665e none-for-rejected incorrect; b272db85 none-for-rejected by_design; b1e768a3 none-for-rejected by_design; 1911be9f none-for-rejected incorrect; 4c9b2ab0 none-for-rejected by_design; 94cf2c82 none-for-rejected already_handled; 14576996 none-for-rejected by_design; d2188c00 none-for-rejected by_design; 77515565 none-for-rejected by_design; 9ee61d97 none-for-rejected out_of_scope. Reasons: 7f5c665e the mail rows do get an expiry; b272db85 the changed assertions in the existing view tests are what F03 asks for; b1e768a3 the preference lookup per person is the existing router, carried as a row; 1911be9f an empty id list runs no query; 4c9b2ab0, 14576996, d2188c00, 77515565 intended behaviour; 94cf2c82 covered by the history tests; 9ee61d97 older than this WO, carried as a defect row
+- Carried: opened 6e575363, a2a9f6a0, de72e7a9, 1894b796, baf7db76, 8e736f0d, d6be5666, 635d365d, 310686a0, a5dbb7e4; resolved none (source: django-core-micha/work-orders/carried.md)
+- Runtime/model: agy/gemini-helium-medium, agy/gemini-helium-high
+- Part B: accurate
+- Lessons learned: on Windows consecutive rows can get the same `created_at`, so tests that depend on order must set distinct times (this was also the cause of DCM-CI-4); a brief for a fix worker must name the WO risk a finding touches, or the worker may weaken it to match the code (the mail to a person who had left); a diff of about 230 kB is truncated by the Google lenses, so plan a second reader for the tail.
+<!-- closeout:end -->

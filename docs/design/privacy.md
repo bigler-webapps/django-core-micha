@@ -50,6 +50,31 @@ after creation (change) by `cleanup_device_actions`, which an app adds to `SCHED
 Deleting an account deletes its `DeviceAction` rows. The delivery of `/sw.js` needs no sign-in, sets no cookie and stores nothing.
 Details: `docs/design/offline.md`.
 
+## Messaging (5.8.0, DCM-MSG-14)
+
+Chat texts, titles, polls, file names and files stay encrypted under the app's own ring; nothing in 5.8.0 changes who can decrypt
+them. What 5.8.0 adds, and what it stores about people:
+
+- **Names, never addresses.** `GET conversations/{id}/participants/`, `other_user` of a direct chat and `display_name` in the read status
+  carry the presentational name only (`get_full_name`, or null). No e-mail address or user name is a fallback, in any of them. The app
+  can narrow the list of people for a person (`visible_participants`); the core never widens it. Who sees read status detail is
+  unchanged (`read_receipt_detail`, never in a direct chat).
+- **Access without belonging stores nothing about the person.** A person the app lets in (`has_access_without_membership`) gets no
+  participant row, no read state, no thread receipt, no notification and no live frame; opening and reading a chat writes nothing, and
+  they count neither among the readers nor among the members. Their own messages, reactions and votes are stored like anyone's. A chat
+  between two people is never opened this way and is readable only by its two people, whatever the app answers.
+- **Own state is answered per request, never broadcast.** `reacted` and `voted_option_ids` are computed for the person who asks and are
+  not part of any live frame, which goes to many people at once.
+- **Announcement by mail.** The message keeps two facts: whether mail was chosen and to how many people it went (`mail_requested`,
+  `mail_recipient_count`), not who. Title and text of the announcement travel to the mail only as transient values; the stored
+  notification holds keys, the link and the message id. The people who get the mail are the members the app names, without the author,
+  and a person's own choice against mails of the level, or against e-mail for the chat, counts. A person who left the chat gets
+  nothing; a chat between two people goes to those two alone. The mails are rows of the
+  notification part and are removed with it (30 days).
+- **Links** come from the app and contain what the app puts into them; the core adds nothing and accepts only a path of the site.
+- **Put away for all** (`set_conversations_archived`) changes only the state `archived_at` of the people of a chat; it sends no
+  notification, and its live frame goes only to the live people the app names. Existing messages, chats and receipts are not moved or rewritten by this release.
+
 ## Client duties and known limits (review round, 2026-11-06)
 
 - `POST choices/` requires `config_version` (from the last `GET`/manifest) in addition to `notice_version`; a mismatch answers 409

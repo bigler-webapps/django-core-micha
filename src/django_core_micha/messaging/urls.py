@@ -3,8 +3,8 @@ from .views import (BatchReadStatusView, ConversationArchiveView, ConversationCr
                     ConversationMessagesView, ConversationPreferencesView, ConversationReadView,
                     DirectConversationView, MessageDetailView, ReactionView, ReadStatusView, UnreadCountView,
                     ConversationPollView, PollVoteView, PollCloseView, ThreadView, ThreadReadView,
-                    ConversationConfigView)
-from .views import ConversationAttachmentView, AttachmentDownloadView
+                    ConversationConfigView, ConversationDetailView, ConversationParticipantsView)
+from .views import AnnouncementMailView, ConversationAttachmentView, AttachmentDownloadView
 
 urlpatterns = [
     path("messages/read-status/batch/", BatchReadStatusView.as_view(), name="messaging-read-status-batch"),
@@ -14,6 +14,9 @@ urlpatterns = [
     path("conversations/broadcast/", ConversationCreateView.as_view(kind="broadcast"), name="messaging-broadcast"),
     path("conversations/managed/", ConversationCreateView.as_view(kind="managed"), name="messaging-managed"),
     path("conversations/object-thread/", ConversationCreateView.as_view(kind="object_thread"), name="messaging-object-thread"),
+    path("conversations/<uuid:conversation_id>/", ConversationDetailView.as_view(), name="messaging-conversation"),
+    path("conversations/<uuid:conversation_id>/announcement-mail/", AnnouncementMailView.as_view(), name="messaging-announcement-mail"),
+    path("conversations/<uuid:conversation_id>/participants/", ConversationParticipantsView.as_view(), name="messaging-participants"),
     path("conversations/<uuid:conversation_id>/messages/", ConversationMessagesView.as_view(), name="messaging-messages"),
     path("conversations/<uuid:conversation_id>/attachments/", ConversationAttachmentView.as_view(), name="messaging-attachments"),
     path("conversations/<uuid:conversation_id>/polls/", ConversationPollView.as_view(), name="messaging-polls"),
@@ -22,8 +25,10 @@ urlpatterns = [
     path("conversations/<uuid:conversation_id>/archive/", ConversationArchiveView.as_view(), name="messaging-archive"),
     path("conversations/<uuid:conversation_id>/preferences/", ConversationPreferencesView.as_view(), name="messaging-preferences"),
     path("messages/<uuid:message_id>/", MessageDetailView.as_view(), name="messaging-message"),
-    path("messages/<uuid:message_id>/reactions/", ReactionView.as_view(), name="messaging-reactions"),
-    path("messages/<uuid:message_id>/reactions/<str:emoji>/", ReactionView.as_view(), name="messaging-reaction"),
+    path("messages/<uuid:message_id>/reactions/", ReactionView.as_view(http_method_names=["post", "options"]),
+         name="messaging-reactions"),
+    path("messages/<uuid:message_id>/reactions/<str:emoji>/", ReactionView.as_view(http_method_names=["delete", "options"]),
+         name="messaging-reaction"),
     path("messages/<uuid:message_id>/read-status/", ReadStatusView.as_view(), name="messaging-read-status"),
     path("messages/<uuid:root_id>/thread/", ThreadView.as_view(), name="messaging-thread"),
     path("messages/<uuid:root_id>/thread/read/", ThreadReadView.as_view(), name="messaging-thread-read"),

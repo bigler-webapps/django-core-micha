@@ -198,6 +198,16 @@ Accepted findings of a closing review pass that were deliberately not fixed. One
 | 2026-12-24 | DCM-PWA-1 | `src/django_core_micha/offline/tests/test_device_actions.py` | not pinned: two different ids on one target at the same moment (the row lock); the same-id overlap is forced by a wait only, and the claim-race case depends on the shape of the first lookup | nit |
 | 2026-12-24 | DCM-PWA-1 | `src/django_core_micha/offline/tests/` | not pinned: an app's own `device_action` rate takes effect, targets of 1 and 200 characters are accepted, a `ValidationError` from `apply` rolls back | nit |
 | 2026-12-24 | DCM-PWA-1 | `src/django_core_micha/offline/tests/test_device_actions.py` | file above 400 lines | nit |
+| 2026-12-24 | DCM-MSG-14 | `src/django_core_micha/messaging/services.py` (`create_conversation`) | older than this WO: a person with the right to open such a chat but without the right to view an existing keyed one becomes a live member by opening its key, is counted and can receive what goes to the members the app names; the answer now shows no content | defect |
+| 2026-12-24 | DCM-MSG-14 | `src/django_core_micha/messaging/history.py` (`around`) | a page around a message loads up to twice `limit` rows to fill the page | nit |
+| 2026-12-24 | DCM-MSG-14 | `src/django_core_micha/messaging/services.py` (`read_status`) | one query more than needed for the names of the readers | nit |
+| 2026-12-24 | DCM-MSG-14 | `src/django_core_micha/messaging/conversation_list.py` | the chat list reads further batches while the app refuses chats, so a page over mostly refused chats costs several rounds | nit |
+| 2026-12-24 | DCM-MSG-14 | `src/django_core_micha/messaging/announcement_mail.py` (`mail_recipients`) | the channel preference is resolved person by person, also for the number asked before sending | nit |
+| 2026-12-24 | DCM-MSG-14 | `src/django_core_micha/messaging/services.py` (`set_conversations_archived`) | one recipient lookup and one app call per chat after commit | nit |
+| 2026-12-24 | DCM-MSG-14 | `src/django_core_micha/messaging/serializers.py` (`serialize_conversation_detail`) | the newest message is loaded and then dropped for a person who may not read the chat | nit |
+| 2026-12-24 | DCM-MSG-14 | `src/django_core_micha/messaging/realtime.py` | older than this WO: `read_state` live frames carry the reader's user id to every member, also where the person may not see read receipts | nit |
+| 2026-12-24 | DCM-MSG-14 | `src/django_core_micha/messaging/tests/` | not pinned: title fallbacks of the announcement mail, a delete of a reaction that is not there, quotes of the other message kinds through the API, refusals of a cursor together with a mode and of a non-uuid `around`, the tie breaker of the chat list | nit |
+| 2026-12-24 | DCM-MSG-14 | `src/django_core_micha/messaging/` | `services.py`, `views.py`, `tests/test_announcement_mail.py` and `tests/test_chat_list.py` are above 400 lines | nit |
 
 ## Resolved
 

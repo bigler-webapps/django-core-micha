@@ -27,6 +27,10 @@ NEW_MESSAGE_BODY_HIDDEN_KEY = "messaging.new_message.body.hidden"
 # this names the notification TYPE itself in NotificationSettings' reach list).
 NEW_MESSAGE_SETTINGS_LABEL_KEY = "messaging.new_message.settings_label"
 
+# An announcement that goes out by mail: title and text of the author, both transient.
+ANNOUNCEMENT_MAIL_TITLE_KEY = "messaging.announcement.title"
+ANNOUNCEMENT_MAIL_BODY_KEY = "messaging.announcement.body"
+
 _REGISTERED = False
 
 
@@ -64,5 +68,11 @@ def register_messaging_notification_texts() -> None:
     })
     register_notification_text(NEW_MESSAGE_BODY_HIDDEN_KEY, {
         "de": "Neue Nachricht", "en": "New message", "fr": "Nouveau message",
+    })
+    register_notification_text(ANNOUNCEMENT_MAIL_TITLE_KEY, {
+        "de": "{announcement_title}", "en": "{announcement_title}", "fr": "{announcement_title}",
+    })
+    register_notification_text(ANNOUNCEMENT_MAIL_BODY_KEY, {
+        "de": "{announcement_text}", "en": "{announcement_text}", "fr": "{announcement_text}",
     })
     _REGISTERED = True

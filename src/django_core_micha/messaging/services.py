@@ -11,38 +11,22 @@ from django.db import IntegrityError, transaction
 from django.db.models import Count, F, Q
 from django.utils import timezone
 
+from . import access, announcement_mail
+from .access import MessagingPermissionDenied
 from .attachments import delete_message_attachments
 from .crypto import decrypt_text
 from .models import (Conversation, ConversationParticipant, Message, MessageReaction,
                      MessageThreadReceipt, MessagingAuditEvent, MessagingScope, Poll, PollOption, PollVote)
 from .policy import MembershipSnapshot, get_messaging_policy
-
-
-class MessagingPermissionDenied(PermissionError):
-    pass
+from .serializers import display_name
 
 
 def _policy(conversation):
     return get_messaging_policy(conversation.app.app_key)
 
 
-def _participant(conversation, user, *, live=True):
-    qs = ConversationParticipant.objects.filter(conversation=conversation, user=user)
-    if live:
-        qs = qs.filter(removed_at__isnull=True)
-    return qs.first()
-
-
 def _require_view(actor, conversation):
-    if not _policy(conversation).can_view_conversation(actor=actor, conversation=conversation):
-        raise MessagingPermissionDenied("Conversation access is not permitted.")
-
-
-def _require_participant(actor, conversation):
-    participant = _participant(conversation, actor)
-    if participant is None:
-        raise MessagingPermissionDenied("Current user is not a conversation participant.")
-    return participant
+    access.require_read(actor, conversation)
 
 
 def reconcile_membership(*, conversation, trigger="reconcile"):
@@ -127,7 +111,12 @@ def create_conversation(*, actor, app, scope, kind, title=None, participant_user
         else:
             conversation = Conversation.objects.create(app=app, scope=scope, kind=kind, title=title, external_key=external_key)
             created = True
-        ConversationParticipant.objects.get_or_create(conversation=conversation, user=actor)
+        # Opening a keyed conversation (new or existing) never makes a person a member who
+        # has access without belonging; the app's own participants are unchanged. A call
+        # without a key stays as it is: the creator of an ad-hoc chat joins.
+        guest_only = reuse_by_external_key and not ConversationParticipant.objects.filter(conversation=conversation, user=actor, removed_at__isnull=True).exists() and access.grants_guest_access(actor, conversation)
+        if not guest_only:
+            ConversationParticipant.objects.get_or_create(conversation=conversation, user=actor)
         for user in participant_users:
             if user.pk != actor.pk:
                 ConversationParticipant.objects.get_or_create(conversation=conversation, user=user)
@@ -140,36 +129,59 @@ def create_conversation(*, actor, app, scope, kind, title=None, participant_user
     return conversation
 
 
-def resolve_live_recipients(*, conversation, sender=None, trigger="message"):
-    """Resolve policy users afresh and intersect with live, unmuted participants."""
+def resolve_live_recipients(*, conversation, sender=None, trigger="message", include_muted=False):
+    """Resolve policy users afresh and intersect with live participants (unmuted ones
+    unless `include_muted`). A direct chat goes to its two people alone, whatever the app
+    answers."""
     candidate_ids = {user.pk for user in _policy(conversation).resolve_recipients(conversation=conversation, trigger=trigger)}
     rows = ConversationParticipant.objects.select_related("user").filter(
-        conversation=conversation, removed_at__isnull=True, muted=False, user_id__in=candidate_ids
+        conversation=conversation, removed_at__isnull=True, user_id__in=candidate_ids
     )
+    if not include_muted:
+        rows = rows.filter(muted=False)
+    if conversation.kind == Conversation.Kind.DIRECT:
+        rows = rows.filter(user_id__in=[conversation.user_low_id, conversation.user_high_id])
     return [row.user for row in rows if sender is None or row.user_id != sender.pk]
 
 
-def send_message(*, actor, conversation, kind="chat", body=None, title=None, link_target=None, reply_to=None, client_request_id=None):
-    """Durably create a message once; callers fan out only after this transaction commits."""
+def send_message(*, actor, conversation, kind="chat", body=None, title=None, link_target=None, reply_to=None, client_request_id=None, send_mail=False):
+    """Durably create a message once; callers fan out only after this transaction commits.
+
+    `send_mail` is for announcements the app offers mail for: every other member the app
+    names gets the announcement once by mail, under the level the app names. The message
+    keeps the choice and the number of people it went to."""
     with transaction.atomic():
-        _require_view(actor, conversation)
-        _require_participant(actor, conversation)
+        access.require_write(actor, conversation)
         if not _policy(conversation).can_post(actor=actor, conversation=conversation, message_kind=kind):
             raise MessagingPermissionDenied("Posting is not permitted.")
         if reply_to is not None:
-            if reply_to.conversation_id != conversation.id or reply_to.reply_to_id is not None:
-                raise ValueError("Replies must target a root message in the same conversation.")
+            if reply_to.conversation_id != conversation.id:
+                raise ValueError("Replies must target a message in the same conversation.")
         if client_request_id:
             existing = Message.objects.select_related("conversation__app", "sender").filter(conversation=conversation, sender=actor, client_request_id=client_request_id).first()
             if existing:
                 return existing, False
+        mail = None
+        if send_mail:
+            if kind != Message.Kind.ANNOUNCEMENT:
+                raise ValueError("Mail can only go out with an announcement.")
+            mail = announcement_mail.offer(actor, conversation)
+            if mail is None:
+                raise ValueError("Mail is not offered for this announcement.")
+        is_announcement = kind == Message.Kind.ANNOUNCEMENT
+        # Computed once: the stored number is the number of people the mail is meant for.
+        mail_to = announcement_mail.mail_recipients(conversation, author=actor, level=mail.level) if mail else []
+        mail_fields = {
+            "mail_requested": bool(mail) if is_announcement else None,
+            "mail_recipient_count": len(mail_to) if is_announcement else None,
+        }
         try:
             # Nested atomic() so a concurrent-retry IntegrityError only rolls back this
             # savepoint, not the whole outer transaction (Postgres aborts the entire
             # transaction on a bare IntegrityError, which would break the recovery
             # .get() below) — mirrors notifications/api.py's _get_notification_with_retry.
             with transaction.atomic():
-                message = Message.objects.create(conversation=conversation, sender=actor, kind=kind, body=body, title=title, link_target=link_target, reply_to=reply_to, client_request_id=client_request_id)
+                message = Message.objects.create(conversation=conversation, sender=actor, kind=kind, body=body, title=title, link_target=link_target, reply_to=reply_to, client_request_id=client_request_id, **mail_fields)
         except IntegrityError:
             if client_request_id:
                 return Message.objects.select_related("conversation__app", "sender").get(conversation=conversation, sender=actor, client_request_id=client_request_id), False
@@ -182,7 +194,7 @@ def send_message(*, actor, conversation, kind="chat", body=None, title=None, lin
         # now and commit is reflected — consistent with edit_message/soft_delete_message.
         transaction.on_commit(lambda: _publish(conversation, resolve_live_recipients(conversation=conversation, sender=actor), "message", {"message_id": str(message.id)}))
         transaction.on_commit(lambda: _publish(conversation, resolve_live_recipients(conversation=conversation, sender=actor), "conversation_upsert", _conversation_upsert_payload(conversation)))
-        transaction.on_commit(lambda: _notify_message(message, actor))
+        transaction.on_commit(lambda: _notify_message(message, actor, mail_level=mail.level if mail else None, mail_to=mail_to))
         return message, True
 
 
@@ -217,7 +229,7 @@ def soft_delete_message(*, actor, message):
 
 def add_reaction(*, actor, message, emoji):
     with transaction.atomic():
-        _require_view(actor, message.conversation); _require_participant(actor, message.conversation)
+        access.require_write(actor, message.conversation)
         if not emoji or len(emoji) > 16:
             raise ValueError("Emoji must be between 1 and 16 characters.")
         reaction, added = MessageReaction.objects.get_or_create(message=message, user=actor, emoji=emoji)
@@ -228,7 +240,7 @@ def add_reaction(*, actor, message, emoji):
 
 def remove_reaction(*, actor, message, emoji):
     with transaction.atomic():
-        _require_view(actor, message.conversation); _require_participant(actor, message.conversation)
+        access.require_write(actor, message.conversation)
         deleted, _ = MessageReaction.objects.filter(message=message, user=actor, emoji=emoji).delete()
         if deleted:
             transaction.on_commit(lambda: _publish(message.conversation, resolve_live_recipients(conversation=message.conversation), "reaction", {"message_id": str(message.id), "reactions": _serialized_reactions(message)}))
@@ -247,7 +259,7 @@ def create_poll(*, actor, conversation, question, options, allow_multiple=False,
 
 
 def vote_poll(*, actor, poll, option_ids):
-    _require_view(actor, poll.message.conversation); _require_participant(actor, poll.message.conversation)
+    access.require_write(actor, poll.message.conversation)
     if poll.closed_at:
         raise ValueError("Poll is closed.")
     options = list(poll.options.filter(id__in=option_ids))
@@ -269,8 +281,7 @@ def vote_poll(*, actor, poll, option_ids):
 
 
 def close_poll(*, actor, poll):
-    _require_view(actor, poll.message.conversation)
-    _require_participant(actor, poll.message.conversation)
+    access.require_write(actor, poll.message.conversation)
     rights = _policy(poll.message.conversation).moderation_rights(actor=actor, conversation=poll.message.conversation, message=poll.message)
     if poll.created_by_id != actor.pk and not rights.intersection({"edit_any", "delete_any"}):
         raise MessagingPermissionDenied("Closing is not permitted.")
@@ -295,7 +306,10 @@ def update_conversation_config(*, actor, conversation, config):
 
 
 def mark_read(*, actor, conversation, read_at=None):
-    _require_view(actor, conversation); participant = _require_participant(actor, conversation)
+    """A guest's call succeeds and stores nothing: they have no read state."""
+    participant = access.require_write(actor, conversation).participant
+    if participant is None:
+        return None
     timestamp = min(read_at or timezone.now(), timezone.now())
     if participant.last_read_at is None or timestamp > participant.last_read_at:
         participant.last_read_at = timestamp; participant.save(update_fields=["last_read_at"])
@@ -304,7 +318,9 @@ def mark_read(*, actor, conversation, read_at=None):
 
 
 def mark_thread_read(*, actor, root, read_at=None):
-    _require_view(actor, root.conversation); _require_participant(actor, root.conversation)
+    """A guest's call succeeds and stores nothing: they have no read state."""
+    if access.require_write(actor, root.conversation).participant is None:
+        return None
     timestamp = min(read_at or timezone.now(), timezone.now())
     receipt = MessageThreadReceipt.objects.filter(root=root, user=actor).first()
     if receipt is None or timestamp > receipt.last_read_at:
@@ -314,7 +330,7 @@ def mark_thread_read(*, actor, root, read_at=None):
 
 
 def set_preferences(*, actor, conversation, muted=None, email_enabled=None, push_enabled=None):
-    _require_view(actor, conversation); participant = _require_participant(actor, conversation)
+    participant = access.require_member(actor, conversation)
     updates = {k: v for k, v in {"muted": muted, "email_enabled": email_enabled, "push_enabled": push_enabled}.items() if v is not None}
     if updates:
         for key, value in updates.items(): setattr(participant, key, value)
@@ -323,20 +339,50 @@ def set_preferences(*, actor, conversation, muted=None, email_enabled=None, push
 
 
 def archive_conversation(*, actor, conversation, archived=True):
-    _require_view(actor, conversation); participant = _require_participant(actor, conversation)
+    participant = access.require_member(actor, conversation)
     participant.archived_at = timezone.now() if archived else None
     participant.save(update_fields=["archived_at"])
     transaction.on_commit(lambda: _publish(conversation, [actor], "conversation_archived", {"archived": bool(archived)}))
     return participant
 
 
-def unread_counts(*, actor, app=None):
-    qs = ConversationParticipant.objects.filter(user=actor, removed_at__isnull=True).select_related("conversation")
-    if app is not None: qs = qs.filter(conversation__app=app)
+def set_conversations_archived(*, conversations, archived=True):
+    """Put chats away for (or bring them back to) all their live people at once, for the
+    app. No notice: the live frame `conversation_archived` goes only to the live people the
+    app's policy names, muted ones included; `archived_at` is set for every live row."""
+    ids = list(dict.fromkeys(conversation.pk for conversation in conversations))
+    if not ids:
+        return 0
+    stamp = timezone.now() if archived else None
+    with transaction.atomic():
+        loaded = list(Conversation.objects.select_related("app", "scope").filter(pk__in=ids))
+        updated = ConversationParticipant.objects.filter(conversation__in=ids, removed_at__isnull=True).update(archived_at=stamp)
+        for conversation in loaded:
+            transaction.on_commit(lambda conversation=conversation: _publish(
+                conversation, resolve_live_recipients(conversation=conversation, include_muted=True),
+                "conversation_archived", {"archived": bool(archived)}))
+    return updated
+
+
+def unread_counts(*, actor, app=None, exclude_muted=False, exclude_archived=False):
+    """Unread messages per chat the person may read (one query for the counts, one for the
+    chats that have unread messages): not deleted, not the person's own (system
+    messages without a sender count), after their `last_read_at`. Muted and put-away
+    chats can be left out."""
+    own = "conversation__participants__"
+    mine = {own + "user": actor, own + "removed_at__isnull": True}
+    if app is not None: mine["conversation__app"] = app
+    if exclude_muted: mine[own + "muted"] = False
+    if exclude_archived: mine[own + "archived_at__isnull"] = True
+    # One filter() call, so every condition on the participant row shares one join.
+    rows = (Message.objects.filter(Q(**mine), Q(**{own + "last_read_at__isnull": True}) | Q(created_at__gt=F(own + "last_read_at")), deleted_at__isnull=True)
+            .exclude(sender=actor).order_by().values("conversation_id").annotate(unread=Count("id")))
+    counted = {row["conversation_id"]: row["unread"] for row in rows}
     results = {}
-    for p in qs:
-        count = p.conversation.messages.filter(deleted_at__isnull=True).exclude(sender=actor).filter(Q(created_at__gt=p.last_read_at) if p.last_read_at else Q()).count()
-        if count: results[str(p.conversation_id)] = count
+    if counted:
+        # Only chats the person may read, by the same rule as the chat list.
+        chats = list(Conversation.objects.select_related("app", "scope").filter(pk__in=counted))
+        results = {str(pk): counted[pk] for pk in access.member_readable_ids(actor, chats)}
     return {"unread_count": sum(results.values()), "by_conversation": results}
 
 
@@ -350,7 +396,12 @@ def read_status(*, actor, message):
     result = {"all_read": all_read}
     rights = _policy(conversation).moderation_rights(actor=actor, conversation=conversation, message=message)
     if conversation.kind != Conversation.Kind.DIRECT and "read_receipt_detail" in rights:
-        result["recipient_detail"] = list(participants.values("user_id", "last_read_at", "last_delivered_at"))
+        # Names only for the people the app lets this person see; never an address.
+        visible = {user.pk for user in access.visible_people(actor, conversation)}
+        result["recipient_detail"] = [
+            {"user_id": row.user_id, "display_name": display_name(row.user), "last_read_at": row.last_read_at, "last_delivered_at": row.last_delivered_at}
+            for row in participants.select_related("user") if row.user_id in visible
+        ]
         counts = participants.aggregate(
             recipient_count=Count("pk"),
             read_count=Count("pk", filter=Q(last_read_at__gte=message.created_at)),
@@ -373,11 +424,7 @@ def batch_read_status(*, actor, message_ids):
     for message in messages:
         conversations_by_id.setdefault(message.conversation_id, message.conversation)
 
-    viewable_conversation_ids = {
-        conversation_id
-        for conversation_id, conversation in conversations_by_id.items()
-        if get_messaging_policy(conversation.app.app_key).can_view_conversation(actor=actor, conversation=conversation)
-    }
+    viewable_conversation_ids = access.readable_conversation_ids(actor, conversations_by_id.values())
 
     messages_by_conversation = {}
     for message in messages:
@@ -459,11 +506,24 @@ def _conversation_upsert_payload(conversation):
     return serialize_conversation_core(conversation)
 
 
-def _notify_message(message, sender):
-    """Delivery failure is intentionally isolated from the durable message."""
+def _notify_message(message, sender, mail_level=None, mail_to=()):
+    """Delivery failure is intentionally isolated from the durable message.
+
+    With `mail_level` the announcement goes out by mail to `mail_to`, the people
+    `send_message` counted, without anybody who has left or switched the chat's e-mail off
+    since; the usual notification then carries push only, so nobody gets two mails."""
+    import logging
+    log = logging.getLogger(__name__)
     try:
         from .notifications import notify_message
-        notify_message(message=message, recipients=resolve_live_recipients(conversation=message.conversation, sender=sender))
+        notify_message(message=message, recipients=resolve_live_recipients(conversation=message.conversation, sender=sender),
+                       channels=["push"] if mail_level else None)
     except Exception:
-        import logging
-        logging.getLogger(__name__).exception("Messaging notification delivery failed for message %s", message.pk)
+        log.exception("Messaging notification delivery failed for message %s", message.pk)
+    if mail_level:
+        try:
+            from .notifications import notify_announcement_mail
+            live = set(ConversationParticipant.objects.filter(conversation=message.conversation, removed_at__isnull=True).exclude(email_enabled=False).values_list("user_id", flat=True))
+            notify_announcement_mail(message=message, level=mail_level, recipients=[user for user in mail_to if user.pk in live])
+        except Exception:
+            log.exception("Announcement mail delivery failed for message %s", message.pk)

@@ -18,6 +18,7 @@ class MessageInputSerializer(serializers.Serializer):
     link_target = serializers.CharField(required=False, allow_blank=True, allow_null=True)
     reply_to = serializers.UUIDField(required=False, allow_null=True)
     client_request_id = serializers.UUIDField(required=False, allow_null=True)
+    send_mail = serializers.BooleanField(required=False, default=False)
 
 
 class PollInputSerializer(serializers.Serializer):
@@ -52,6 +53,17 @@ def serialize_reactions(message):
 CONVERSATION_EXCERPT_LENGTH = 140
 
 
+def display_name(user):
+    """The presentational name of a person, or None. Never an e-mail address or user
+    name as a fallback: names reach every reader of a chat."""
+    get_full_name = getattr(user, "get_full_name", None)
+    return (get_full_name().strip() if callable(get_full_name) else "") or None
+
+
+def serialize_person(user):
+    return {"id": user.pk, "display_name": display_name(user)}
+
+
 def _serialize_sender(message):
     """Safe, presentational sender identity for message consumers.
 
@@ -61,9 +73,7 @@ def _serialize_sender(message):
     user = message.sender
     if user is None:
         return None
-    get_full_name = getattr(user, "get_full_name", None)
-    display_name = get_full_name().strip() if callable(get_full_name) else ""
-    return {"id": message.sender_id, "display_name": display_name or None}
+    return {"id": message.sender_id, "display_name": display_name(user)}
 
 
 def serialize_poll(poll):
@@ -82,12 +92,44 @@ def serialize_poll(poll):
     }
 
 
+def _excerpt(message, app_key):
+    """Beginning of a message's text, for list rows and for quotes; a poll shows its
+    question. Callers decide what a deleted message shows."""
+    if message.deleted_at is not None:
+        return ""
+    if message.kind == "poll":
+        try:
+            text = decrypt_text(app_key=app_key, value=message.poll.question)
+        except Poll.DoesNotExist:
+            text = ""
+    else:
+        text = decrypt_text(app_key=app_key, value=message.body)
+    return (text or "")[:CONVERSATION_EXCERPT_LENGTH]
+
+
+def _serialize_quote(message, app_key):
+    """Short quote of the message this one answers; null when it answers nothing.
+    Of a deleted message only the fact that it is deleted: no sender, no kind, no text."""
+    if message.reply_to_id is None:
+        return None
+    answered = message.reply_to
+    if answered.deleted_at is not None:
+        return {"id": str(answered.id), "deleted": True, "sender_id": None, "sender": None, "kind": None, "excerpt": ""}
+    return {"id": str(answered.id), "deleted": False, "sender_id": answered.sender_id,
+            "sender": _serialize_sender(answered), "kind": answered.kind,
+            "excerpt": _excerpt(answered, app_key)}
+
+
 def _reply_stats(message):
-    # A queryset-level `.annotate(reply_count=..., last_reply_at=...)` (see views.py's
+    # A queryset-level `.annotate(reply_count=..., last_reply_at=...)` (see history.py's
     # list endpoints) sets these as real attributes on the instance, making this free;
     # single-object fetches fall back to one small aggregate query here. Either way,
     # a soft-deleted reply still counts — the row survives deletion as a tombstone, so
     # excluding it would undercount against what the thread actually renders.
+    # Only a message that answers nothing opens a thread; answers to an answer show
+    # in the course of the chat, not as a thread of their own.
+    if message.reply_to_id is not None:
+        return 0, None
     if hasattr(message, "reply_count"):
         return message.reply_count, message.last_reply_at
     agg = message.replies.aggregate(count=Count("id"), last=Max("created_at"))
@@ -109,6 +151,8 @@ def serialize_message(message):
         "created_at": message.created_at, "attachments": [] if message.deleted_at else [serialize_attachment(a) for a in message.attachments.all()],
         "reactions": serialize_reactions(message),
         "reply_count": reply_count, "last_reply_at": last_reply_at,
+        "quote": _serialize_quote(message, app_key),
+        "mail_requested": message.mail_requested, "mail_recipient_count": message.mail_recipient_count,
     }
     if message.kind == "poll":
         try:
@@ -118,22 +162,34 @@ def serialize_message(message):
     return result
 
 
+def add_viewer_state(data, message, user):
+    """Mark which reactions and which poll answers are the viewer's own.
+
+    Deliberately separate from serialize_message/serialize_poll: this is REST-only
+    and never part of a live frame, which goes to many people at once. Reads the
+    prefetched reactions and votes, so it costs no query per message."""
+    own = {reaction.emoji for reaction in message.reactions.all() if reaction.user_id == user.pk}
+    for item in data["reactions"]:
+        item["reacted"] = item["emoji"] in own
+    if "poll" in data:
+        data["poll"]["voted_option_ids"] = [
+            str(option.id) for option in message.poll.options.all()
+            if any(vote.user_id == user.pk for vote in option.votes.all())
+        ]
+    return data
+
+
 def serialize_last_message(conversation):
-    message = conversation.messages.select_related("conversation__app", "poll", "sender").order_by("-created_at", "-id").first()
+    # The list of chats loads the newest message of a whole page at once and hands it
+    # over as `preloaded_last_message` (None for a chat without messages).
+    if hasattr(conversation, "preloaded_last_message"):
+        message = conversation.preloaded_last_message
+    else:
+        message = conversation.messages.select_related("conversation__app", "poll", "sender").order_by("-created_at", "-id").first()
     if message is None:
         return None
-    app_key = conversation.app.app_key
-    if message.deleted_at is not None:
-        excerpt = ""
-    elif message.kind == "poll":
-        try:
-            excerpt = decrypt_text(app_key=app_key, value=message.poll.question)
-        except Poll.DoesNotExist:
-            excerpt = ""
-    else:
-        excerpt = decrypt_text(app_key=app_key, value=message.body) or ""
     return {"id": str(message.id), "sender_id": message.sender_id, "sender": _serialize_sender(message), "kind": message.kind,
-            "excerpt": excerpt[:CONVERSATION_EXCERPT_LENGTH], "created_at": message.created_at}
+            "excerpt": _excerpt(message, conversation.app.app_key), "created_at": message.created_at}
 
 
 def serialize_conversation_core(conversation):
@@ -147,25 +203,89 @@ def serialize_conversation_core(conversation):
     }
 
 
-def _other_direct_user_id(conversation, participant):
-    """The counterpart's bare user id for a direct conversation, relative to the
-    viewer (`participant`). Never a resolved name — dcm has no notion of what a
-    consuming app uses to resolve a conversation counterpart. That identity is
-    host-resolved; unlike the message sender's narrower, additive presentational
-    projection, resolving this id to something human-readable is the host's job."""
+def _other_direct_user(conversation, viewer_id):
+    """The counterpart of `viewer_id` in a direct conversation, or None."""
     if conversation.kind != Conversation.Kind.DIRECT:
         return None
-    if conversation.user_low_id == participant.user_id:
-        return conversation.user_high_id
-    if conversation.user_high_id == participant.user_id:
-        return conversation.user_low_id
+    if conversation.user_low_id == viewer_id:
+        return conversation.user_high
+    if conversation.user_high_id == viewer_id:
+        return conversation.user_low
     return None
 
 
-def serialize_conversation(conversation, participant):
+def serialize_conversation(conversation, participant, viewer=None):
+    """The conversation as one person sees it. `participant` is their live row, or None
+    for a person without belonging (then `viewer` names them)."""
+    viewer_id = participant.user_id if participant is not None else viewer.pk
+    other = _other_direct_user(conversation, viewer_id)
     return {
-        **serialize_conversation_core(conversation), "archived_at": participant.archived_at,
-        "muted": participant.muted, "email_enabled": participant.email_enabled,
-        "push_enabled": participant.push_enabled,
-        "other_user_id": _other_direct_user_id(conversation, participant),
+        **serialize_conversation_core(conversation),
+        "archived_at": participant.archived_at if participant else None,
+        "muted": participant.muted if participant else False,
+        "email_enabled": participant.email_enabled if participant else None,
+        "push_enabled": participant.push_enabled if participant else None,
+        "other_user_id": other.pk if other is not None else None,
     }
+
+
+def serialize_conversation_row(conversation, participant, viewer=None):
+    """`serialize_conversation` plus the counterpart's name of a direct chat (never an
+    address); what list rows and the single conversation carry."""
+    viewer_id = participant.user_id if participant is not None else viewer.pk
+    other = _other_direct_user(conversation, viewer_id)
+    return {**serialize_conversation(conversation, participant, viewer),
+            "other_user": serialize_person(other) if other is not None else None}
+
+
+def _latest_announcement(conversation):
+    message = (conversation.messages.filter(kind="announcement", deleted_at__isnull=True)
+               .select_related("conversation__app", "sender").order_by("-created_at", "-id").first())
+    if message is None:
+        return None
+    app_key = conversation.app.app_key
+    return {"id": str(message.id), "title": decrypt_text(app_key=app_key, value=message.title),
+            "excerpt": _excerpt(message, app_key), "sender_id": message.sender_id,
+            "sender": _serialize_sender(message), "created_at": message.created_at}
+
+
+def _first_unread_message_id(conversation, participant):
+    if participant is None:
+        return None
+    unread = conversation.messages.filter(deleted_at__isnull=True).exclude(sender_id=participant.user_id)
+    if participant.last_read_at is not None:
+        unread = unread.filter(created_at__gt=participant.last_read_at)
+    first = unread.order_by("created_at", "id").values_list("id", flat=True).first()
+    return str(first) if first else None
+
+
+def serialize_conversation_detail(conversation, actor, access):
+    """The conversation plus what `actor` may do in it. `access` is the result of
+    `access.resolve`; the client decides nothing about rights itself."""
+    from .policy import get_messaging_policy
+
+    policy = get_messaging_policy(conversation.app.app_key)
+    participant = access.participant
+
+    def may(kind):
+        return access.can_write and bool(policy.can_post(actor=actor, conversation=conversation, message_kind=kind))
+
+    is_direct = conversation.kind == Conversation.Kind.DIRECT
+    can_see_receipts = (not is_direct and access.can_read
+                        and "read_receipt_detail" in policy.moderation_rights(actor=actor, conversation=conversation, message=None))
+    result = {
+        **serialize_conversation_row(conversation, participant, actor),
+        "is_member": participant is not None,
+        "member_count": None, "can_post": may("chat"), "can_announce": may("announcement"), "can_create_poll": may("poll"),
+        "can_see_read_receipts": can_see_receipts,
+        "last_read_at": participant.last_read_at if participant else None,
+        "first_unread_message_id": None, "latest_announcement": None,
+    }
+    if access.can_read:
+        result["member_count"] = conversation.participants.filter(removed_at__isnull=True).count()
+        result["first_unread_message_id"] = _first_unread_message_id(conversation, participant)
+        result["latest_announcement"] = _latest_announcement(conversation)
+    else:
+        # Without read access the answer carries no content of the chat.
+        result["last_message"] = None
+    return result
