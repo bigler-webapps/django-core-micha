@@ -35,6 +35,42 @@ class InvitationOnlySocialAdapter(DefaultSocialAccountAdapter):
         ).exists()
         return verified
 
+    def authenticate_by_email(self, sociallogin):
+        """Match a provider login to an account by address, for every way of signing in.
+
+        Only an account with a confirmed ``EmailAddress`` for the address the
+        provider confirmed is ever returned. The library also matches accounts
+        that merely list the address (an address added to an account and never
+        confirmed), connects them and signs the person in.
+        """
+        from allauth.account.internal.userkit import filter_users_by_email
+        from allauth.account.models import EmailAddress
+
+        for address in sociallogin.email_addresses:
+            if not address.verified:
+                continue
+            email = address.email
+            if not self.can_authenticate_by_email(sociallogin, email):
+                continue
+            for user in filter_users_by_email(email, prefer_verified=True, for_login=True):
+                if EmailAddress.objects.filter(
+                    user=user, email__iexact=email, verified=True
+                ).exists():
+                    return user, email
+        return None
+
+    def validate_disconnect(self, account, accounts):
+        """Keep a way to sign in: the last connection of an account without a password stays.
+
+        Django calls an empty password usable, so the library alone lets an invited
+        account (password ``""``) remove its only connection.
+        """
+        super().validate_disconnect(account, accounts)
+        from django_core_micha.auth.account_password import has_password
+
+        if not accounts.exclude(pk=account.pk).exists() and not has_password(account.user):
+            raise self.validation_error("no_password")
+
 class CoreAccountAdapter(DefaultAccountAdapter):
     def send_notification_mail(self, template_prefix, user, context=None, email=None):
         try:

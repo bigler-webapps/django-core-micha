@@ -208,6 +208,14 @@ Accepted findings of a closing review pass that were deliberately not fixed. One
 | 2026-12-24 | DCM-MSG-14 | `src/django_core_micha/messaging/realtime.py` | older than this WO: `read_state` live frames carry the reader's user id to every member, also where the person may not see read receipts | nit |
 | 2026-12-24 | DCM-MSG-14 | `src/django_core_micha/messaging/tests/` | not pinned: title fallbacks of the announcement mail, a delete of a reaction that is not there, quotes of the other message kinds through the API, refusals of a cursor together with a mode and of a non-uuid `around`, the tie breaker of the chat list | nit |
 | 2026-12-24 | DCM-MSG-14 | `src/django_core_micha/messaging/` | `services.py`, `views.py`, `tests/test_announcement_mail.py` and `tests/test_chat_list.py` are above 400 lines | nit |
+| 2026-12-24 | DCM-AUTH-18 | `src/django_core_micha/api_urls.py`, `auth/signals.py` | not pinned: the URL configuration and the sign-in receiver in a project without `allauth.socialaccount` | defect |
+| 2026-12-24 | DCM-AUTH-18 | `src/django_core_micha/auth/social_signup.py` (`_accounts_with_address`, `_reason`) | an unconfirmed address listed on another account keeps its owner from opening an account with Google (`not_connected`) | nit |
+| 2026-12-24 | DCM-AUTH-18 | `src/django_core_micha/auth/social_signup.py` (`open_signup`) | opening with Google asks for no Turnstile check (mail registration does where configured) and does not read `AUTH_METHODS` `social_login` / `social_providers` (signing in with a provider does not either) | nit |
+| 2026-12-24 | DCM-AUTH-18 | `src/django_core_micha/auth/social_signup.py` (`open_account`) | repeats the steps of `register_confirm` and calls the viewset's `_mark_invited_profile`; a change there has to be made twice | nit |
+| 2026-12-24 | DCM-AUTH-18 | `src/django_core_micha/auth/social_signup.py` | the URL configuration is walked for the app's viewset and the accounts are asked twice on each unconnected provider sign-in and confirmation | nit |
+| 2026-12-24 | DCM-AUTH-18 | `src/django_core_micha/auth/adapters.py` (`authenticate_by_email`) | imports `filter_users_by_email` from an internal allauth module; the core does not pin allauth | nit |
+| 2026-12-24 | DCM-AUTH-18 | `src/django_core_micha/auth/adapters.py` | no command creates confirmed `EmailAddress` rows for accounts that have none (createsuperuser, seeds, imports); they are no longer reached by address | nit |
+| 2026-12-24 | DCM-AUTH-18 | `tests/test_social_signup.py` | above 400 lines | nit |
 
 ## Resolved
 

@@ -1,6 +1,7 @@
 # src/django_core_micha/auth/signals.py
 
 import logging
+from django.apps import apps
 from django.conf import settings
 from django.db.models.signals import pre_save
 from django.dispatch import Signal, receiver
@@ -74,6 +75,16 @@ def mark_profile_not_new_after_first_login(sender, request, user, **kwargs):
         event_type="users.user.logged_in",
         metadata=_request_meta(request),
     )
+
+
+@receiver(user_logged_in)
+def discard_started_registration_on_login(sender, request, user, **kwargs):
+    """Any sign-in ends a registration started with a provider (DCM-AUTH-18)."""
+    if not apps.is_installed("allauth.socialaccount"):
+        return
+    from django_core_micha.auth.social_signup import clear_started_registration
+
+    clear_started_registration(request)
 
 
 @receiver(user_logged_out)
@@ -295,22 +306,38 @@ def force_auto_connect_on_email_match(sender, request, sociallogin, **kwargs):
 
     User = get_user_model()
 
-    try:
-        user = User.objects.get(email__iexact=social_email)
-
-        is_local_verified = EmailAddress.objects.filter(
-            user=user,
-            email__iexact=social_email,
-            verified=True
-        ).exists()
-
-        if is_local_verified:
-            sociallogin.connect(request, user)
-            logger.info("Auto-connected social account for provider=%s reason=verified_email_match", provider)
-        else:
-            logger.warning(
-                "Skipped auto-connect for provider=%s reason=local_email_unverified", provider
-            )
-
-    except User.DoesNotExist:
+    users = list(User.objects.filter(email__iexact=social_email)[:2])
+    if not users:
         logger.warning("Skipped auto-connect for provider=%s reason=no_local_user_match", provider)
+        return
+    if len(users) > 1:
+        logger.warning("Skipped auto-connect for provider=%s reason=ambiguous_local_match", provider)
+        return
+
+    (user,) = users
+    is_local_verified = EmailAddress.objects.filter(
+        user=user,
+        email__iexact=social_email,
+        verified=True
+    ).exists()
+
+    if is_local_verified:
+        sociallogin.connect(request, user)
+        logger.info("Auto-connected social account for provider=%s reason=verified_email_match", provider)
+    else:
+        logger.warning(
+            "Skipped auto-connect for provider=%s reason=local_email_unverified", provider
+        )
+
+
+@receiver(pre_social_login)
+def explain_unconnected_social_login(sender, request, sociallogin, **kwargs):
+    """Say why a sign-in with a provider does not end signed in (DCM-AUTH-18).
+
+    Defined after ``force_auto_connect_on_email_match`` and written to hold in
+    either order: it lets a confirmed address through and decides nothing else
+    about who is connected.
+    """
+    from django_core_micha.auth.social_signup import explain_unconnected_login
+
+    explain_unconnected_login(request, sociallogin)

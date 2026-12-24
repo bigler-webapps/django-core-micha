@@ -24,6 +24,7 @@ User = get_user_model()
 
 # django_core_micha/invitations/viewsets.py
 
+from django_core_micha.auth.account_password import has_password
 from django_core_micha.auth.permissions import IsAccessCodeAdminOrSuperuser
 from django_core_micha.auth.signals import registration_completed
 from django_core_micha.auth.throttles import (
@@ -206,8 +207,7 @@ class PasswordResetConfirmView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        # An invited account's password is empty, which Django counts as usable.
-        had_password = bool(user.password) and user.has_usable_password()
+        had_password = has_password(user)
         # A first password on an account nobody has used takes the page's language.
         language = None
         if user.last_login is None and not had_password:

@@ -10,6 +10,7 @@ WO-Format: 2
   - **Opening with Google.** Condition: the app's registration rules allow open registration (`allow_self_signup_open`), Google confirms the address, and there is no account with it. Nothing is stored about the person until they confirm on a page of the app that they want an account with this address. After that the account exists with a confirmed address and first and last name from Google if given, is connected to Google, and the person is signed in. Everything that follows a registration holds as well: hooks of the app, new-person mark, language (DCM-AUTH-17), terms, second-factor rule, audit record, limits on the number of registrations.
   - **The address is the one Google confirmed.** An address sent with the confirmation is not used. The registration rules and the existence of an account are checked again at that moment.
   - **Reasons.** The return address carries `error=<code>`: `signup_available` (account can be opened now), `no_account` (Google confirms the address, no account, registration not open), `invitation_pending` (account was invited and never used: the link in the invitation leads in), `not_connected` (everything where the provider does not confirm the address, and an account whose own address is not confirmed). All other failures stay as today.
+  - **Only a confirmed address meets a confirmed account, on every way of signing in** (operator amendment 2026-12-24). The library's own matching by address follows the same rule (S7), so a sign-in with Google reaches no account whose own address is not confirmed. This ends a path that exists today, also for invited accounts that never used their link.
   - **Microsoft opens no account.** It does not confirm the address. An account is connected to Microsoft while signed in, as today.
   - **An account without a password** is a full account: the person can set a password through «Passwort vergessen» and, signed in, without entering a former one. The data of one's own account say whether it has a password.
   - **Connections of one's own account** can be listed and removed, with a refusal when no other way to sign in would be left.
@@ -88,4 +89,39 @@ Set aside with UCM-AUTH-20, which holds its screens; operator 2026-12-22 (messag
 
 Gate #1 approved by the operator 2026-12-24 (message in the Expertenchat: "Ja, freigeben", for DCM-AUTH-18 and UCM-AUTH-20 together).
 
+Operator decision 2026-12-24 (question in the Orchestrator chat, answer "In AUTH-18"): the library's matching by address, which did not follow S7, is closed in this work order and published with it; Part A amended accordingly.
+
 ## Completion
+
+
+<!-- acceptance:begin -->
+Acceptance (tests, ; derived cause: none)
+
+| ID | Type | Status | Run time | Evidence | Reason |
+|---|---|---|---|---|---|
+| DCM-AUTH-18-T1 | T | pass | 2026-12-24 23:26 | .claude/scratch/acceptance-DCM-AUTH-18 @5b76f30+40fa3c38; scope backend, 42 tests, batched x3; shared batch wall 15.52s; reported test time 12.63s; files/classes: src.django_core_micha.terms.tests.test_terms 1.15s, tests.test_account_without_password 0.34s, tests.test_authn_audit.TestEmailSignals 0.04s, tests.test_authn_audit.TestMfaSignals 0.04s, tests.test_authn_audit.TestPasswordSignals 0.03s, tests.test_authn_audit.TestPiiGuard 0.02s, tests.test_authn_audit.TestSocialSignals 0.03s, tests.test_authn_audit.TestUserLoggedIn 0.05s, tests.test_authn_audit.TestUserLoggedOut 0.01s, tests.test_authn_audit.TestUserLoginFailed 0.03s, tests.test_registration_throttles 0.02s, tests.test_social_auto_connect 0.24s, tests.test_social_signup 10.63s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup |  |
+| DCM-AUTH-18-T2 | T | pass | 2026-12-24 23:26 | .claude/scratch/acceptance-DCM-AUTH-18 @5b76f30+40fa3c38; scope backend, 11 tests, batched x3; shared batch wall 15.52s; reported test time 12.63s; files/classes: src.django_core_micha.terms.tests.test_terms 1.15s, tests.test_account_without_password 0.34s, tests.test_authn_audit.TestEmailSignals 0.04s, tests.test_authn_audit.TestMfaSignals 0.04s, tests.test_authn_audit.TestPasswordSignals 0.03s, tests.test_authn_audit.TestPiiGuard 0.02s, tests.test_authn_audit.TestSocialSignals 0.03s, tests.test_authn_audit.TestUserLoggedIn 0.05s, tests.test_authn_audit.TestUserLoggedOut 0.01s, tests.test_authn_audit.TestUserLoginFailed 0.03s, tests.test_registration_throttles 0.02s, tests.test_social_auto_connect 0.24s, tests.test_social_signup 10.63s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup |  |
+| DCM-AUTH-18-T3 | T | pass | 2026-12-24 23:26 | .claude/scratch/acceptance-DCM-AUTH-18 @5b76f30+40fa3c38; scope backend, 57 tests, batched x3; shared batch wall 15.52s; reported test time 12.63s; files/classes: src.django_core_micha.terms.tests.test_terms 1.15s, tests.test_account_without_password 0.34s, tests.test_authn_audit.TestEmailSignals 0.04s, tests.test_authn_audit.TestMfaSignals 0.04s, tests.test_authn_audit.TestPasswordSignals 0.03s, tests.test_authn_audit.TestPiiGuard 0.02s, tests.test_authn_audit.TestSocialSignals 0.03s, tests.test_authn_audit.TestUserLoggedIn 0.05s, tests.test_authn_audit.TestUserLoggedOut 0.01s, tests.test_authn_audit.TestUserLoginFailed 0.03s, tests.test_registration_throttles 0.02s, tests.test_social_auto_connect 0.24s, tests.test_social_signup 10.63s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup |  |
+<!-- acceptance:end -->
+
+<!-- closeout:begin -->
+Close-out (generated by closeout_render.py from records; edit only outside these markers)
+
+- Tier: 3
+- Tests: gate backend: GREEN listed 4369 green 4360 red 0 flaky-known 0 removed 2 (source: .claude/scratch/test-gate/django-core-micha/DCM-AUTH-18/backend.json)
+- Acceptance: 3 pass, 0 fail, 0 unclear (source: django-core-micha/work-orders/DCM-AUTH-18.md, acceptance block)
+- Review: claude/haiku, claude/sonnet, agy/gemini-helium-high · lenses: requirements, engineering, tests, sec_review · 31 raised · 23 accepted · worst accepted: defect (source: .claude/scratch/review-quality/ledger.jsonl, .claude/scratch/review-DCM-AUTH-18-r2/collected.json, .claude/scratch/review-DCM-AUTH-18-r2-patch-delta/collected.json)
+- Findings not accepted: 128c13de none-for-rejected incorrect; 27c8e967 none-for-rejected by_design; 767d741f none-for-rejected by_design; ba6079ed none-for-rejected out_of_scope; 4896a959 none-for-rejected by_design; 7f2d5bef none-for-rejected already_handled; 9159d36f none-for-rejected by_design; 3c0f9915 none-for-rejected already_handled. Reasons: 128c13de the mail registration records no terms acceptance either, the terms gate applies after sign-in; 27c8e967 the allauth rate `signup` is the limit of this path (Part B); 767d741f the skip replaces a server error that the change would have exposed; ba6079ed Part A asks for the return address of the headless sign-in; 4896a959 covered by the operator decision on confirmed addresses, announced in the CHANGELOG; 7f2d5bef and 3c0f9915 the whole suite ran on the final tree; 9159d36f one rule for "has a password" is intended.
+- Carried: opened 0ddcf418, 558792c7, 358bcca7, bff73596, f5e91659, 82d59f71, cf7e87de, 22933dd9; resolved none (source: django-core-micha/work-orders/carried.md)
+- Runtime/model: claude/haiku, claude/sonnet, agy/gemini-helium-high
+- Part B: errors: the map named the core's receiver and `is_open_for_signup` as who may in, not the library's own matching by address, which did not follow S7 (found by the Orchestrator with a diagnosis test).
+- Lessons learned: an order that relies on a rule should name a test of that rule on every route the library offers; the `sec_review` prompt of `review-lenses.py` carries neither Part A nor the named library files, so Part C's context instruction needs a hand-started reviewer; a locked `.claude/worker-status.json` cost one review lens and two worker receipts.
+<!-- closeout:end -->
+
+Tests: whole backend suite on the final tree, `tests.py --full shared-core`: 4367 tests, 0 failures, 0 errors, 7 skipped. No sign-in at a real provider. Implementation and fix passes: claude/sonnet.
+
+Existing path closed (operator decision, Gate record): the library's matching by address did not follow S7. Apps get the change with their pin bump to 5.9.0. Connections made before stay; a one-time look per app at provider connections on accounts without a confirmed address is open.
+
+Reviews: the `requirements` lens of round 1 stayed unverified (locked status file), so a second full round with all four lenses ran over the corrected diff, then a delta of its fixes (`engineering`, `sec_review`). The counts above cover round 2 and its delta. Round 1 (34 reports, the invalid lens's answer used as advice) was handled before round 2 and is not in the ledger. A further security review (claude/sonnet, native `reviewer`, with Part A and the library files) reported no blocker and 8 findings, handled in round 1.
+
+Delta: 2 defects, no blocker. The wording on the access token was corrected afterwards (text only: CHANGELOG, design doc, module docstring; self-check: three identical phrases, no code line). A started registration that nobody reads again leaves the session store when the session expires: documented. The missing test is carried.

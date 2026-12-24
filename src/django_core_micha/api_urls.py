@@ -3,6 +3,8 @@ from django.apps import apps
 from django.conf import settings
 from django.urls import path, include
 from rest_framework.routers import DefaultRouter
+from allauth.headless import app_settings as headless_settings
+from allauth.headless.constants import Client
 
 # Views
 from django_core_micha.invitations.views import PasswordResetConfirmView
@@ -28,12 +30,28 @@ router.register(
     basename="recovery-request",
 )
 
+# The confirmation of an account opened with a provider (DCM-AUTH-18), only where
+# the social account app is installed. It takes allauth's place at its path, so it
+# stands before the headless include below.
+social_signup_urls = []
+if apps.is_installed("allauth.socialaccount") and Client.BROWSER in headless_settings.CLIENTS:
+    from django_core_micha.auth.social_signup_views import SocialSignupView
+
+    social_signup_urls.append(
+        path(
+            "auth/browser/v1/auth/provider/signup",
+            SocialSignupView.as_api_view(client=Client.BROWSER),
+            name="dcm-social-signup",
+        )
+    )
+
 urlpatterns = [
     path("bootstrap/", bootstrap_view, name="dcm-bootstrap"),
     # Health probe (public, no auth) — used by Uptime Kuma and the
     # staging-health PR gate. Checks DB + cache.
     path("healthz", healthz_view, name="healthz"),
 
+    *social_signup_urls,
     # Allauth Headless Endpoints (Login, Signup, MFA, etc.)
     # URLs sind dann z.B. /api/auth/login, /api/auth/signup
     path("auth/", include("allauth.headless.urls")),

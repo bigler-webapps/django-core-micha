@@ -24,8 +24,26 @@ INSTALLED_APPS = [
     "allauth.account",
     "allauth.mfa",
     "allauth.socialaccount",
+    "allauth.socialaccount.providers.google",
+    "allauth.socialaccount.providers.microsoft",
+    "allauth.headless",
     "tests.testapp",
 ]
+
+# Social sign-in through the headless API (tests/test_social_signup.py). The
+# app credentials are placeholders: no test talks to a provider.
+HEADLESS_CLIENTS = ["browser"]
+SOCIALACCOUNT_PROVIDERS = {
+    "google": {
+        "APP": {"client_id": "test-google-client", "secret": "test-google-secret", "key": ""},
+        "SCOPE": ["profile", "email"],
+        "EMAIL_AUTHENTICATION": True,
+    },
+    "microsoft": {
+        "APP": {"client_id": "test-microsoft-client", "secret": "test-microsoft-secret", "key": ""},
+        "SCOPE": ["User.Read"],
+    },
+}
 
 MIDDLEWARE = [
     "allauth.account.middleware.AccountMiddleware",
