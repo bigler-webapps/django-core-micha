@@ -119,4 +119,6 @@ Findings not accepted, reasons: `by_design` the behaviour is what Part A or the 
 
 After round 2 (small later change): three clarifying sentences in `docs/design/offline.md` (nothing in front of Django may answer `/sw.js`; any `ObjectDoesNotExist` answers `gone`; the retention covers late retries, not forged times). Documentation only, no code or test changed.
 
+Publish: run 51593201807 green; 5.7.0 (wheel and sdist) confirmed on PyPI on 2026-12-24. The row in `webapp-management/SHARED_CAPABILITIES.md` landed with it.
+
 Tests: full core suite green after the fixes. `messaging` `test_last_message_is_none_bounded_and_reflects_special_kinds` flaked for the second time and passed on rerun: defect row DCM-CI-4.
