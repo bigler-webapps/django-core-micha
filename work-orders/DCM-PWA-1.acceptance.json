@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "wo": "DCM-PWA-1",
+  "criteria": [
+    {
+      "id": "DCM-PWA-1-T1",
+      "type": "T",
+      "scope": "backend",
+      "select": [
+        "src/django_core_micha/offline/tests/test_worker_delivery.py"
+      ]
+    },
+    {
+      "id": "DCM-PWA-1-T2",
+      "type": "T",
+      "scope": "backend",
+      "select": [
+        "src/django_core_micha/offline/tests/test_device_actions.py"
+      ]
+    },
+    {
+      "id": "DCM-PWA-1-T3",
+      "type": "T",
+      "scope": "backend",
+      "select": [
+        "src/django_core_micha/offline/tests/test_action_cleanup.py"
+      ]
+    }
+  ]
+}
