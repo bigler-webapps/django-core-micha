@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "wo": "DCM-ACT-2",
+  "criteria": [
+    {
+      "id": "DCM-ACT-2-T1",
+      "type": "T",
+      "scope": "backend",
+      "select": [
+        "src/django_core_micha/activity/tests/test_visits.py"
+      ]
+    },
+    {
+      "id": "DCM-ACT-2-T2",
+      "type": "T",
+      "scope": "backend",
+      "select": [
+        "src/django_core_micha/activity/tests/test_visit_numbers.py"
+      ]
+    },
+    {
+      "id": "DCM-ACT-2-T3",
+      "type": "T",
+      "scope": "backend",
+      "select": [
+        "src/django_core_micha/activity/tests/test_visit_closing.py"
+      ]
+    },
+    {
+      "id": "DCM-ACT-2-T4",
+      "type": "T",
+      "scope": "backend",
+      "select": [
+        "src/django_core_micha/activity/tests/test_policy.py",
+        "src/django_core_micha/activity/tests/test_services.py",
+        "src/django_core_micha/activity/tests/test_views.py"
+      ]
+    }
+  ]
+}
