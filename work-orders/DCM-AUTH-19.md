@@ -95,4 +95,6 @@ Row DCM-AUTH-19. The push to `main` publishes the next minor version (normal flo
 
 ## Gate record
 
+Gate #1 approved by the operator 2026-12-24 (answer "Ja, freigeben" in the Expertenchat to the question naming DCM-AUTH-19, UCM-AUTH-25, JG-UX-93, JG-AI-19 and JG-AI-20; it covers the points listed with it: forward-only after the first deletion, and a confirmation before deleting for accounts without a password).
+
 ## Completion
