@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 
+from rest_framework.settings import api_settings
 from rest_framework.throttling import (
     AnonRateThrottle,
     ScopedRateThrottle,
@@ -36,6 +37,23 @@ class CoreUserRateThrottle(ClientAddressThrottleMixin, UserRateThrottle):
 
 class CoreScopedRateThrottle(ClientAddressThrottleMixin, ScopedRateThrottle):
     """Scoped throttle keyed by Cloudflare's client address."""
+
+
+DEFAULT_DEVICE_ACTION_RATE = "600/hour"
+
+
+class DeviceActionThrottle(UserRateThrottle):
+    """Limits the device actions of one signed-in person (DCM-PWA-1, F08).
+
+    Rate `device_action`, `600/hour` by default, also when an app's own rates lack
+    the scope. Called by `offline.actions.run_action`, not set on views, so
+    ordinary calls are not limited by it.
+    """
+
+    scope = "device_action"
+
+    def get_rate(self):
+        return (api_settings.DEFAULT_THROTTLE_RATES or {}).get(self.scope) or DEFAULT_DEVICE_ACTION_RATE
 
 
 class _BodyKeyedScopedRateThrottle(ScopedRateThrottle):

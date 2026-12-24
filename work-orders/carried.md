@@ -194,6 +194,10 @@ Accepted findings of a closing review pass that were deliberately not fixed. One
 | 2026-12-24 | DCM-ACT-2 | `src/django_core_micha/activity/visit_views.py` | a NUL byte in `app_key` or `content_type` answers 500 instead of 400 (`object_id` is refused) | nit |
 | 2026-12-24 | DCM-ACT-2 | `src/django_core_micha/activity/tests/` | not pinned: 400 before 404 on the read endpoints, bad `visit_scopes` entries, an unparseable user id | nit |
 | 2026-12-24 | DCM-ACT-2 | `src/django_core_micha/activity/tests/` | two test files above 400 lines; the interruption test hard-codes the number of due days; one vacuous loop in the area-name test | nit |
+| 2026-12-24 | DCM-PWA-1 | `src/django_core_micha/offline/tests/test_worker_delivery.py` | the `static_root` fixture does not pin `WHITENOISE_USE_FINDERS = False`, so the 404 cases depend on the test settings | nit |
+| 2026-12-24 | DCM-PWA-1 | `src/django_core_micha/offline/tests/test_device_actions.py` | not pinned: two different ids on one target at the same moment (the row lock); the same-id overlap is forced by a wait only, and the claim-race case depends on the shape of the first lookup | nit |
+| 2026-12-24 | DCM-PWA-1 | `src/django_core_micha/offline/tests/` | not pinned: an app's own `device_action` rate takes effect, targets of 1 and 200 characters are accepted, a `ValidationError` from `apply` rolls back | nit |
+| 2026-12-24 | DCM-PWA-1 | `src/django_core_micha/offline/tests/test_device_actions.py` | file above 400 lines | nit |
 
 ## Resolved
 

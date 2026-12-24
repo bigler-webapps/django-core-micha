@@ -39,6 +39,17 @@ core does not hide small numbers (with one expected person, "never opened" names
 (`ActivityBucket`, `activity/ping/`, `activity/query/`) is outgoing and keeps its own retention (`ACTIVITY_RETENTION_DAYS`).
 Details: `docs/design/activity.md`.
 
+## Offline actions (5.7.0, DCM-PWA-1)
+
+`django_core_micha.offline` applies an action that a signed-in person made on a device exactly once. For this it keeps, per action,
+the person, the id the device made, what was changed (an app string such as `pack-tick:12:7`), the time of the action by the server's
+clock and the answer (`DeviceAction`), and per target the time of its last change without a person (`TargetChange`). It keeps no
+content of the action, no address, no device data, and writes nothing about an action to a log. A target names things, never names,
+e-mail addresses or other personal data (`TargetChange` is not tied to an account). Both tables are deleted 30 days
+after creation (change) by `cleanup_device_actions`, which an app adds to `SCHEDULED_COMMANDS`; running it twice changes nothing.
+Deleting an account deletes its `DeviceAction` rows. The delivery of `/sw.js` needs no sign-in, sets no cookie and stores nothing.
+Details: `docs/design/offline.md`.
+
 ## Client duties and known limits (review round, 2026-11-06)
 
 - `POST choices/` requires `config_version` (from the last `GET`/manifest) in addition to `notice_version`; a mismatch answers 409

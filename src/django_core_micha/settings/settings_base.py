@@ -108,6 +108,7 @@ CORE_APPS = [
     "django_core_micha.messaging",
     "django_core_micha.onboarding",
     "django_core_micha.activity",
+    "django_core_micha.offline",
 ]
 
 INSTALLED_APPS = CORE_APPS.copy()
@@ -372,6 +373,9 @@ REST_FRAMEWORK = {
         # opened (activity/visits/). A repeated call is harmless; this only
         # bounds a broken or hostile client.
         "activity_visit": "600/hour",
+        # DCM-PWA-1: device actions per signed-in person (offline.actions.run_action).
+        # Ordinary calls without X-Action-Id are not counted.
+        "device_action": "600/hour",
     },
 }
 
@@ -517,7 +521,14 @@ AUTH_PASSWORD_VALIDATORS = [
 ]
 
 CORS_ALLOW_CREDENTIALS = True
-CORS_ALLOW_HEADERS = list(default_headers) + ["X-Admin-Token", "X-CSRFToken"]
+CORS_ALLOW_HEADERS = list(default_headers) + [
+    "X-Admin-Token",
+    "X-CSRFToken",
+    # DCM-PWA-1: headers of a device action (offline.actions.run_action).
+    "X-Action-Id",
+    "X-Action-Time",
+    "X-Device-Time",
+]
 
 LANGUAGE_CODE = "en-us"
 TIME_ZONE = "Europe/Zurich"
