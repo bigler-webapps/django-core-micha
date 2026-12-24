@@ -96,7 +96,7 @@ Gate #1 approved by the operator 2026-12-24 (answer "Ja, freigeben" in the Exper
 ## Completion
 
 
-Delivered as 5.8.0 (additive). Contract for the frontend: `docs/design/messaging-platform.md`.
+Delivered as 5.8.0 (additive), published: publish run 51610227284 on 7a9d9f9 succeeded and 5.8.0 is on PyPI (2026-12-24). Contract for the frontend: `docs/design/messaging-platform.md`.
 
 Reviews beside the ledger. Round 1 ran the four lenses; the Google lenses cut the diff off near its end (test files). Two
 native Claude reviewer passes, not counted in the ledger, closed that: a security pass over F03 to F07 (two defects, both
