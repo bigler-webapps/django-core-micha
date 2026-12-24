@@ -25,7 +25,6 @@ WO-Format: 2
 ## Tier · precondition / gate
 - Tier: 3 (decides who gets an account and how somebody is signed in). Security review.
 - Effort: 6/10.
-- Set aside on 2026-12-22 together with UCM-AUTH-20, which holds its screens; it starts only on the operator's word.
 - Precondition: DCM-AUTH-17 landed.
 - Follow-up: UCM-AUTH-20 uses the codes, the confirmation and the flag about the password.
 
@@ -85,6 +84,8 @@ Row DCM-AUTH-18. The push to `main` publishes the next minor version (normal flo
 
 ## Gate record
 
-Set aside with UCM-AUTH-20, which holds its screens; operator 2026-12-22 (message in the Expertenchat: "Wir lassen für den Moment AUTH-20 weg"). Not approved.
+Set aside with UCM-AUTH-20, which holds its screens; operator 2026-12-22 (message in the Expertenchat: "Wir lassen für den Moment AUTH-20 weg").
+
+Gate #1 approved by the operator 2026-12-24 (message in the Expertenchat: "Ja, freigeben", for DCM-AUTH-18 and UCM-AUTH-20 together).
 
 ## Completion
