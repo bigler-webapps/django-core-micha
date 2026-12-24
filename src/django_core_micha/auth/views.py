@@ -32,6 +32,7 @@ from django_core_micha.invitations.emails import (
     send_invite_or_reset_email,
     send_pending_registration_email,
 )
+from django_core_micha.auth.account_password import has_password
 from django_core_micha.auth.roles import RolePolicy
 from django_core_micha.auth import services  # <--- Central Logic Import
 from django_core_micha.auth.methods import get_auth_methods
@@ -371,19 +372,28 @@ class BaseUserViewSet(InviteActionsMixin, viewsets.ModelViewSet):
                 }
             )
 
+    @staticmethod
+    def _own_data(serializer, user):
+        """Data of the signed-in person's own account.
+
+        ``has_password`` is only here, never in the data of other people and
+        never in what an app's serializer gives for a list or a detail.
+        """
+        return {**serializer.data, "has_password": has_password(user)}
+
     @action(detail=False, methods=["get", "patch"], url_path="current")
     def current(self, request):
         user = request.user
         if request.method == "GET":
             serializer = self.get_serializer(user)
-            return Response(serializer.data)
+            return Response(self._own_data(serializer, user))
 
         self._enforce_safe_profile_fields(request)
 
         serializer = self.get_serializer(user, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         serializer.save()
-        return Response(serializer.data)
+        return Response(self._own_data(serializer, user))
 
     def update(self, request, *args, **kwargs):
         # S-DCM-AUTH-2: get_queryset() already scopes a non-admin to their own
