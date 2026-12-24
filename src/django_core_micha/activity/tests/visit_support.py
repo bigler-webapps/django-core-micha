@@ -28,7 +28,6 @@ from django_core_micha.activity.models import (
 )
 from django_core_micha.activity.policy import register_activity_policy, unregister_activity_policy
 from django_core_micha.activity.visit_recording import record_visit
-from tests.testapp.models import Widget
 
 APP_KEY = "visit-app"
 WIDGET = "testapp.widget"
@@ -176,6 +175,9 @@ def policy(register):
 
 @pytest.fixture
 def widget(db):
+    # Imported here: a shipped module must import without the repository's `tests`.
+    from tests.testapp.models import Widget
+
     return Widget.objects.create(name="Scope A")
 
 
