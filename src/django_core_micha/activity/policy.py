@@ -22,6 +22,7 @@ app_key. Both the query and the ping path treat that as a denial (surfaced as
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Protocol, TypeAlias
 
 from django.contrib.auth import get_user_model
@@ -33,6 +34,42 @@ class ActivityPolicy(Protocol):
     def can_read_activity(self, *, actor: User, app_key: str, content_type, object_id: str) -> bool: ...
 
     def can_record_activity(self, *, actor: User, app_key: str, content_type, object_id: str) -> bool: ...
+
+
+class VisitPolicy(Protocol):
+    """The optional methods for counting people per area (DCM-ACT-2).
+
+    Every method is optional. A policy without one keeps working for `ping/` and
+    `query/`; the feature that needs the missing method is refused (404 for the
+    browser, `ActivityPermissionDenied` for server code). The methods that are
+    needed per feature are listed in `docs/design/activity.md`. Not one of them
+    may return or log a person to a reader.
+    """
+
+    # Recording
+    def visit_areas(self, *, app_key: str) -> Mapping[str, str]: ...
+
+    def can_record_visit(self, *, actor: User, app_key: str, content_type, object_id: str) -> bool: ...
+
+    def visit_scopes(
+        self, *, actor: User, app_key: str, content_type, object_id: str, area: str
+    ) -> Iterable[tuple[object, str]]: ...
+
+    def is_impersonating(self, *, request) -> bool: ...
+
+    # Reading
+    def can_read_visits(self, *, actor: User, app_key: str, content_type, object_id: str) -> bool: ...
+
+    def readable_visit_objects(self, *, actor: User, app_key: str, content_type) -> Iterable[str]: ...
+
+    def expected_people(
+        self, *, app_key: str, content_type, object_ids: Sequence[str]
+    ) -> Mapping[str, Iterable[object]]: ...
+
+    # Forgetting
+    def visit_retention_days(self, *, app_key: str) -> int: ...
+
+    def ended_objects(self, *, app_key: str, content_type, object_ids: Sequence[str]) -> Iterable[str]: ...
 
 
 _POLICIES: dict[str, ActivityPolicy] = {}
@@ -56,6 +93,11 @@ def register_activity_policy(app_key: str, policy: ActivityPolicy) -> None:
 def unregister_activity_policy(app_key: str) -> None:
     """Test-only cleanup helper."""
     _POLICIES.pop(app_key, None)
+
+
+def find_activity_policy(app_key: str) -> ActivityPolicy | None:
+    """Like `get_activity_policy`, but None for an unregistered app key."""
+    return _POLICIES.get(app_key)
 
 
 def get_activity_policy(app_key: str) -> ActivityPolicy:

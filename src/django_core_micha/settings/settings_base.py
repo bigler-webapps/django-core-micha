@@ -368,6 +368,10 @@ REST_FRAMEWORK = {
         # (typo on signup re-validate retry) consumes the bucket
         # combined. 10/hour leaves enough headroom for that.
         "access_code_probe": "10/hour",
+        # DCM-ACT-2: calls per signed-in person that record that an area was
+        # opened (activity/visits/). A repeated call is harmless; this only
+        # bounds a broken or hostile client.
+        "activity_visit": "600/hour",
     },
 }
 

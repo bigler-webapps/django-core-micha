@@ -27,6 +27,18 @@ Consumers must check `has_grant(request, purpose_id)` before optional server wor
 initializing optional browser services. The shared app does not automatically adopt consumers, implement a site-specific notice
 UI, or verify deployment edge/runtime behavior. Each host needs route-level evidence before claiming complete coverage.
 
+## Activity counting (5.6.0, DCM-ACT-2)
+
+`django_core_micha.activity` records, for a signed-in person the app's policy allows, that an area of a scope was opened on a day
+(person, day, scope, area; once per day). It stores no time of day, duration, address, title, path or device, and it never answers
+who: readers get numbers only, and no answer, error or log line contains a person or an id of one. Rows with a person
+(`ActivityVisit`) are deleted after three months at the latest (the app can choose less); before that their sums per day and per month
+are stored without a person. `ActivityOpening` (has this person opened this object) is kept until the app says the object has ended;
+then two fixed numbers are stored and the rows are deleted. Deleting an account deletes its rows; sums and fixed numbers stay. The
+core does not hide small numbers (with one expected person, "never opened" names that person). The former hourly presence
+(`ActivityBucket`, `activity/ping/`, `activity/query/`) is outgoing and keeps its own retention (`ACTIVITY_RETENTION_DAYS`).
+Details: `docs/design/activity.md`.
+
 ## Client duties and known limits (review round, 2026-11-06)
 
 - `POST choices/` requires `config_version` (from the last `GET`/manifest) in addition to `notice_version`; a mismatch answers 409

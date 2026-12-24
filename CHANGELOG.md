@@ -1,5 +1,14 @@
 # Changelog
 
+## 5.6.0 - 2026-12-24
+
+- DCM-ACT-2 (the activity counts people per area and forgets who they were). One additive migration: `activity.0002` (four new tables). Opt-in: a policy without the new methods keeps working for `ping/` and `query/` and is refused by everything new. Older code runs on the new schema; the new tables are then not used. Contract in `docs/design/activity.md`.
+- New: an app reports that a signed-in person opened an area (`POST activity/visits/`): person, day, scope and area, once per day, no time of day, duration or address. The app declares its areas and the scopes a visit counts for in its policy (`visit_areas`, `can_record_visit`, `visit_scopes`, `is_impersonating`); anything else is refused and not stored. Calls per person are limited (rate `activity_visit`, `600/hour`).
+- New: numbers only, never who. `GET activity/visits/numbers/` (people in the last 7 or 30 days per day, the span before, twelve months with their average, the first day counted), `areas/` (people per area, the most used first), `compare/` (opened and never-opened people for many objects with a fixed number of queries) and `object/` (one object and its areas). Reading needs a right of its own (`can_read_visits`, `readable_visit_objects`, `expected_people`), off unless the policy declares it; a refusal answers 404. Days and months follow `TIME_ZONE`. The core does not hide small numbers.
+- New: command `forget_activity_visits` (add it to `SCHEDULED_COMMANDS`). Rows with a person are deleted after three months at the latest (`visit_retention_days` can choose less) once their sums per day and per month are stored; the opening of an object is kept until the policy says it has ended (`ended_objects`), then its two numbers are fixed. Safe to run twice and after missed nights. A deleted account takes its rows along; sums and fixed numbers stay.
+- New: `django_core_micha.activity.takeover` (`take_over_openings`, `take_over_final_numbers`) hands over what an app knew before; it does not start the counting over time earlier.
+- Outgoing: the former activity is kept in this version and goes with the next major version: table `ActivityBucket`, `POST activity/ping/` and `GET activity/query/` with their answers, the policy methods `can_record_activity` and `can_read_activity`, the command `cleanup_activity_buckets` and the settings `ACTIVITY_RETENTION_DAYS` and `ACTIVITY_HEARTBEAT_MAX_CREDIT_SECONDS`. New code uses `activity/visits/`.
+
 ## 5.5.1 - 2026-12-24
 
 - DCM-BILL-45 (the apps fetch their AI configuration once a minute). No migration, no new setting, no step in the app.

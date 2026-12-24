@@ -185,6 +185,15 @@ Accepted findings of a closing review pass that were deliberately not fixed. One
 | 2026-12-23 | DCM-BILL-43 | `src/django_core_micha/billing/team_service.py` (`give_seat`) | the given-seat mail goes to the account's address whether or not it is verified, unlike the invitation mail | nit |
 | 2026-12-23 | DCM-BILL-43 | `src/django_core_micha/extraction/service.py`, `billing/tests/` | no test takes an unusable `owners` answer through extraction (503) or through the translation of `AIUsageDenied` into a chat turn's `error_code` | nit |
 | 2026-12-23 | DCM-BILL-43 | `src/django_core_micha/billing/tests/test_project_owner_pays.py`, `test_give_seat.py` | a mixed-case address the app names and two open invitations differing only in letter case are untested | nit |
+| 2026-12-24 | DCM-ACT-2 | `src/django_core_micha/activity/visit_forgetting.py` (`_fix_object`) | exists-then-create: a concurrent run or taking over raises and the step is made up the next night | nit |
+| 2026-12-24 | DCM-ACT-2 | `src/django_core_micha/activity/takeover.py` (`take_over_openings`) | a malformed user id raises `ValueError` instead of being skipped | nit |
+| 2026-12-24 | DCM-ACT-2 | `src/django_core_micha/activity/visit_forgetting.py` (`_seal_and_forget`) | one transaction and one existence query per held day every night | nit |
+| 2026-12-24 | DCM-ACT-2 | `src/django_core_micha/activity/visit_objects.py` | `compare/` and `object/` load every opening row into Python even where a grouped count would do | nit |
+| 2026-12-24 | DCM-ACT-2 | `src/django_core_micha/activity/visit_access.py`, `takeover.py` | direct Python callers can pass None or a boolean as an id or a number | nit |
+| 2026-12-24 | DCM-ACT-2 | `src/django_core_micha/activity/takeover.py` | `created` can over-report when a row is inserted concurrently | nit |
+| 2026-12-24 | DCM-ACT-2 | `src/django_core_micha/activity/visit_views.py` | a NUL byte in `app_key` or `content_type` answers 500 instead of 400 (`object_id` is refused) | nit |
+| 2026-12-24 | DCM-ACT-2 | `src/django_core_micha/activity/tests/` | not pinned: 400 before 404 on the read endpoints, bad `visit_scopes` entries, an unparseable user id | nit |
+| 2026-12-24 | DCM-ACT-2 | `src/django_core_micha/activity/tests/` | two test files above 400 lines; the interruption test hard-codes the number of due days; one vacuous loop in the area-name test | nit |
 
 ## Resolved
 
