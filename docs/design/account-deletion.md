@@ -61,13 +61,78 @@ class MyDeletionPolicy(AccountDeletionPolicy):
   below). Rows with `CASCADE` or `SET_NULL` go with the account.
 - Switching it on without `ACCOUNT_DELETION_POLICY`, with a class that is not an
   `AccountDeletionPolicy` or does not implement the three required methods, with
-  a value that is not `True` or `False`, in an app that has billing
-  (`django_core_micha.billing` installed: credit, subscriptions and invoices need rules of
-  their own) or without `django_core_micha.auditlog` fails the system checks `dcm_auth.E001`
-  (policy), `dcm_auth.E002` (billing), `dcm_auth.E003` (value) and `dcm_auth.E004` (audit log) at
-  the start.
+  a value that is not `True` or `False`, or without `django_core_micha.auditlog` fails the system
+  checks `dcm_auth.E001` (policy), `dcm_auth.E003` (value) and `dcm_auth.E004` (audit log) at the
+  start. `dcm_auth.E002` (billing as such) no longer exists: an app with billing can switch it on.
+  An app with billing and paid AI (`DCM_AI_PAID` not `False`) must also name its subscription page
+  in `ACCOUNT_DELETION_SUBSCRIPTION_PATH` (below); without it, or with a value that is not an
+  address in the app, it fails `dcm_auth.E005`.
 - An app that overrides `current` of the viewset and calls `_own_data(serializer, user)` without
   the request answers `account_deletion_offered: false`; pass `request` as third argument.
+
+## Apps with billing (DCM-AUTH-22)
+
+In an app with `django_core_micha.billing` the person decides, not the app: whoever has no
+subscription that runs on and no unfinished payment may delete the account, in a paid app and in a
+free one. The core adds the matters and the texts of billing to the app's own lists; the app does
+nothing for it except naming its subscription page:
+
+- `ACCOUNT_DELETION_SUBSCRIPTION_PATH` (default `None`): the address in the app (starts with one
+  `/`) of the page where a person manages the subscription. Required in an app with paid AI
+  (`dcm_auth.E005` otherwise); a free app without it sends the person to `/`.
+- Open matters added after the app's own (code, in the person's language de, en, fr, `path` the
+  subscription page):
+  - `active_subscription`: a personal or a team subscription that is not cancelled (`active`), also
+    while a renewal is unpaid. A free app that still holds one refuses the same way.
+  - `unfinished_payment`: a purchase the payment service still holds as `pending`, or a started
+    checkout that can still be paid and has not become a purchase.
+- Not in the way: a cancelled subscription (`cancel_scheduled`) whose paid time still runs, tokens
+  that are left, a trial, a seat in the subscription of somebody else, ended and refunded purchases.
+- Added to `deleted`, only where it applies at the moment of asking: the date until which a
+  cancelled subscription would have run and that the rest lapses without money back (date as
+  `dd.mm.yyyy` in de, `dd/mm/yyyy` in fr, `yyyy-mm-dd` otherwise); for a subscription with seats,
+  that the people with a seat lose it at once; how many bought tokens lapse without money back;
+  that the own seat in the subscription of somebody else ends. Added to `kept`, for a person who
+  bought something: invoices and payment records at the payment service.
+- Gone with the account: token account and entries, reservations, purchases, checkouts, trial
+  mark, memberships, the team of a payer (its members' seats end with it; their end of access is
+  kept as for a member who leaves), the invitations to the person's verified addresses (an address
+  that is only typed into the account proves nothing about its owner, so an invitation to it stays;
+  the same rule as the team invitations, `team_service._verified_emails`). Kept: the AI cost
+  records, without the person (`user` cleared) and with a new reference of their own, so none leads
+  back to a call of the person (`reference` and `operation_reference` are replaced, a blank
+  reference stays blank); the surviving payer's cost report does not change.
+- Nobody is charged afterwards: for a person who ever started a purchase in this app, `POST` first
+  asks the payment service for the current state (the purchase list, applied as the scheduled sync
+  does), once per person in 10 seconds. The read happens in the `POST` before the password and the
+  code are verified and so before the account row is locked, never while it is locked (the `GET`
+  shows the stored state). A successful read is remembered for 10 seconds: a corrected password or
+  code inside that time uses it instead of reading again. After a failed read the next request
+  inside 10 seconds is refused as well. A cache that cannot be read or written never counts as
+  "state is fresh". If the service cannot answer, or answers
+  with an error, nothing is deleted: `503 Auth.ACCOUNT_DELETION_CHECK_FAILED`. A person who never
+  started a purchase causes no call. The deleting transaction checks the stored state once more; a
+  purchase state that arrives for an account that was deleted meanwhile is ignored (counted as
+  `ignored`, no error).
+- A resume on a second device during the deletion: before it calls the payment service, `resume`
+  stores `CentralPurchase.resume_requested_at` in a short transaction of its own (account row locked
+  first, then the purchase row; the transaction ends before the call, so no call happens under a
+  lock). An account that is gone answers `purchase_not_found` (404) with no call. The deleting
+  transaction, once it holds the account lock and has read the matters again, refuses with
+  `503 Auth.ACCOUNT_DELETION_CHECK_FAILED` (nothing deleted) while any purchase of the person in
+  this app has such a mark younger than 60 seconds. The mark is never cleared, it ages; `cancel`
+  sets none, and reading the state (`GET`) does not fail because of it. A resume that succeeded is
+  already refused as `active_subscription`.
+- An AI call that is settled after the deletion finds no reservation (`ValueError`
+  `unknown_reservation`); it charges nobody, writes no cost record and does not recreate anything.
+  The core's own callers (assistant `ModelCall` settle, release and abort, dictation, the settlement
+  of an interrupted turn, extraction) end such a call quietly when the account no longer exists: no
+  exception to the caller, an info log at most. A reservation that is missing while the account
+  still exists behaves as before. An app that calls `ai_guard.settle` or `ai_guard.release`
+  directly still gets `unknown_reservation` and decides itself (`ai_guard.account_gone(user_id)`
+  tells the two cases apart).
+- `delete_account(user, *, state_fresh=False)`: the caller that asked the state a moment ago
+  passes `state_fresh=True`; otherwise the function asks itself.
 
 ## How a client reads whether it is offered
 

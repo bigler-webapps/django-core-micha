@@ -404,11 +404,14 @@ INVITE_LINK_TIMEOUT_DAYS = env("INVITE_LINK_TIMEOUT_DAYS", default=30)
 
 # A person deletes the own account (DCM-AUTH-19, docs/design/account-deletion.md).
 # Off by default. Switching it on needs the app's part: the dotted path to its subclass of
-# django_core_micha.auth.account_deletion.AccountDeletionPolicy. Not possible in an app
-# with billing; needs django_core_micha.auditlog. A system check reports a switch without
-# the part or the audit log at the start.
+# django_core_micha.auth.account_deletion.AccountDeletionPolicy. Needs
+# django_core_micha.auditlog. An app with billing names the address of its subscription page in
+# ACCOUNT_DELETION_SUBSCRIPTION_PATH (where a person settles a running subscription or an
+# unfinished payment); an app with paid AI (DCM_AI_PAID) must, a free app without it leads to
+# "/". A system check reports a switch without the part, the audit log or that address at the start.
 ACCOUNT_DELETION_ENABLED = False
 ACCOUNT_DELETION_POLICY = None
+ACCOUNT_DELETION_SUBSCRIPTION_PATH = None
 
 ACCOUNT_ADAPTER = "django_core_micha.auth.adapters.CoreAccountAdapter"
 MFA_ADAPTER = "django_core_micha.auth.adapters.CoreMFAAdapter"

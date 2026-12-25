@@ -132,7 +132,7 @@ A checkout the user left unpaid is repeated with the same reference when product
 
 `POST trial/` errors: 403 `purchase_not_allowed`; 404 `no_trial`; 409 `trial_already_used`.
 
-`cancel/` and `resume/` errors: 403 `purchase_not_allowed` (`resume/` in a free app, whatever the id, see "Paid and free apps"); 404 `purchase_not_found` (also for another user's purchase); 400, 404, 409 or 422 with the BCO code; 502 `payments_unavailable`.
+`resume/` first stores `resume_requested_at` on the purchase (account row locked, then the purchase row, in a transaction that ends before the service call); an own account deletion refuses for 60 seconds after it (see `account-deletion.md`). `cancel/` and `resume/` errors: 403 `purchase_not_allowed` (`resume/` in a free app, whatever the id, see "Paid and free apps"); 404 `purchase_not_found` (also for another user's purchase); 400, 404, 409 or 422 with the BCO code; 502 `payments_unavailable`.
 
 ### Teams
 
@@ -168,6 +168,10 @@ One person pays a `team_monthly` purchase (the payer), invites members by e-mail
 A project is identified by an opaque reference of the app (not empty, up to 200 characters, no leading or trailing blanks, no `NUL` and no comma, because `team/sources/` separates references by commas; binding, unbinding and asking refuse anything else with `invalid_project`). The app attests the reference of the project it is working in; never take it unchecked from a client.
 
 An app whose projects belong to one person each sets `DCM_BILLING_PROJECTS` instead of binding projects, see "Projects that count by their owner".
+
+### Deleting the own account (5.13.0)
+
+An app with billing can switch on `ACCOUNT_DELETION_ENABLED` (`docs/design/account-deletion.md`). Billing adds the matters `active_subscription` (a personal or team subscription in state `active`, also with an unpaid renewal) and `unfinished_payment` (a `pending` purchase, or a started checkout that can still be paid, `billing.purchase_checkout.payable_checkouts`); a `cancel_scheduled` subscription, left tokens, a trial and a seat do not stop it. The deletion removes the person's token account, reservations, purchases, checkouts, trial mark, memberships, the team the person pays (members' end of access is kept in `TeamAccessEnd`) and invitations to the person's addresses. `AICostRecord` rows stay with `user` cleared and a new `reference` and `operation_reference`. The state is asked fresh through `sync_purchases` before deleting, only for a person with a purchase or checkout row, once per person in 10 seconds, never while the account row is locked; an unanswered request deletes nothing. `purchase_sync.apply_purchase` raises `AccountGone` for an account deleted meanwhile; the sync counts it as `ignored`, a cancel or resume answers `purchase_not_found` (404). The rules live in `billing.account_deletion`.
 
 ### Which tokens pay
 

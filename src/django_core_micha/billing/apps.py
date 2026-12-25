@@ -6,6 +6,14 @@ class BillingConfig(AppConfig):
     label = "dcm_billing"
     def ready(self):
         from . import audit_config
+        from django.conf import settings
+        from django.db.models.signals import pre_delete
+        from .account_deletion import scrub_cost_references
+
+        user_model = self.apps.get_model(settings.AUTH_USER_MODEL)
+        for model in self.apps.get_models():
+            if model._meta.concrete_model is user_model._meta.concrete_model:
+                pre_delete.connect(scrub_cost_references, sender=model, dispatch_uid="dcm_billing_scrub_costs")
         from django_core_micha.ai_policy.checks import paid_declaration_check
         register(paid_declaration_check)  # also without ai_policy; the registry keeps one function once
         @register()

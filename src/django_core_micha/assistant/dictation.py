@@ -37,17 +37,28 @@ def usable_chat(user, chat_id):
     return chat
 
 
-def _release(reference, reason):
+def _gone(user):
+    """Whether the account was deleted while the call ran: nothing is left to charge or free."""
+    gone = ai_guard.account_gone(getattr(user, "pk", None))
+    if gone:
+        log.info("Dictation ended after its account was deleted; nothing is charged")
+    return gone
+
+
+def _release(user, reference, reason):
     try:
         ai_guard.release(reference, reason=reason)
     except Exception as exc:
-        log.error("Dictation hold could not be released (%s)", type(exc).__name__)
+        if not _gone(user):
+            log.error("Dictation hold could not be released (%s)", type(exc).__name__)
 
 
-def _settle(reference, seconds, *, estimated):
+def _settle(user, reference, seconds, *, estimated):
     try:
         ai_guard.settle(reference, audio_seconds=seconds, usage_estimated=estimated)
     except Exception as exc:
+        if _gone(user):
+            return
         log.error("Dictation could not be settled (%s)", type(exc).__name__)
         raise DictationError("accounting_unavailable") from None
 
@@ -75,23 +86,23 @@ def transcribe_for_chat(user, chat, switch, recording):
     try:
         usable_chat(user, chat.pk)  # the last look before the call: access may have been withdrawn meanwhile
     except (Http404, DictationError):
-        _release(reference, "access_lost")
+        _release(user, reference, "access_lost")
         raise
     except BaseException:
-        _release(reference, "access_check_failed")
+        _release(user, reference, "access_check_failed")
         raise
     try:
         text = dictation_provider.transcribe(recording, api_key=api_key(switch), model=switch.model)
     except dictation_provider.NotReached as exc:
-        _release(reference, exc.reason)
+        _release(user, reference, exc.reason)
         raise DictationError(exc.code) from None
     except dictation_provider.Reached as exc:
-        _settle(reference, recording.seconds, estimated=True)
+        _settle(user, reference, recording.seconds, estimated=True)
         raise DictationError(exc.code) from None
     except Exception:  # only the preparation before any connection can fail otherwise: nothing was sent
-        _release(reference, "call_not_made")
+        _release(user, reference, "call_not_made")
         raise
-    _settle(reference, recording.seconds, estimated=False)
+    _settle(user, reference, recording.seconds, estimated=False)
     if not text:
         raise DictationError("no_speech")
     return text

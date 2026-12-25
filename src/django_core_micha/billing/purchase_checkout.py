@@ -124,6 +124,18 @@ def _other_checkouts(user, app, kind, keep, lapsed_too):
             and not paid.filter(product_id=attempt.plan_key, created_at__gte=attempt.created_at).exists()]
 
 
+def payable_checkouts(user_id, app):
+    """The user's started checkouts, of any product, that can still be paid and have not become a purchase.
+
+    Read from the stored state only; a checkout that was paid turns up as a purchase after the next sync.
+    """
+    attempts = CheckoutAttempt.objects.filter(user_id=user_id, app=app, status="open", stripe_price_id="")
+    return [attempt for attempt in attempts
+            if attempt_status(attempt) == "open"
+            and not CentralPurchase.objects.filter(user_id=user_id, app=app, product_id=attempt.plan_key,
+                                                   created_at__gte=attempt.created_at).exists()]
+
+
 def _turns_out_paid(client, attempt):
     """End one checkout centrally; True when it was paid. Raises while its end is not confirmed."""
     try:

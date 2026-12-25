@@ -71,13 +71,15 @@ class AccountDeletionActionsMixin:
                 })
             if available_from is not None:
                 raise deletion.NewAddressError(available_from)
+            # Before the matters are read: a stored state that is old must not decide either way.
+            deletion.refresh_billing_state(user)
             matters = deletion.open_matters(policy, user, language)
             if matters:
                 raise deletion.OpenMattersError(matters)
             data = request.data if hasattr(request.data, "get") else {}
             confirmation.verify(request, user, data.get("password"))
             mail_code.check(request, user, data.get("code"))
-            deletion.delete_account(user)
+            deletion.delete_account(user, state_fresh=True)
         except deletion.OpenMattersError as exc:
             return _refused(
                 exc.code, exc.status, open_matters=[matter.as_dict() for matter in exc.matters]

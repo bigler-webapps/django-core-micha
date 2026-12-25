@@ -223,6 +223,7 @@ Accepted findings of a closing review pass that were deliberately not fixed. One
 | 2026-12-25 | DCM-CHAT-50 | `src/django_core_micha/assistant/dictation_provider.py` (`_Exchange`) | a thread stuck while connecting (name resolution is not bounded) keeps the recording and the key until the system gives up; the number of such threads is not capped | nit |
 | 2026-12-25 | DCM-CHAT-50 | `src/django_core_micha/assistant/tests/test_dictation_call.py` | no test breaks off a real TLS socket at the wall-clock limit (probed once on Windows against a local server: stalled upload, trickled headers and trickled body all ended at the limit with no thread left) | nit |
 | 2026-12-25 | DCM-CHAT-50 | `src/django_core_micha/assistant/dictation_views.py` (`_recording`) | the uploaded files are closed without guarding `close()`, so a failing close would replace the refusal | nit |
+| 2026-12-26 | DCM-AUTH-22 | `src/django_core_micha/billing/tests/test_account_deletion.py` | over 600 lines, mixing billing, route and AI caller tests; the test list and the acceptance protocol of the order name the one file, so it was not split | nit |
 
 ## Resolved
 

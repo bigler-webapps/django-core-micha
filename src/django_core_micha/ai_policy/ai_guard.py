@@ -284,6 +284,22 @@ def release(reference, *, reason):
         return _free(row, reason)
 
 
+def account_gone(user_id):
+    """Whether no account with this id exists any more (it was deleted, and its reservations went with it).
+
+    For the core's own callers that settle or release a running call: a call whose account is gone ends quietly.
+    ``settle`` and ``release`` themselves still raise ``unknown_reservation``. ``None`` (a call without a user) is
+    never gone. Never raises: a check that fails answers ``False``.
+    """
+    if user_id is None:
+        return False
+    try:
+        return not get_user_model()._default_manager.filter(pk=user_id).exists()
+    except Exception as exc:
+        log.warning("The account check after an AI call failed (%s)", type(exc).__name__)
+        return False
+
+
 def _locked(reference):
     return AIGuardReservation.objects.select_for_update(of=("self",)).select_related("user").filter(
         reference=reference).first()

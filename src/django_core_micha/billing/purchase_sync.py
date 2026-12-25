@@ -178,10 +178,19 @@ def _missing_price_fields(row, data):
     return [field for field in _PRICE_FIELDS if getattr(row, field) is None and data[field] is not None]
 
 
+class AccountGone(Exception):
+    """The account of a purchase state was deleted meanwhile; its state is ignored."""
+
+
 def apply_purchase(user, app, data):
-    """Store one parsed purchase state of ``user`` and apply its effects; returns the row."""
+    """Store one parsed purchase state of ``user`` and apply its effects; returns the row.
+
+    Raises ``AccountGone`` when the account was deleted since it was looked up: nothing is stored.
+    """
     with transaction.atomic():
-        user = get_user_model().objects.select_for_update().get(pk=user.pk)
+        user = get_user_model().objects.select_for_update().filter(pk=user.pk).first()
+        if user is None:
+            raise AccountGone("account_deleted")
         row = CentralPurchase.objects.select_for_update().filter(app=app, purchase_id=data["purchase_id"]).first()
         if row is None:
             row = CentralPurchase(user=user, app=app, purchase_id=data["purchase_id"])
@@ -298,6 +307,8 @@ def _apply_all(items, app, counts, not_applied):
             continue
         try:
             apply_purchase(user, app, data)
+        except AccountGone:
+            counts["ignored"] += 1
         except Exception as exc:
             log.error("Purchase state could not be applied (%s)", type(exc).__name__)
             counts["failed"] += 1

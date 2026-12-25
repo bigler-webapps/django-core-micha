@@ -151,6 +151,15 @@ class ModelCall:
         if self.fallback_counter is not None:
             self.fallback_counter.pool_fallback = True
 
+    async def _account_gone(self):
+        """Whether the account was deleted while the call ran: then nothing is left to charge or free."""
+        from django_core_micha.ai_policy import ai_guard
+        gone = await _off_loop(ai_guard.account_gone, getattr(self.user, "pk", None))
+        if gone:
+            log.info("AI call ended after its account was deleted; nothing is charged")
+            self.done = True
+        return gone
+
     async def settle(self, usage=None, *, reported=True):
         """Charge the reported usage; without a report the estimate is charged."""
         if self.done:
@@ -160,6 +169,8 @@ class ModelCall:
         try:
             await _off_loop(_settle_now, self, values)
         except Exception as exc:
+            if await self._account_gone():
+                return
             log.error("AI call could not be settled (%s)", type(exc).__name__)
             raise DriverError("accounting_unavailable") from exc
         self._settled()
@@ -168,7 +179,12 @@ class ModelCall:
         if self.done:
             return
         from django_core_micha.ai_policy import ai_guard
-        await _off_loop(ai_guard.release, self.reference, reason=reason)
+        try:
+            await _off_loop(ai_guard.release, self.reference, reason=reason)
+        except Exception:
+            if await self._account_gone():
+                return
+            raise
         self.done = True
 
     async def abort(self, exc):
@@ -182,6 +198,8 @@ class ModelCall:
             else:
                 await self.release("provider_rejected" if self.sent else "not_sent")
         except Exception as accounting_exc:
+            if await self._account_gone():
+                return
             log.error("AI call could not be closed (%s)", type(accounting_exc).__name__)
 
 

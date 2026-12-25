@@ -167,7 +167,7 @@ def test_the_start_check_reports_a_switch_without_the_apps_part_and_billing(sett
     assert account_deletion.configuration_check in registry.registered_checks  # run at the start
     settings.ACCOUNT_DELETION_POLICY = POLICY_PATH
     monkeypatch.setattr(account_deletion.apps, "is_installed", no_billing)
-    assert ids() == ["dcm_auth.E002"]  # the test project has billing installed
+    assert ids() == []  # the test project has billing installed and is a free app: billing no longer refuses
     monkeypatch.setattr(
         account_deletion.apps, "is_installed",
         lambda name: False if name.endswith((".billing", ".auditlog")) else no_billing(name),

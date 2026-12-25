@@ -65,6 +65,9 @@ def _settle_abandoned_requests(turn_ids):
                 usage = estimated_usage(row.model, input_tokens=0, max_output_tokens=DEFAULT_MAX_OUTPUT_TOKENS)
                 ai_guard.settle(row.reference, usage_estimated=True, **usage)
             except Exception as exc:
+                if ai_guard.account_gone(row.user_id):  # the account was deleted meanwhile: nothing to charge
+                    log.info("Abandoned AI call ended after its account was deleted; nothing is charged")
+                    continue
                 log.error("Abandoned AI call could not be settled (%s)", type(exc).__name__)
 
 def _beat(turn_id):

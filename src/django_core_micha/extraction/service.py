@@ -26,7 +26,19 @@ def _definitively_unbilled(exc: DocumentExtractionError) -> bool:
     return 400 <= status < 500 and status not in {408, 409, 429}
 
 
-def _settle(guard, reference: str, response: Any, *, input_estimate: int, output_estimate: int) -> None:
+def _account_gone(guard, user_id: int | None) -> bool:
+    """Whether the account was deleted while the call ran: nothing is left to charge or free."""
+    try:
+        gone = guard.account_gone(user_id)
+    except Exception:
+        return False
+    if gone:
+        log.info("Extraction ended after its account was deleted; nothing is charged")
+    return gone
+
+
+def _settle(guard, reference: str, response: Any, *, input_estimate: int, output_estimate: int,
+            user_id: int | None = None) -> None:
     """Charge a call that reached the provider: known usage when reported, otherwise the reserved bounds."""
     usage = usage_from_response(response) if response is not None else None
     try:
@@ -37,14 +49,16 @@ def _settle(guard, reference: str, response: Any, *, input_estimate: int, output
             guard.settle(reference, input_tokens=input_estimate, output_tokens=output_estimate,
                          usage_estimated=True)
     except Exception as exc:  # the provider answer is never lost to a billing failure
-        log.error("Extraction settlement failed (%s)", type(exc).__name__)
+        if not _account_gone(guard, user_id):
+            log.error("Extraction settlement failed (%s)", type(exc).__name__)
 
 
-def _release(guard, reference: str) -> None:
+def _release(guard, reference: str, user_id: int | None = None) -> None:
     try:
         guard.release(reference, reason="provider_not_reached")
     except Exception as exc:
-        log.error("Extraction release failed (%s)", type(exc).__name__)
+        if not _account_gone(guard, user_id):
+            log.error("Extraction release failed (%s)", type(exc).__name__)
 
 
 def extract_document(
@@ -109,15 +123,19 @@ def extract_document(
         )
     except DocumentExtractionError as exc:
         if exc.response is not None:
-            _settle(ai_guard, reference, exc.response, input_estimate=input_estimate, output_estimate=output_estimate)
+            _settle(ai_guard, reference, exc.response, input_estimate=input_estimate,
+                    output_estimate=output_estimate, user_id=user_id)
         elif _definitively_unbilled(exc):
-            _release(ai_guard, reference)
+            _release(ai_guard, reference, user_id)
         else:
-            _settle(ai_guard, reference, None, input_estimate=input_estimate, output_estimate=output_estimate)
+            _settle(ai_guard, reference, None, input_estimate=input_estimate,
+                    output_estimate=output_estimate, user_id=user_id)
         raise
     except Exception:
         # An adapter failure without a usage object may have happened after the provider billed the call.
-        _settle(ai_guard, reference, None, input_estimate=input_estimate, output_estimate=output_estimate)
+        _settle(ai_guard, reference, None, input_estimate=input_estimate,
+                output_estimate=output_estimate, user_id=user_id)
         raise
-    _settle(ai_guard, reference, result, input_estimate=input_estimate, output_estimate=output_estimate)
+    _settle(ai_guard, reference, result, input_estimate=input_estimate,
+            output_estimate=output_estimate, user_id=user_id)
     return replace(result, pool_fallback=True) if reservation.pool_fallback else result

@@ -34,7 +34,9 @@ SUPPORT_SESSION_KEY = "dcm_support_session"
 
 SETTING_ENABLED = "ACCOUNT_DELETION_ENABLED"
 SETTING_POLICY = "ACCOUNT_DELETION_POLICY"
+SETTING_SUBSCRIPTION_PATH = "ACCOUNT_DELETION_SUBSCRIPTION_PATH"
 AUDIT_EVENT_TYPE = "users.user.self_deleted"
+START_PAGE = "/"  # where billing's open matters lead in a free app that names no subscription page
 
 
 @dataclass(frozen=True)
@@ -156,7 +158,8 @@ def get_policy() -> AccountDeletionPolicy:
 
 
 def configuration_check(app_configs, **kwargs):
-    """System check: switching it on needs the app's part, the audit log and no billing."""
+    """System check: switching it on needs the app's part and the audit log; an app with paid AI and billing
+    also needs the address of its subscription page."""
     value = getattr(settings, SETTING_ENABLED, False)
     if not isinstance(value, bool):
         return [Error(f"{SETTING_ENABLED} must be True or False.", id="dcm_auth.E003")]
@@ -169,12 +172,22 @@ def configuration_check(app_configs, **kwargs):
             "was added to an account, and the deletion is recorded there.",
             id="dcm_auth.E004",
         ))
-    if apps.is_installed("django_core_micha.billing"):
-        errors.append(Error(
-            f"{SETTING_ENABLED} cannot be switched on in an app with billing: credit, "
-            "subscriptions and invoices need rules of their own.",
-            id="dcm_auth.E002",
-        ))
+    if _billing_installed():
+        from django_core_micha.ai_policy.paid_declaration import ai_paid
+
+        path = getattr(settings, SETTING_SUBSCRIPTION_PATH, None)
+        if path is None:
+            if ai_paid():
+                errors.append(Error(
+                    f"{SETTING_ENABLED} in an app with paid AI needs {SETTING_SUBSCRIPTION_PATH}: the address "
+                    "of the page of the subscription, where a person settles what stops the deletion.",
+                    id="dcm_auth.E005",
+                ))
+        elif not _is_app_path(path):
+            errors.append(Error(
+                f"{SETTING_SUBSCRIPTION_PATH} must be an address in the app, starting with a single \"/\".",
+                id="dcm_auth.E005",
+            ))
     try:
         policy_class = _policy_class()
     except (ImportError, TypeError, AttributeError):
@@ -227,29 +240,60 @@ def offered(request) -> bool:
     return session_refusal(request, policy) is None
 
 
+def _is_app_path(value) -> bool:
+    """An address in the app: starts with a single "/". A browser drops tabs and line breaks from an
+    address: "/\\t/host" leads to another site."""
+    return (
+        isinstance(value, str) and value.startswith("/") and not value.startswith("//") and "\\" not in value
+        and not any(char.isspace() or not char.isprintable() for char in value)
+    )
+
+
 def _clean_matter(value) -> OpenMatter:
     if not isinstance(value, OpenMatter):
         raise TypeError("not an OpenMatter")
     for text in (value.code, value.title, value.summary, value.path, value.action_label):
         if not isinstance(text, str) or not text.strip():
             raise ValueError("empty text")
-    # A browser drops tabs and line breaks from an address: "/\t/host" leads to another site.
-    if (
-        not value.path.startswith("/") or value.path.startswith("//") or "\\" in value.path
-        or any(char.isspace() or not char.isprintable() for char in value.path)
-    ):
+    if not _is_app_path(value.path):
         raise ValueError("not an address in the app")
     return value
 
 
+def _billing_installed() -> bool:
+    return apps.is_installed("django_core_micha.billing")
+
+
 def open_matters(policy: AccountDeletionPolicy, user, language: str) -> list[OpenMatter]:
-    """The app's open matters. The answer of an app that fails or answers wrongly is a
-    failed check (nothing is deleted), never "nothing open"."""
+    """The app's open matters, then those of billing (a subscription that is not cancelled, a payment
+    that is not finished), from the stored state only: no call to the payment service. The answer of an
+    app that fails or answers wrongly is a failed check (nothing is deleted), never "nothing open"."""
     try:
-        return [_clean_matter(matter) for matter in policy.open_matters(user=user, language=language)]
+        matters = [_clean_matter(matter) for matter in policy.open_matters(user=user, language=language)]
+        if _billing_installed():
+            from django_core_micha.billing import account_deletion as billing
+
+            path = getattr(settings, SETTING_SUBSCRIPTION_PATH, None) or START_PAGE
+            matters.extend(_clean_matter(matter) for matter in billing.open_matters(user, language, path))
+        return matters
     except Exception as exc:
         logger.error("Account deletion: the app's check failed: %s (%s)", type(exc).__name__, _frames(exc))
         raise CheckFailedError("check failed") from exc
+
+
+def refresh_billing_state(user) -> None:
+    """Ask the payment service for the current state of a person who ever started a purchase in this
+    app. If it cannot answer, nothing is deleted (``CheckFailedError``). Never inside the deleting
+    transaction: no call to the service while the account row is locked."""
+    if not _billing_installed():
+        return
+    from django_core_micha.billing import account_deletion as billing
+
+    try:
+        billing.refresh_state(user)
+    except Exception as exc:
+        logger.error("Account deletion: the payment state could not be read: %s (%s)", type(exc).__name__, _frames(exc))
+        raise CheckFailedError("payment state not current") from exc
 
 
 def describe(policy: AccountDeletionPolicy, user, language: str) -> Description:
@@ -260,6 +304,11 @@ def describe(policy: AccountDeletionPolicy, user, language: str) -> Description:
         for text in (*description.deleted, *description.kept):
             if not isinstance(text, str):
                 raise TypeError("not text")
+        if _billing_installed():
+            from django_core_micha.billing import account_deletion as billing
+
+            deleted, kept = billing.describe(user, language)
+            description = Description(deleted=(*description.deleted, *deleted), kept=(*description.kept, *kept))
         return description
     except Exception as exc:
         logger.error("Account deletion: the app's description failed: %s (%s)", type(exc).__name__, _frames(exc))
@@ -328,12 +377,16 @@ def _file_removal_first():
     return removal_queued_first()
 
 
-def delete_account(user) -> None:
+def delete_account(user, *, state_fresh: bool = False) -> None:
     """Delete the account and everything of the person in the core, or nothing.
 
+    First, outside the transaction, the payment state of a person who ever started a purchase is asked
+    fresh (``refresh_billing_state``; ``state_fresh`` says the caller did so a moment ago).
+
     One transaction: the row is locked (two devices at once: the second finds the account
-    gone), the app's open matters and the block after a new address are asked again, the
-    app does its work, the audit record is written and the account is deleted. What the
+    gone), the open matters (the stored state of billing, no call to the payment service) and the
+    block after a new address are asked again, the app does its work, billing ends the seats of the
+    person's team and removes the invitations to the address, the audit record is written and the account is deleted. What the
     library or an app links to the account with its own rules on deleting (a protected
     link, a failing check) stops the step: everything stays. Afterwards a mail goes to
     the address and the person's other sessions end.
@@ -345,6 +398,8 @@ def delete_account(user) -> None:
     from django_core_micha.emails.email_texts import get_preferred_language
 
     policy = get_policy()
+    if not state_fresh:
+        refresh_billing_state(user)
     language = get_preferred_language(user)
     email = user.email or ""
     user_model = get_user_model()  # ``request.user`` is a lazy wrapper: its type is not the model
@@ -371,7 +426,17 @@ def delete_account(user) -> None:
             available_from = history.address_blocked_until(locked)
             if available_from is not None:
                 raise NewAddressError(available_from)
+            if _billing_installed():
+                from django_core_micha.billing import account_deletion as billing
+
+                # A resume asked of the payment service may have reached it after the state was read.
+                if billing.resume_in_flight(locked):
+                    raise CheckFailedError("resume in flight")
             policy.delete_own_data(user=locked)
+            if _billing_installed():
+                from django_core_micha.billing import account_deletion as billing
+
+                billing.leave_billing(locked)
             # Who and when only: the owner deleted the account. No name, no address.
             AuditEvent.objects.create(actor=None, event_type=AUDIT_EVENT_TYPE, metadata={})
             locked.delete()
