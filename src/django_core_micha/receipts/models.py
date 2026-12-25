@@ -8,5 +8,7 @@ class ReceiptConsent(models.Model):
     granted_at = models.DateTimeField(null=True, blank=True)
     revoked_at = models.DateTimeField(null=True, blank=True)
     source = models.CharField(max_length=40, blank=True)
+    # Providers the consent was given for; null (consents of before 5.12.0) covers none.
+    providers = models.JSONField(null=True, blank=True)
     updated_at = models.DateTimeField(auto_now=True)
 

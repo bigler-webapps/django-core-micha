@@ -91,24 +91,24 @@ def extract(
             text = f"{text}\n\nExtracted PDF text:\n{request.pdf_text}"
         content.append({"type": "text", "text": text})
 
-        try:
-            call = merge_passthrough(
-                {
-                    "model": model,
-                    "system": request.system_prompt,
-                    "messages": [{"role": "user", "content": content}],
-                    "max_tokens": request.max_output_tokens,
-                    "thinking": dict(request.thinking),
-                    "output_config": {
-                        "effort": request.effort,
-                        "format": {
-                            "type": "json_schema",
-                            "schema": request.schema,
-                        },
-                    },
+        base: dict[str, Any] = {
+            "model": model,
+            "system": request.system_prompt,
+            "messages": [{"role": "user", "content": content}],
+            "max_tokens": request.max_output_tokens,
+            "output_config": {
+                "effort": request.effort,
+                "format": {
+                    "type": "json_schema",
+                    "schema": request.schema,
                 },
-                extra,
-            )
+            },
+        }
+        if request.thinking:
+            # An empty value is left out so the model follows its own default.
+            base["thinking"] = dict(request.thinking)
+        try:
+            call = merge_passthrough(base, extra)
         except ValueError as exc:
             raise DocumentExtractionError(REQUEST_FAILED, str(exc), 400) from exc
         try:

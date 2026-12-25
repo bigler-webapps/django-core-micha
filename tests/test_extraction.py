@@ -512,6 +512,28 @@ def test_anthropic_driver_maps_normalized_request_fields_and_explicit_thinking()
     }
 
 
+def test_anthropic_driver_leaves_out_an_empty_thinking_and_keeps_a_given_one():
+    empty = _anthropic_client()
+    anthropic_driver.extract(replace(_request(image=True), thinking={}), api_key="key", model="claude-sonnet-5", client=empty)
+    assert "thinking" not in empty.messages.calls[0]
+    given = _anthropic_client()
+    adaptive = {"type": "adaptive"}
+    anthropic_driver.extract(replace(_request(image=True), thinking=adaptive), api_key="key", model="claude-sonnet-5", client=given)
+    assert given.messages.calls[0]["thinking"] == adaptive
+    with pytest.raises(ValueError, match="thinking"):
+        replace(_request(), thinking=None)
+
+
+def test_openai_request_is_the_same_for_an_empty_and_a_given_thinking():
+    calls = []
+    for thinking in ({}, {"type": "disabled"}):
+        client = _openai_client()
+        openai_driver.extract(replace(_request(image=True), thinking=thinking), api_key="key", model="gpt-4.1-mini", client=client)
+        calls.append(client.responses.calls[0])
+    assert calls[0] == calls[1]
+    assert "thinking" not in calls[0]
+
+
 @pytest.mark.parametrize("prefix", ["", "  ", 42])
 def test_prefix_requires_nonempty_text(prefix):
     with pytest.raises(ValueError, match="cacheable_prefix"):

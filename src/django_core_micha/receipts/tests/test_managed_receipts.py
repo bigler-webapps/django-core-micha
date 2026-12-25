@@ -50,9 +50,19 @@ def test_managed_receipt_dispatch_requires_consent_and_disclosure(managed, monke
     assert reader.read_receipts(account, image_bytes())[0]["merchant"] == "Cafe"
     assert calls == [True]
     with override_settings(DCM_RECEIPTS_DISCLOSED_PROVIDERS=["anthropic"]):
+        with pytest.raises(ReceiptError, match="consent_required"):  # the openai-only consent does not cover anthropic
+            reader.read_receipts(account, image_bytes())
+        assert calls == [True]
+        grant(account)  # now covers anthropic, but no released anthropic model is eligible
         with pytest.raises(ReceiptError, match="provider_unavailable"):
             reader.read_receipts(account, image_bytes())
     assert calls == [True]
+
+
+def test_managed_workload_refuses_an_invalid_disclosed_list(managed):
+    with override_settings(DCM_RECEIPTS_DISCLOSED_PROVIDERS=[]):
+        with pytest.raises(ReceiptError, match="provider_unavailable"):
+            reader._managed_workload(user(), "low")
 
 
 def test_managed_reader_dispatches_default_model_with_account_credential(managed, monkeypatch):
@@ -165,7 +175,8 @@ def test_unset_disclosure_limits_eligible_drivers(managed, monkeypatch, provider
         assert [driver for driver in ("openai_api", "anthropic_api") if eligible(user, {"driver": driver})] == [expected]
         return SimpleNamespace(driver=expected)
     monkeypatch.setattr(reader, "resolve_workload", resolve)
-    assert reader._managed_workload(user(), provider, "high").driver == expected
+    with override_settings(DCM_RECEIPTS_PROVIDER=provider):
+        assert reader._managed_workload(user(), "high").driver == expected
 
 
 @pytest.mark.parametrize("case", ["undeclared", "unknown", "unavailable"])
@@ -181,9 +192,10 @@ def test_disclosure_failures_prevent_dispatch(managed, monkeypatch, case):
             raise ValueError("unavailable")
         monkeypatch.setattr(reader, "resolve_workload", unavailable)
     providers = ["openai", "unknown"] if case == "unknown" else ["openai"]
+    expected = "consent_required" if case == "unknown" else "provider_unavailable"  # an invalid list counts as no consent
     with override_settings(DCM_RECEIPTS_DISCLOSED_PROVIDERS=providers):
         account = user(); grant(account)
-        with pytest.raises(ReceiptError, match="provider_unavailable"):
+        with pytest.raises(ReceiptError, match=expected):
             reader.read_receipts(account, image_bytes())
     extract.assert_not_called()
 
@@ -196,7 +208,7 @@ def test_invalid_disclosure_prevents_dispatch(managed, monkeypatch, providers):
     monkeypatch.setattr(reader, "extract_document", extract)
     account = user(); grant(account)
     with override_settings(DCM_RECEIPTS_DISCLOSED_PROVIDERS=providers):
-        with pytest.raises(ReceiptError, match="provider_unavailable"):
+        with pytest.raises(ReceiptError, match="consent_required"):
             reader.read_receipts(account, image_bytes())
     extract.assert_not_called()
 
@@ -231,14 +243,15 @@ def test_real_resolver_routes_only_to_disclosed_providers(
     extract = Mock(return_value=fake_result(payload()))
     monkeypatch.setattr(reader, "extract_document", extract)
     account = user()
-    grant(account)
 
     with override_settings(DCM_RECEIPTS_PROVIDER=provider):
         if disclosed is None:
             assert not hasattr(reader.settings, "DCM_RECEIPTS_DISCLOSED_PROVIDERS")
+            grant(account)
             reader.read_receipts(account, image_bytes())
         else:
             with override_settings(DCM_RECEIPTS_DISCLOSED_PROVIDERS=disclosed):
+                grant(account)
                 reader.read_receipts(account, image_bytes())
 
     extract.assert_called_once()

@@ -8,7 +8,7 @@ from django_core_micha.ai_policy.resolver import resolve_workload
 from django_core_micha.extraction import ExtractionRequest, extract_document, require_json_payload
 from django_core_micha.extraction.errors import ExtractionDenied
 from .accounts import get_accounts,filter_suggestions
-from .consent import has_consent
+from .consent import PROVIDER_DRIVERS,disclosed_providers,has_consent
 from .errors import ReceiptError
 from .limits import check_and_increment
 from .normalise import normalise_receipts
@@ -18,14 +18,11 @@ from .schema import CORE, build_schema,resolve_extension
 log=logging.getLogger(__name__)
 CLIENT_GUARD_CODES=frozenset({"monthly_cap_reached","insufficient_tokens"})
 
-def _managed_workload(user, provider, effort):
-    drivers = {"openai": "openai_api", "anthropic": "anthropic_api"}
-    providers = getattr(settings, "DCM_RECEIPTS_DISCLOSED_PROVIDERS", [provider])
-    if not isinstance(providers, (list, tuple)) or not providers or any(
-        not isinstance(name, str) or name not in drivers for name in providers
-    ):
+def _managed_workload(user, effort):
+    providers = disclosed_providers()
+    if providers is None:
         raise ReceiptError("provider_unavailable")
-    allowed_drivers = {drivers[name] for name in providers}
+    allowed_drivers = {PROVIDER_DRIVERS[name] for name in providers}
     try:
         # Only released models of a disclosed provider family are eligible.
         workload = resolve_workload(user, effort=effort,
@@ -79,16 +76,17 @@ def read_receipts(user,content:bytes,*,context=None,extension=None):
             provider = getattr(settings, "DCM_RECEIPTS_PROVIDER", "openai")
             effort = getattr(settings, "DCM_RECEIPTS_EFFORT", "low")
             if policy_enabled():
-                workload = _managed_workload(user, provider, effort)
+                workload = _managed_workload(user, effort)
                 model, key = workload.model, workload.credential
                 effort = workload.effort
-                provider = {"openai_api":"openai", "anthropic_api":"anthropic"}.get(workload.driver, "")
+                provider = {driver:name for name, driver in PROVIDER_DRIVERS.items()}.get(workload.driver, "")
                 if not provider:
                     raise ReceiptError("provider_unavailable")
             else:
+                if provider not in (disclosed_providers() or []):raise ReceiptError("provider_unavailable")
                 model = getattr(settings, "DCM_RECEIPTS_MODEL", "gpt-6-luna")
                 key = getattr(settings, "OPENAI_API_KEY" if provider == "openai" else "ANTHROPIC_API_KEY", "")
-            req=ExtractionRequest(system_prompt=system,user_prompt=user_prompt,schema=build_schema(ext,bool(accounts)),max_output_tokens=int(getattr(settings,"DCM_RECEIPTS_MAX_OUTPUT_TOKENS",4000)),effort=effort,thinking={},image_bytes=prepared.image_bytes,image_mime_type=prepared.image_mime_type,pdf_text=prepared.pdf_text,upload_bytes=prepared.upload_bytes,upload_mime_type=prepared.upload_mime_type,upload_filename=prepared.upload_filename)
+            req=ExtractionRequest(system_prompt=system,user_prompt=user_prompt,schema=build_schema(ext,bool(accounts)),max_output_tokens=int(getattr(settings,"DCM_RECEIPTS_MAX_OUTPUT_TOKENS",8000)),effort=effort,thinking={},image_bytes=prepared.image_bytes,image_mime_type=prepared.image_mime_type,pdf_text=prepared.pdf_text,upload_bytes=prepared.upload_bytes,upload_mime_type=prepared.upload_mime_type,upload_filename=prepared.upload_filename)
             result=extract_document(req,provider=provider,api_key=key,model=model,user_id=user.pk,purpose="receipts")
             payload=require_json_payload(result.raw_text,getattr(result,"raw_response",None))
     except ReceiptError:raise
