@@ -75,6 +75,21 @@ them. What 5.8.0 adds, and what it stores about people:
 - **Put away for all** (`set_conversations_archived`) changes only the state `archived_at` of the people of a chat; it sends no
   notification, and its live frame goes only to the live people the app names. Existing messages, chats and receipts are not moved or rewritten by this release.
 
+## A person deletes the own account (5.10.0, DCM-AUTH-19)
+
+Off by default; an app switches it on with its own part (`docs/design/account-deletion.md`). The deletion is immediate and has no
+way back: account, connections to Google and Microsoft, passkeys, second factor, sessions, notifications and everything else of the
+person that the core holds go in one transaction, or nothing does. Confirmed at that moment (password, or a new sign-in with the
+connected account or a passkey not older than five minutes), and in addition, for every deletion, by a one-time code sent to the
+account's address; of the code only a hash is kept, in the server session, for at most ten minutes of validity. A newly added address
+blocks deleting for seven days (read from the existing audit event `users.user.email.added`; no audit event is added for this). What it stores about the deletion: an audit record
+(`users.user.self_deleted`) with the time and nothing else, no name, no address; the model audit writes nothing about the rows that
+go with the account. The person's earlier audit entries stay under the audit retention, without the link to the account. The mail that
+confirms the deletion is sent once to the address and the address is not logged, also when the mail fails. Messages stay without the
+name: a private chat stays with the other person as the chat of a deleted account (read only), messages in groups stay; when both
+accounts of a private chat are deleted the chat is deleted with its attached files. Backups expire as today. An app with billing
+cannot switch it on.
+
 ## Client duties and known limits (review round, 2026-11-06)
 
 - `POST choices/` requires `config_version` (from the last `GET`/manifest) in addition to `notice_version`; a mismatch answers 409

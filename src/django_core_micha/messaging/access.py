@@ -14,6 +14,10 @@ without belonging cannot open more than meant.
 - A direct chat belongs to its two people alone: the app is never asked about
   access without belonging, and nobody else gets anything, whatever
   `can_view_conversation` answers.
+- A direct chat that lost one of its accounts (`Access.closed`) keeps its other person as
+  a member for reading, read state, archive and preferences; nothing can be written in it
+  (messages, replies, files, polls, votes, reactions) and no message can be edited
+  (deleting one's own still works).
 """
 from __future__ import annotations
 
@@ -31,20 +35,36 @@ class MessagingPermissionDenied(PermissionError):
     pass
 
 
+class ConversationClosed(MessagingPermissionDenied):
+    """Writing in the private chat of a deleted account: nobody can any more."""
+
+
+def is_closed(conversation):
+    """A private chat that lost one of its two accounts: read only for the other person."""
+    return conversation.kind == Conversation.Kind.DIRECT and (conversation.user_low_id is None or conversation.user_high_id is None)
+
+
 @dataclass(frozen=True)
 class Access:
     """`level` is member, guest, reader or None (nothing). `participant` is the live
-    participant row of the person, whatever the level; guests and readers have none."""
+    participant row of the person, whatever the level; guests and readers have none.
+    `closed` is the private chat of a deleted account: its remaining person keeps the
+    level (history, read state, archive, preferences) but writes nothing."""
     level: str | None
     participant: ConversationParticipant | None = None
+    closed: bool = False
 
     @property
     def can_read(self):
         return self.level is not None
 
     @property
-    def can_write(self):
+    def can_participate(self):
         return self.level in (MEMBER, GUEST)
+
+    @property
+    def can_write(self):
+        return self.can_participate and not self.closed
 
     @property
     def is_member(self):
@@ -82,7 +102,7 @@ def level_for(actor, conversation, *, has_live_row):
 
 def resolve(actor, conversation):
     participant = ConversationParticipant.objects.filter(conversation=conversation, user=actor, removed_at__isnull=True).first()
-    return Access(level_for(actor, conversation, has_live_row=participant is not None), participant)
+    return Access(level_for(actor, conversation, has_live_row=participant is not None), participant, is_closed(conversation))
 
 
 def require_read(actor, conversation):
@@ -94,7 +114,18 @@ def require_read(actor, conversation):
 
 def require_write(actor, conversation):
     access = resolve(actor, conversation)
-    if not access.can_write:
+    if not access.can_participate:
+        raise MessagingPermissionDenied("Current user is not a conversation participant.")
+    if access.closed:
+        raise ConversationClosed("The other account of this conversation was deleted.")
+    return access
+
+
+def require_participant(actor, conversation):
+    """Like `require_write`, but a chat of a deleted account still answers: read state is
+    not writing."""
+    access = resolve(actor, conversation)
+    if not access.can_participate:
         raise MessagingPermissionDenied("Current user is not a conversation participant.")
     return access
 

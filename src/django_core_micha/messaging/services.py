@@ -204,6 +204,9 @@ def edit_message(*, actor, message, body=None, title=None, link_target=None):
         rights = _policy(message.conversation).moderation_rights(actor=actor, conversation=message.conversation, message=message)
         if message.sender_id != actor.pk and "edit_any" not in rights:
             raise MessagingPermissionDenied("Editing is not permitted.")
+        if access.is_closed(message.conversation):
+            # Changing a text is writing; deleting one's own message stays possible.
+            raise access.ConversationClosed("The other account of this conversation was deleted.")
         if message.deleted_at:
             raise ValueError("Deleted messages cannot be edited.")
         message.body, message.title, message.link_target, message.edited_at = body, title, link_target, timezone.now()
@@ -307,7 +310,7 @@ def update_conversation_config(*, actor, conversation, config):
 
 def mark_read(*, actor, conversation, read_at=None):
     """A guest's call succeeds and stores nothing: they have no read state."""
-    participant = access.require_write(actor, conversation).participant
+    participant = access.require_participant(actor, conversation).participant
     if participant is None:
         return None
     timestamp = min(read_at or timezone.now(), timezone.now())
@@ -319,7 +322,7 @@ def mark_read(*, actor, conversation, read_at=None):
 
 def mark_thread_read(*, actor, root, read_at=None):
     """A guest's call succeeds and stores nothing: they have no read state."""
-    if access.require_write(actor, root.conversation).participant is None:
+    if access.require_participant(actor, root.conversation).participant is None:
         return None
     timestamp = min(read_at or timezone.now(), timezone.now())
     receipt = MessageThreadReceipt.objects.filter(root=root, user=actor).first()

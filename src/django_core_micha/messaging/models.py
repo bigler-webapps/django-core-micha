@@ -84,8 +84,11 @@ class Conversation(UUIDModel):
     kind = models.CharField(max_length=16, choices=Kind.choices)
     title = EncryptedTextField(null=True, blank=True, app_key_accessor="messaging_app_key")
     external_key = models.CharField(max_length=128, null=True, blank=True)
-    user_low = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.CASCADE, related_name="messaging_conversations_low")
-    user_high = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.CASCADE, related_name="messaging_conversations_high")
+    # A direct chat outlives one of its two accounts: the deleted side becomes NULL and the
+    # chat stays with the other person as the chat of a deleted account (read only). When
+    # both sides are gone the chat is deleted (`deleted_accounts.py`).
+    user_low = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="messaging_conversations_low")
+    user_high = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="messaging_conversations_high")
     last_message_at = models.DateTimeField(null=True, blank=True)
     retention_policy = models.CharField(max_length=16, choices=RetentionPolicy.choices, default=RetentionPolicy.NEVER)
     delete_after = models.DateTimeField(null=True, blank=True)
@@ -101,7 +104,6 @@ class Conversation(UUIDModel):
         constraints = [
             models.UniqueConstraint(condition=Q(kind="direct"), fields=["app", "scope", "user_low", "user_high"], name="msg_direct_app_scope_pair_uniq"),
             models.UniqueConstraint(condition=Q(kind__in=["managed", "group", "broadcast"]), fields=["app", "scope", "kind", "external_key"], name="msg_managed_bcast_key_uniq"),
-            models.CheckConstraint(condition=Q(kind="direct", user_low__isnull=False, user_high__isnull=False) | ~Q(kind="direct"), name="msg_direct_has_canonical_pair"),
         ]
 
 

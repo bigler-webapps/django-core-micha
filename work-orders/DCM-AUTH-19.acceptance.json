@@ -39,6 +39,12 @@
         "src/django_core_micha/messaging/tests/test_access_without_membership.py",
         "src/django_core_micha/messaging/tests/test_announcement_mail.py"
       ]
+    },
+    {
+      "id": "DCM-AUTH-19-T6",
+      "type": "T",
+      "scope": "backend",
+      "select": "tests/test_account_deletion_mail_code.py"
     }
   ]
 }

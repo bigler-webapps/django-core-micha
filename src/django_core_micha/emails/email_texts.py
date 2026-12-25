@@ -196,6 +196,82 @@ ACCOUNT_TEXTS = {
             "Ta demande a été approuvée.",
         ),
     },
+    # Sent after the account is gone: no name, no link, nothing that needs the account.
+    "deleted": {
+        "en": _text(
+            "Your account at {project_name} has been deleted",
+            "Account deleted",
+            "Hello. Your account has been deleted, with your sign-in, your connections and your settings. "
+            "This cannot be undone.",
+            "",
+            "If you did not do this, contact the support of {project_name} right away. You can open a new "
+            "account later, as far as {project_name} allows it.",
+            "Your account has been deleted.",
+        ),
+        "de": _text(
+            "Dein Konto bei {project_name} wurde gelöscht",
+            "Konto gelöscht",
+            "Hallo. Dein Konto wurde gelöscht, samt Anmeldung, Verknüpfungen und Einstellungen. "
+            "Das lässt sich nicht rückgängig machen.",
+            "",
+            "Wenn du das nicht selbst getan hast, melde dich sofort beim Support von {project_name}. "
+            "Ein neues Konto kannst du später wieder eröffnen, soweit {project_name} das erlaubt.",
+            "Dein Konto wurde gelöscht.",
+        ),
+        "fr": _text(
+            "Ton compte chez {project_name} a été supprimé",
+            "Compte supprimé",
+            "Bonjour. Ton compte a été supprimé, avec ta connexion, tes liaisons et tes réglages. "
+            "Cette action est irréversible.",
+            "",
+            "Si ce n'est pas toi, contacte tout de suite le support de {project_name}. Tu pourras ouvrir un "
+            "nouveau compte plus tard, dans la mesure où {project_name} le permet.",
+            "Ton compte a été supprimé.",
+        ),
+    },
+    # The one-time code for deleting the account: no name, no link.
+    "deletion_code": {
+        "en": _text(
+            "Your code for deleting your account at {project_name}",
+            "Delete your account",
+            "Hello. Your code for deleting your account is {code}.",
+            "",
+            "The code is valid for 10 minutes, and only where you asked for it. If you did not ask for it, "
+            "do not pass it on: sign out on your devices, check the addresses of your account and contact "
+            "the support of {project_name}.",
+            "Your code is valid for 10 minutes.",
+        ),
+        "de": _text(
+            "Dein Code zum Löschen deines Kontos bei {project_name}",
+            "Konto löschen",
+            "Hallo. Dein Code zum Löschen deines Kontos lautet {code}.",
+            "",
+            "Der Code ist 10 Minuten gültig, und nur dort, wo du ihn angefordert hast. Wenn du ihn nicht "
+            "angefordert hast, gib ihn nicht weiter: melde dich auf deinen Geräten ab, prüfe die Adressen "
+            "deines Kontos und melde dich beim Support von {project_name}.",
+            "Dein Code ist 10 Minuten gültig.",
+        ),
+        "fr": _text(
+            "Ton code pour supprimer ton compte chez {project_name}",
+            "Supprimer le compte",
+            "Bonjour. Ton code pour supprimer ton compte est {code}.",
+            "",
+            "Le code est valable 10 minutes, et seulement là où tu l'as demandé. Si tu ne l'as pas demandé, "
+            "ne le transmets pas : déconnecte-toi de tes appareils, vérifie les adresses de ton compte et "
+            "contacte le support de {project_name}.",
+            "Ton code est valable 10 minutes.",
+        ),
+    },
+}
+
+# The line at the end of a mail; the mail about a deleted account must not say that it
+# "belongs to your account".
+FOOTER_OF_KIND = {
+    "deleted": {
+        "en": "You receive this e-mail because your account at {project_name} was deleted.",
+        "de": "Du erhältst diese E-Mail, weil dein Konto bei {project_name} gelöscht wurde.",
+        "fr": "Tu reçois cet e-mail parce que ton compte chez {project_name} a été supprimé.",
+    },
 }
 
 
@@ -219,6 +295,16 @@ RESET_SUBJECT = _subjects("reset")
 RESET_BODY = _bodies("reset")
 RECOVERY_SUBJECT = _subjects("recovery")
 RECOVERY_BODY = _bodies("recovery")
+DELETED_SUBJECT = _subjects("deleted")
+DELETED_BODY = {
+    lang: f"{text['intro']}\n\n{text['note']}\n\n{FOOTER_OF_KIND['deleted'][lang]}\n"
+    for lang, text in ACCOUNT_TEXTS["deleted"].items()
+}
+DELETION_CODE_SUBJECT = _subjects("deletion_code")
+DELETION_CODE_BODY = {
+    lang: f"{text['intro']}\n\n{text['note']}\n\n{ACCOUNT_FOOTER[lang]}\n"
+    for lang, text in ACCOUNT_TEXTS["deletion_code"].items()
+}
 
 
 def account_context(url, user=None) -> dict:
@@ -258,3 +344,15 @@ def render_reset_email(user, url, language=None):
 def render_recovery_email(user, url, language=None):
     lang = language or get_preferred_language(user)
     return _render(RECOVERY_SUBJECT, RECOVERY_BODY, lang, account_context(url, user))
+
+
+def render_deletion_code_email(code, language=None):
+    """The mail with the one-time code for deleting the account."""
+    lang = get_pending_registration_language(language)
+    return _render(DELETION_CODE_SUBJECT, DELETION_CODE_BODY, lang, {**account_context(""), "code": code})
+
+
+def render_deleted_email(language=None):
+    """The mail after an account was deleted: there is no user object any more."""
+    lang = get_pending_registration_language(language)
+    return _render(DELETED_SUBJECT, DELETED_BODY, lang, account_context(""))

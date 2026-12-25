@@ -7,7 +7,8 @@ storage keys.
 from django.db.models import Count, Max
 from rest_framework import serializers
 
-from .models import Conversation, Poll
+from .access import is_closed
+from .models import Conversation, Message, Poll
 from .crypto import decrypt_text
 
 
@@ -76,6 +77,19 @@ def _serialize_sender(message):
     return {"id": message.sender_id, "display_name": display_name(user)}
 
 
+def sender_deleted(message):
+    """The author's account was deleted: a message of a person has a sender, only a system
+    message has none by itself."""
+    return message.sender_id is None and message.kind != Message.Kind.SYSTEM
+
+
+def _deleted_sender(message):
+    """`{"sender_deleted": True}` for a message of a deleted account, else nothing: the
+    answers carry the fact, so that a screen need not guess from an empty sender (a system
+    message has none either). The key is absent otherwise."""
+    return {"sender_deleted": True} if sender_deleted(message) else {}
+
+
 def serialize_poll(poll):
     """Viewer-independent poll projection safe for REST and realtime."""
     app_key = poll.message.conversation.app.app_key
@@ -117,7 +131,7 @@ def _serialize_quote(message, app_key):
         return {"id": str(answered.id), "deleted": True, "sender_id": None, "sender": None, "kind": None, "excerpt": ""}
     return {"id": str(answered.id), "deleted": False, "sender_id": answered.sender_id,
             "sender": _serialize_sender(answered), "kind": answered.kind,
-            "excerpt": _excerpt(answered, app_key)}
+            "excerpt": _excerpt(answered, app_key), **_deleted_sender(answered)}
 
 
 def _reply_stats(message):
@@ -153,6 +167,7 @@ def serialize_message(message):
         "reply_count": reply_count, "last_reply_at": last_reply_at,
         "quote": _serialize_quote(message, app_key),
         "mail_requested": message.mail_requested, "mail_recipient_count": message.mail_recipient_count,
+        **_deleted_sender(message),
     }
     if message.kind == "poll":
         try:
@@ -189,7 +204,8 @@ def serialize_last_message(conversation):
     if message is None:
         return None
     return {"id": str(message.id), "sender_id": message.sender_id, "sender": _serialize_sender(message), "kind": message.kind,
-            "excerpt": _excerpt(message, conversation.app.app_key), "created_at": message.created_at}
+            "excerpt": _excerpt(message, conversation.app.app_key), "created_at": message.created_at,
+            **_deleted_sender(message)}
 
 
 def serialize_conversation_core(conversation):
@@ -219,6 +235,7 @@ def serialize_conversation(conversation, participant, viewer=None):
     for a person without belonging (then `viewer` names them)."""
     viewer_id = participant.user_id if participant is not None else viewer.pk
     other = _other_direct_user(conversation, viewer_id)
+    closed = other is None and is_closed(conversation) and viewer_id in (conversation.user_low_id, conversation.user_high_id)
     return {
         **serialize_conversation_core(conversation),
         "archived_at": participant.archived_at if participant else None,
@@ -226,6 +243,9 @@ def serialize_conversation(conversation, participant, viewer=None):
         "email_enabled": participant.email_enabled if participant else None,
         "push_enabled": participant.push_enabled if participant else None,
         "other_user_id": other.pk if other is not None else None,
+        # The other account of this private chat was deleted: the chat is read only. The
+        # key is absent otherwise.
+        **({"other_user_deleted": True} if closed else {}),
     }
 
 
@@ -246,7 +266,8 @@ def _latest_announcement(conversation):
     app_key = conversation.app.app_key
     return {"id": str(message.id), "title": decrypt_text(app_key=app_key, value=message.title),
             "excerpt": _excerpt(message, app_key), "sender_id": message.sender_id,
-            "sender": _serialize_sender(message), "created_at": message.created_at}
+            "sender": _serialize_sender(message), "created_at": message.created_at,
+            **_deleted_sender(message)}
 
 
 def _first_unread_message_id(conversation, participant):

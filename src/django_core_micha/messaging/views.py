@@ -23,12 +23,21 @@ from .history import build_page, decorate, page_limit, paginate_rows, requested_
 from .serializers import (MessageInputSerializer, PollInputSerializer, add_viewer_state,
                           serialize_conversation_detail, serialize_conversation_row, serialize_message,
                           serialize_person, serialize_poll)
+from .access import ConversationClosed
 from .services import (MessagingPermissionDenied, add_reaction, archive_conversation,
                        batch_read_status, close_poll, create_conversation, create_poll, edit_message, mark_read,
                        mark_thread_read, open_direct, read_status, remove_reaction,
                        send_message, set_preferences, unread_counts, update_conversation_config,
                        vote_poll)
 from .models import MessageAttachment
+
+
+class ConversationClosedDenied(PermissionDenied):
+    """403 with a code of its own: the other account of this private chat was deleted."""
+    default_code = "conversation_closed"
+
+    def __init__(self):
+        super().__init__(detail={"code": "Messaging.ACCOUNT_DELETED"})
 
 
 def _poll_response(poll, user):
@@ -117,6 +126,16 @@ class MessagingView(APIView):
         """Whoever may write in the chat: member or guest (not a mere reader)."""
         conversation, found = self._access_conversation(request, conversation_id)
         if not found.can_write:
+            if found.can_participate and found.closed:
+                raise ConversationClosedDenied()
+            raise NotFound()
+        return conversation
+
+    def _participant_reader_conversation(self, request, conversation_id):
+        """Member or guest, also in the chat of a deleted account: for read state, which
+        is not writing."""
+        conversation, found = self._access_conversation(request, conversation_id)
+        if not found.can_participate:
             raise NotFound()
         return conversation
 
@@ -131,6 +150,8 @@ class MessagingView(APIView):
     def _service(call):
         try:
             return call()
+        except ConversationClosed as exc:
+            raise ConversationClosedDenied() from exc
         except MessagingPermissionDenied as exc:
             raise PermissionDenied() from exc
         except ValueError as exc:
@@ -311,7 +332,7 @@ class ReactionView(MessagingView):
 
 class ConversationReadView(MessagingView):
     def post(self, request, conversation_id):
-        conversation = self._writer_conversation(request, conversation_id); self._service(lambda: mark_read(actor=request.user, conversation=conversation)); return Response(status=status.HTTP_204_NO_CONTENT)
+        conversation = self._participant_reader_conversation(request, conversation_id); self._service(lambda: mark_read(actor=request.user, conversation=conversation)); return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class ReadStatusView(MessagingView):
@@ -388,7 +409,7 @@ class ThreadView(MessagingView):
 class ThreadReadView(MessagingView):
     def post(self, request, root_id):
         root = get_object_or_404(Message, pk=root_id, reply_to__isnull=True)
-        self._writer_conversation(request, root.conversation_id)
+        self._participant_reader_conversation(request, root.conversation_id)
         receipt = self._service(lambda: mark_thread_read(actor=request.user, root=root))
         # A guest has no read state: the call succeeds and answers nothing stored.
         return Response({"last_read_at": receipt.last_read_at if receipt is not None else None})

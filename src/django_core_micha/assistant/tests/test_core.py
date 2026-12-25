@@ -1,5 +1,6 @@
 import asyncio
 import json
+from datetime import timedelta
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock, Mock
 
@@ -105,6 +106,8 @@ def test_concurrent_start_over_the_user_limit_is_rejected_after_commit(user):
     second=AssistantChat.objects.create(owner=user,selected_driver="openai_api",selected_model="gpt-4o-mini")
     a=AssistantTurn.objects.create(chat=first,sequence=1,user_text="a",heartbeat_at=timezone.now())
     b=AssistantTurn.objects.create(chat=second,sequence=1,user_text="b",heartbeat_at=timezone.now())
+    # Both can get the same timestamp; the random id would then decide which one counts as later.
+    AssistantTurn.objects.filter(pk=b.pk).update(created_at=a.created_at+timedelta(seconds=1))
     with override_settings(DCM_ASSISTANT_LIMITS={"max_turns_per_user":1}):
         assert _over_limit(a,user.pk) is False and _over_limit(b,user.pk) is True
 

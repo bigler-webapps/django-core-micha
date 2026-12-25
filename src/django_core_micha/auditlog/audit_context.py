@@ -1,7 +1,24 @@
+from contextlib import contextmanager
 from contextvars import ContextVar
 
 _audit_actor_id: ContextVar[int | None] = ContextVar("auditlog_actor_id", default=None)
 _audit_request_id: ContextVar[str | None] = ContextVar("auditlog_request_id", default=None)
+_model_audit_suppressed: ContextVar[bool] = ContextVar("auditlog_model_audit_suppressed", default=False)
+
+
+@contextmanager
+def suppress_model_audit():
+    """The automatic model audit writes nothing inside this block. Records that code
+    writes itself are not affected."""
+    token = _model_audit_suppressed.set(True)
+    try:
+        yield
+    finally:
+        _model_audit_suppressed.reset(token)
+
+
+def is_model_audit_suppressed() -> bool:
+    return _model_audit_suppressed.get()
 
 
 def set_current_actor(user):

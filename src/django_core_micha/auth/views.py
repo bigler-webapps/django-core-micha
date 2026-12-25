@@ -32,6 +32,9 @@ from django_core_micha.invitations.emails import (
     send_invite_or_reset_email,
     send_pending_registration_email,
 )
+from django_core_micha.auth.account_deletion import is_enabled as account_deletion_enabled
+from django_core_micha.auth.account_deletion import offered as account_deletion_offered
+from django_core_micha.auth.account_deletion_views import AccountDeletionActionsMixin
 from django_core_micha.auth.account_password import has_password
 from django_core_micha.auth.roles import RolePolicy
 from django_core_micha.auth import services  # <--- Central Logic Import
@@ -196,7 +199,7 @@ AUTH_POLICY_WRITABLE_FIELDS = frozenset({
 })
 
 
-class BaseUserViewSet(InviteActionsMixin, viewsets.ModelViewSet):
+class BaseUserViewSet(AccountDeletionActionsMixin, InviteActionsMixin, viewsets.ModelViewSet):
     queryset = User.objects.all()
     serializer_class = None 
     permission_classes = [IsAuthenticated]
@@ -373,27 +376,31 @@ class BaseUserViewSet(InviteActionsMixin, viewsets.ModelViewSet):
             )
 
     @staticmethod
-    def _own_data(serializer, user):
+    def _own_data(serializer, user, request=None):
         """Data of the signed-in person's own account.
 
-        ``has_password`` is only here, never in the data of other people and
-        never in what an app's serializer gives for a list or a detail.
+        ``has_password`` and ``account_deletion_offered`` are only here, never in the
+        data of other people and never in what an app's serializer gives for a list or a
+        detail. ``account_deletion_offered`` is false while the app has not switched the
+        deletion on and in a session that may not delete (DCM-AUTH-19).
         """
-        return {**serializer.data, "has_password": has_password(user)}
+        data = {**serializer.data, "has_password": has_password(user)}
+        data["account_deletion_offered"] = request is not None and account_deletion_offered(request)
+        return data
 
     @action(detail=False, methods=["get", "patch"], url_path="current")
     def current(self, request):
         user = request.user
         if request.method == "GET":
             serializer = self.get_serializer(user)
-            return Response(self._own_data(serializer, user))
+            return Response(self._own_data(serializer, user, request))
 
         self._enforce_safe_profile_fields(request)
 
         serializer = self.get_serializer(user, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         serializer.save()
-        return Response(self._own_data(serializer, user))
+        return Response(self._own_data(serializer, user, request))
 
     def update(self, request, *args, **kwargs):
         # S-DCM-AUTH-2: get_queryset() already scopes a non-admin to their own
@@ -437,18 +444,25 @@ class BaseUserViewSet(InviteActionsMixin, viewsets.ModelViewSet):
         # get_object() first for the same reason as in update(): preserve the
         # pre-existing 404 for a non-admin targeting an id that isn't theirs,
         # and apply the refusal only to the explicitly resolved self row.
+        #
+        # DCM-AUTH-19: nobody deletes the own account here, administrators neither (one
+        # could delete oneself by accident in the list). Where the app has switched the
+        # own deletion on, the answer names that route; else there is none to name.
         instance = self.get_object()
         is_self_edit = instance.pk == request.user.pk
+        if is_self_edit:
+            if account_deletion_enabled():
+                code, way = "Auth.ACCOUNT_DELETION_USE_OWN_ROUTE", "Use POST users/current/account-deletion/."
+            else:
+                code, way = "Auth.ACCOUNT_DELETION_BY_OTHER_ADMIN", "Another administrator has to delete this account."
+            raise PermissionDenied(
+                {"code": code, "detail": f"Cannot delete your own account through this endpoint. {way}"}
+            )
         if (
-            not is_self_edit
-            and can_view_users_admin(request.user, request=request)
+            can_view_users_admin(request.user, request=request)
             and not can_act_on_user(request.user, instance)
         ):
             raise PermissionDenied("Permission denied.")
-        if is_self_edit and not can_view_users_admin(request.user, request=request):
-            raise PermissionDenied(
-                "Cannot delete your own account through this endpoint."
-            )
         return super().destroy(request, *args, **kwargs)
 
     @action(

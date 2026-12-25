@@ -12,7 +12,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from django_core_micha.messaging.crypto import register_messaging_app
-from django_core_micha.messaging.history import cursor_for
+from django_core_micha.messaging.history import cursor_for, decode_cursor
 from django_core_micha.messaging.models import (Conversation, ConversationParticipant, Message, MessageAttachment,
                                                  MessageReaction, MessagingApp, MessagingScope, Poll, PollOption, PollVote)
 from django_core_micha.messaging.policy import MembershipSnapshot, register_messaging_policy, unregister_messaging_policy
@@ -95,6 +95,11 @@ def page(client, conversation, **params):
 
 def ids(data):
     return [row["id"] for row in data["results"]]
+
+
+def position(cursor):
+    """What a cursor points at. The signed string also carries the second it was signed in."""
+    return decode_cursor(cursor)
 
 
 def read_back(client, conversation, limit, **extra):
@@ -195,7 +200,7 @@ def test_new_messages_arriving_between_pages_change_nothing_already_read(domain)
     assert fresh["newer_cursor"]
     again = page(client, conversation, after=fresh["newer_cursor"])
     assert again["results"] == [] and again["has_newer"] is False
-    assert again["newer_cursor"] == fresh["newer_cursor"]
+    assert position(again["newer_cursor"]) == position(fresh["newer_cursor"])
     assert (again["older_cursor"] is None) == (again["has_older"] is False)
 
 
@@ -511,12 +516,12 @@ def test_an_empty_page_says_what_the_next_call_with_its_cursor_returns(domain):
     # Empty `before` page at the very first message: something lies after it, nothing before.
     empty = page(client, conversation, before=cursor_for(first))
     assert empty["results"] == [] and empty["has_older"] is False and empty["older_cursor"] is None
-    assert empty["has_newer"] is True and empty["newer_cursor"] == cursor_for(first)
+    assert empty["has_newer"] is True and position(empty["newer_cursor"]) == position(cursor_for(first))
     assert ids(page(client, conversation, after=empty["newer_cursor"])) == [str(second.id), str(third.id)]
     # Empty `after` page at the newest message: something lies before it, nothing after.
     empty = page(client, conversation, after=cursor_for(third))
     assert empty["results"] == [] and empty["has_newer"] is False
-    assert empty["has_older"] is True and empty["older_cursor"] == cursor_for(third)
+    assert empty["has_older"] is True and position(empty["older_cursor"]) == position(cursor_for(third))
     assert ids(page(client, conversation, before=empty["older_cursor"])) == [str(first.id), str(second.id)]
 
     # With one message only, the cursor itself is not "older" or "newer" than itself.

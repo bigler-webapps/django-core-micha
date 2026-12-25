@@ -48,6 +48,59 @@ def send_pending_registration_email(*, email: str, url: str, language: str | Non
     message.send(fail_silently=False)
 
 
+def send_account_deleted_email(*, email: str, language: str | None = None) -> None:
+    """DCM-AUTH-19: confirm to the address that the account is deleted.
+
+    Written after the account is gone, so it takes the address and the language and
+    nothing else: no name, no link. A failure raises; the caller decides (the deletion
+    stands either way) and must not log the address.
+    """
+    language = email_texts.get_pending_registration_language(language)
+    subject, body = email_texts.render_deleted_email(language)
+
+    if getattr(settings, "ENV_TYPE", "") == "local":
+        logger.info("[LOCAL] Account-deleted mail not sent")
+        return
+
+    from_email = getattr(settings, "INVITATIONS_FROM_EMAIL", None)
+    reply_to = getattr(settings, "INVITATIONS_REPLY_TO", None)
+    headers = {"Reply-To": reply_to} if reply_to else {}
+    message = _account_message(
+        html=render_account_mail_html("deleted", url="", language=language),
+        subject=subject,
+        body=body,
+        from_email=from_email,
+        to=[email],
+        headers=headers,
+    )
+    message.send(fail_silently=False)
+
+
+def send_account_deletion_code_email(*, email: str, code: str, language: str | None = None) -> None:
+    """DCM-AUTH-19: the one-time code for deleting the account. No name, no link. A
+    failure raises; the caller answers that nothing was sent and must not log the address.
+    """
+    language = email_texts.get_pending_registration_language(language)
+    subject, body = email_texts.render_deletion_code_email(code, language)
+
+    if getattr(settings, "ENV_TYPE", "") == "local":
+        logger.info("[LOCAL] Account-deletion code: %s", code)
+        return
+
+    from_email = getattr(settings, "INVITATIONS_FROM_EMAIL", None)
+    reply_to = getattr(settings, "INVITATIONS_REPLY_TO", None)
+    headers = {"Reply-To": reply_to} if reply_to else {}
+    message = _account_message(
+        html=render_account_mail_html("deletion_code", url="", language=language, code=code),
+        subject=subject,
+        body=body,
+        from_email=from_email,
+        to=[email],
+        headers=headers,
+    )
+    message.send(fail_silently=False)
+
+
 def send_invite_or_reset_email(*, user, url, is_new_user: bool) -> None:
     """
     Generic helper: nimmt User + Link, holt sich Texte aus dem emails Modul

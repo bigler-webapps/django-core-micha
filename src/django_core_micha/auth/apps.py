@@ -15,6 +15,15 @@ class CoreAuthConfig(AppConfig):
 
         secure_default_admin_site()
         install_stock_throttle_identity()
+
+        # DCM-AUTH-19: a person deletes the own account. The check reports at the start
+        # a switch without the app's part (or in an app with billing); the module's
+        # receivers write the confirmation of a new sign-in (they connect on import).
+        from django.core.checks import register
+
+        from django_core_micha.auth import account_deletion, account_deletion_confirmation  # noqa: F401
+
+        register(account_deletion.configuration_check)
         if django_apps.is_installed("allauth.mfa"):
             from django_core_micha.auth.signals import connect_mfa_signals
             connect_mfa_signals()

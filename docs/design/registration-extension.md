@@ -161,6 +161,13 @@ Closing the registration in the app also stops a started one.
   the account has no password. A person who removes the connection and later signs in
   with Google at the same confirmed address is connected again.
 
+### Deleting the account (5.10.0)
+
+An account without a password confirms its deletion by a new sign-in with the connected Google or
+Microsoft account (or a passkey) after `POST .../users/current/account-deletion/prepare/`. Every
+deletion, however it is confirmed, also needs a one-time code by mail; see `account-deletion.md`.
+`GET`/`PATCH .../users/current/` carry `account_deletion_offered` next to `has_password`.
+
 ## Confirmation and lifecycle
 
 After the signed token is validated and a new user and verified email address

@@ -3,7 +3,7 @@ import logging
 from django.db import transaction
 from django.db.models.signals import post_delete, post_save, pre_save
 
-from .audit_context import get_current_actor_id, get_current_request_id
+from .audit_context import get_current_actor_id, get_current_request_id, is_model_audit_suppressed
 from .registry import get_registry
 from .services.redact import REDACTED_PLACEHOLDER, redact_metadata
 from .services.serialization import serialize
@@ -76,6 +76,8 @@ def _build_metadata(instance, action: str, changes: dict, before: dict, after: d
 def _create_audit_event(instance, action: str, changes: dict, before: dict, after: dict, entry):
     from .models import AuditEvent
 
+    if is_model_audit_suppressed():
+        return
     metadata = _build_metadata(instance, action, changes, before, after, entry)
     if entry.redact_fields:
         redact_metadata(metadata, entry.redact_fields)

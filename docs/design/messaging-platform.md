@@ -94,6 +94,35 @@ The resolution lives in one registry-level function. It cannot go through `Messa
 
 **2. Soft delete clears content.** `soft_delete_message` blanks `body`, `title` and `link_target` in addition to setting `deleted_at`/`deleted_by` — jg's precedent. Deletion is irreversible and deleted content is unreadable even through break-glass. The alternative (retain ciphertext, never serialize it) would preserve a moderation/evidence path, but no retention or evidence requirement is recorded anywhere, so it would be an unrequested privacy liability. The `message_deleted` realtime frame carries `message_id`, `deleted_at` and `deleted_by` only — never content; broadcasting the decrypted body at the moment of deletion is the exact failure this rules out.
 
+## A deleted account (5.10.0, DCM-AUTH-19)
+
+Whoever deletes an account (the person, the administration, a script), the messaging keeps what is
+not the person's alone and never keeps the name. Migration `0004`: `Conversation.user_low` and
+`user_high` are `SET_NULL`, the check `msg_direct_has_canonical_pair` is dropped, the unique
+constraint `msg_direct_app_scope_pair_uniq` stays (two chats of the same two living people stay
+impossible, also at the same moment; a side that is NULL never collides). Existing chats are
+unchanged. Forward-only once the first account with a private chat has been deleted.
+
+- **Private chat:** stays with the other person as the chat of a deleted account, with its history.
+  `other_user_id` and `other_user` are empty as for an unknown person; the conversation carries
+  `other_user_deleted: true` (the key is absent otherwise). The remaining person keeps reading,
+  read state (`read/`, thread read), archive and preferences. Nobody can write: sending a message,
+  an answer, files or a poll, voting, closing a poll, reacting and editing a message are `403
+  {"code": "Messaging.ACCOUNT_DELETED"}` (`can_post`, `can_announce`, `can_create_poll` are false);
+  deleting one's own message still works. The chat is not continued by a new account of
+  the same person: `open_direct` with that account opens a new chat.
+- **Both accounts deleted:** the chat is deleted with its messages (the second deletion does it, also
+  when both are deleted in one operation), and the files attached to them are removed from storage
+  after the commit.
+- **Groups and other chats:** the messages stay; `sender` and `sender_id` are null.
+- **The mark:** a message of a deleted account has `sender_deleted: true` (also in `quote`,
+  `last_message` and `latest_announcement`); the key is absent otherwise, and absent on a system
+  message, which has no sender of its own. Reactions, votes, read marks and members of the deleted
+  account are deleted with it, so no copy of the name remains in any answer; text others wrote is not
+  changed.
+- **Older screens** read `sender` null and `other_user` null as for an unknown person; the new keys
+  are additional.
+
 ## Poll read contract and conversation preview (design amendment, 2026-07-31, MSG-2c)
 
 A gap in the original design, found by the post-MSG-3 audit: this document specified how to **create**,

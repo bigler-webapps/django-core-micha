@@ -45,6 +45,11 @@ SOCIALACCOUNT_PROVIDERS = {
     },
 }
 
+# As ``settings_base`` configures them: the headless passkey routes exist only then
+# (tests/test_account_deletion_confirmation.py).
+MFA_SUPPORTED_TYPES = ["webauthn", "totp", "recovery_codes"]
+MFA_PASSKEY_LOGIN_ENABLED = True
+
 MIDDLEWARE = [
     "allauth.account.middleware.AccountMiddleware",
 ]

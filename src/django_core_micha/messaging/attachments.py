@@ -6,6 +6,8 @@ import logging
 import os
 import tempfile
 import uuid
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from io import BytesIO
 from typing import Protocol
@@ -146,32 +148,110 @@ def delete_message_attachments(message):
     waits for commit and a rollback keeps both rows and blobs.
     """
     rows = MessageAttachment.objects.filter(message=message)
-    stored_keys = list(rows.values_list("blob_key", "thumbnail_key"))
+    stored_keys = list(rows.values_list("pk", "blob_key", "thumbnail_key"))
     if not stored_keys:
         return
     app_key = message.conversation.app.app_key
     blobs = [
-        (decrypt_text(app_key=app_key, value=key), kind)
-        for blob_key, thumbnail_key in stored_keys
+        (decrypt_text(app_key=app_key, value=key), kind, attachment_id)
+        for attachment_id, blob_key, thumbnail_key in stored_keys
         for key, kind in ((blob_key, "blob"), (thumbnail_key, "thumbnail"))
         if key
     ]
     rows.delete()
-    message_id = message.pk
+    _remove_on_commit(
+        [(name, kind, message.pk, position, attachment_id)
+         for position, (name, kind, attachment_id) in enumerate(blobs)]
+    )
 
-    def remove_blobs():
-        # Storage names are encrypted at rest, so they never reach the log.
-        for position, (name, kind) in enumerate(blobs):
+
+def remove_files_of_rows(rows):
+    """Remove the stored files of attachment rows that are about to go with their
+    conversation (a chat nobody is left in), once that is committed.
+
+    Call inside the deleting transaction, before the rows go. A name that cannot be read
+    is logged and skipped: it does not stop the deletion of an account.
+    """
+    blobs = []
+    positions = {}
+    stored = rows.values_list("message__conversation__app__app_key", "message_id", "pk", "blob_key", "thumbnail_key")
+    for app_key, message_id, attachment_id, blob_key, thumbnail_key in stored:
+        for key, kind in ((blob_key, "blob"), (thumbnail_key, "thumbnail")):
+            if not key:
+                continue
             try:
-                default_storage.delete(name)
+                name = decrypt_text(app_key=app_key, value=key)
             except Exception as exc:
-                # Not logger.exception: the exception text or traceback may embed the name.
                 logger.error(
-                    "Could not delete messaging attachment %s (message %s, position %s): %s",
-                    kind, message_id, position, type(exc).__name__,
+                    "Could not read the name of a messaging attachment %s (message %s): %s",
+                    kind, message_id, type(exc).__name__,
                 )
+                continue
+            position = positions.get(message_id, 0)
+            positions[message_id] = position + 1
+            blobs.append((name, kind, message_id, position, attachment_id))
+    if blobs:
+        _remove_on_commit(blobs)
 
-    transaction.on_commit(remove_blobs)
+
+_queued_blobs: ContextVar[list | None] = ContextVar("dcm_messaging_queued_blobs", default=None)
+
+
+@contextmanager
+def removal_queued_first():
+    """Register the removal of files at this point of the transaction, for everything that
+    is removed inside the block.
+
+    Django runs the commit callbacks in order and drops all later ones when one that was
+    not registered with ``robust=True`` raises. A file removal registered while the
+    account goes (after the app's own work) could so be lost with its rows already gone.
+    Registered first, it runs whatever a later callback does; what is removed inside the
+    block is collected and removed by it.
+    """
+    blobs: list = []
+    token = _queued_blobs.set(blobs)
+    transaction.on_commit(lambda: _remove_queued(blobs))
+    try:
+        yield
+    finally:
+        _queued_blobs.reset(token)
+
+
+def _remove_queued(blobs):
+    """A savepoint rolled back inside the block brought its rows back, while the names
+    stayed queued: the files of an attachment whose row is still there are kept."""
+    if not blobs:
+        return
+    try:
+        surviving = set(
+            MessageAttachment.objects.filter(pk__in={blob[4] for blob in blobs}).values_list("pk", flat=True)
+        )
+    except Exception as exc:
+        logger.error("Could not remove messaging attachments, the files stay: %s", type(exc).__name__)
+        return
+    _remove_blobs([blob for blob in blobs if blob[4] not in surviving])
+
+
+def _remove_blobs(blobs):
+    # Storage names are encrypted at rest, so they never reach the log.
+    for name, kind, message_id, position, _attachment_id in blobs:
+        try:
+            default_storage.delete(name)
+        except Exception as exc:
+            # Not logger.exception: the exception text or traceback may embed the name.
+            logger.error(
+                "Could not delete messaging attachment %s (message %s, position %s): %s",
+                kind, message_id, position, type(exc).__name__,
+            )
+
+
+def _remove_on_commit(blobs):
+    """``blobs``: ``(storage name, kind, message id, position, attachment id)``."""
+    queue = _queued_blobs.get()
+    if queue is not None:
+        queue.extend(blobs)
+        return
+    transaction.on_commit(lambda: _remove_blobs(blobs))
 
 
 def attachment_bytes(attachment, *, thumbnail=False):

@@ -6,6 +6,7 @@ from django.utils import timezone
 from rest_framework.exceptions import AuthenticationFailed, PermissionDenied
 
 from django_core_micha.auth.access import can_user_authenticate
+from django_core_micha.auth.account_deletion import SUPPORT_SESSION_KEY
 from django_core_micha.auth.recovery import RecoveryRequest, _compute_token_hmac
 from django_core_micha.auth.security import set_security_level
 from django_core_micha.emails import email_texts
@@ -109,4 +110,6 @@ def perform_recovery_login(request, identifier: str, password: str, token: str):
 
     # 4. Set Session Security & Finalize
     set_security_level(request, "basic")
+    # DCM-AUTH-19: a session that the help of the support opened cannot delete the account.
+    request.session[SUPPORT_SESSION_KEY] = True
     rr.mark_completed()

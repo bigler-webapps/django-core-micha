@@ -216,6 +216,7 @@ Accepted findings of a closing review pass that were deliberately not fixed. One
 | 2026-12-24 | DCM-AUTH-18 | `src/django_core_micha/auth/adapters.py` (`authenticate_by_email`) | imports `filter_users_by_email` from an internal allauth module; the core does not pin allauth | nit |
 | 2026-12-24 | DCM-AUTH-18 | `src/django_core_micha/auth/adapters.py` | no command creates confirmed `EmailAddress` rows for accounts that have none (createsuperuser, seeds, imports); they are no longer reached by address | nit |
 | 2026-12-24 | DCM-AUTH-18 | `tests/test_social_signup.py` | above 400 lines | nit |
+| 2026-12-25 | DCM-AUTH-19 | `src/django_core_micha/auth/account_deletion_views.py` (`GET` of the account deletion) | an account without an address cannot delete itself (every deletion needs the code by mail) and `GET` does not say so in advance; the code route answers 503 and the support deletes the account or adds an address (documented in account-deletion.md) | defect |
 
 ## Resolved
 
