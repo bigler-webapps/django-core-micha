@@ -1,7 +1,9 @@
+from types import SimpleNamespace
+
 import pytest
 from asgiref.sync import async_to_sync
 
-from django_core_micha.assistant import turns
+from django_core_micha.assistant import protected_delivery, turns
 from django_core_micha.assistant.disclosure import ProtectedPayload
 from django_core_micha.assistant.hooks import AfterTurnResult
 
@@ -58,14 +60,22 @@ def test_other_hook_text_leaves_the_raw_answer(setup, monkeypatch, hook_text):
 @pytest.mark.parametrize("raw, hook_text", [
     (r'["a \"q\""]', 'a "q"'),
     (r'{"reply": "a \"q\"",', 'a "q"'),
-    (r'{"reply": "a \"q\"", "deep": ' + "[" * 20000 + "]" * 20000 + "}", 'a "q"'),
     (r'{"reply": "a\u0000b"}', "a\x00b"),
     (r'{"reply": "a\ud800b"}', "a\ud800b"),
-], ids=["array-root", "invalid-json", "too-deep", "nul-escape", "lone-surrogate-escape"])
+], ids=["array-root", "invalid-json", "nul-escape", "lone-surrogate-escape"])
 def test_undecodable_or_unstorable_value_keeps_the_raw_answer(setup, monkeypatch, raw, hook_text):
     row, frames = _protected_turn(setup, monkeypatch, raw, hook_text)
     assert row.assistant_text == raw
     assert frames[-1]["turn"]["assistant_text"] == raw
+
+
+def test_recursion_error_while_parsing_refuses_the_value(monkeypatch):
+    # Raised by hand: how deep a document must be to raise it depends on the Python version.
+    def too_deep(*_):
+        raise RecursionError
+
+    monkeypatch.setattr(protected_delivery, "json", SimpleNamespace(loads=too_deep))
+    assert protected_delivery.model_wrote_text('a "q"', r'{"reply": "a \"q\""}') is False
 
 
 def test_surrogate_pair_escape_is_accepted(setup, monkeypatch):
