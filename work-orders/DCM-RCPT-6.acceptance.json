@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "wo": "DCM-RCPT-6",
+  "criteria": [
+    {
+      "id": "DCM-RCPT-6-T1",
+      "type": "T",
+      "scope": "backend",
+      "select": "src/django_core_micha/receipts/tests/test_receipt_claude_request.py"
+    },
+    {
+      "id": "DCM-RCPT-6-T2",
+      "type": "T",
+      "scope": "backend",
+      "select": "src/django_core_micha/receipts/tests/test_receipt_consent_providers.py"
+    },
+    {
+      "id": "DCM-RCPT-6-T3",
+      "type": "T",
+      "scope": "backend",
+      "select": [
+        "tests/test_extraction.py",
+        "src/django_core_micha/receipts/tests/test_receipts.py",
+        "src/django_core_micha/receipts/tests/test_managed_receipts.py",
+        "src/django_core_micha/receipts/tests/test_receipts_context_currency.py",
+        "src/django_core_micha/receipts/tests/test_receipts_guard.py",
+        "src/django_core_micha/privacy/tests/test_retention_and_isolation.py"
+      ]
+    }
+  ]
+}
