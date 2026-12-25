@@ -51,7 +51,7 @@ def user():
 
 
 def make_unusable(user):
-    # A plain save() is undone by the prevent_password_wipe pre_save guard.
+    # Write the column directly, without a model save.
     get_user_model().objects.filter(pk=user.pk).update(password="!unusable")
     user.refresh_from_db()
     assert not user.has_usable_password()

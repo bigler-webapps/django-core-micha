@@ -2,8 +2,6 @@
 
 import logging
 from django.apps import apps
-from django.conf import settings
-from django.db.models.signals import pre_save
 from django.dispatch import Signal, receiver
 from django.contrib.auth import get_user_model
 from django.contrib.auth.signals import user_logged_in, user_logged_out, user_login_failed
@@ -270,21 +268,6 @@ def _on_social_account_updated(sender, request, sociallogin, **kwargs):
 # ---------------------------------------------------------------------------
 # Existing internal signals
 # ---------------------------------------------------------------------------
-
-@receiver(pre_save, sender=settings.AUTH_USER_MODEL)
-def prevent_password_wipe(sender, instance, **kwargs):
-    if instance.pk:
-        try:
-            old_user = sender.objects.get(pk=instance.pk)
-            has_old_pw = old_user.password and not old_user.password.startswith('!')
-            is_wiping_pw = not instance.password or instance.password.startswith('!')
-
-            if has_old_pw and is_wiping_pw:
-                instance.password = old_user.password
-                logger.info(f"Prevented password wipe for user {instance.email}")
-        except sender.DoesNotExist:
-            pass
-
 
 @receiver(pre_social_login)
 def force_auto_connect_on_email_match(sender, request, sociallogin, **kwargs):

@@ -1,5 +1,9 @@
 # Changelog
 
+## 5.12.2 - 2026-12-25
+
+- DCM-AUTH-21 (a removed password stays removed). Fixed: the `pre_save` receiver `prevent_password_wipe` restored the old password whenever an account was saved without a usable password, so `set_unusable_password()` followed by `save()` had no effect, also when the sign-in library removed the password of an unconfirmed address. The receiver is removed without replacement; saving an account without a usable password now removes the password. A person with a confirmed address and a password who signs in with Google or Microsoft keeps the password and can use both ways. Matching and connecting of provider sign-ins, settings, existing accounts and data are unchanged. No migration, no new setting, no new dependency.
+
 ## 5.12.1 - 2026-12-25
 
 - DCM-CHAT-51 (the Claude subscription route works with the lazy user of the chat socket). Fixed: the route rule read the stored account through the class of the object it was given; the user that channels `AuthMiddlewareStack` puts into `scope["user"]` is a `UserLazyObject`, so every chat turn on `claude_cli` was refused with `protected_content_unavailable`, also for an active superuser. The account is now read through the account class the object reports. Who may use the route is unchanged: an anonymous user, a removed account and a demoted or deactivated one stay refused. No migration, no new setting, no new dependency.
