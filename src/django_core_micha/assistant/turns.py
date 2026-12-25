@@ -706,8 +706,10 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
         text = raw_text
         is_protected = protected or (disclosure and disclosure.active)
         candidate = result if isinstance(result, str) else result.text if isinstance(result, AfterTurnResult) else None
-        if isinstance(candidate, str) and (not is_protected or candidate in raw_text):
-            text = candidate
+        if isinstance(candidate, str):
+            from .protected_delivery import model_wrote_text
+            if not is_protected or model_wrote_text(candidate, raw_text):
+                text = candidate
         if isinstance(result, AfterTurnResult):
             for frame in (() if protected or (disclosure and disclosure.active) else (result.frames or ())):
                 if access_ok is not None and not await access_ok():

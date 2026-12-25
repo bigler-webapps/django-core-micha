@@ -27,6 +27,27 @@ def mask_known_names(text, names):
                        for receipt, mapping in names)
 
 
+def _storable(value):
+    return "\x00" not in value and not any(0xD800 <= ord(char) <= 0xDFFF for char in value)
+
+
+def model_wrote_text(candidate, raw_text):
+    """True when the model itself wrote the hook text.
+
+    Accepted: a literal part of the raw answer, or equal, whole, to one top-level string value of the raw
+    answer parsed as one JSON object. A decoded value that cannot be stored or sent (NUL, lone surrogate)
+    is refused.
+    """
+    if candidate in raw_text:
+        return True
+    try:
+        parsed = json.loads(raw_text)
+    except (ValueError, RecursionError):
+        return False
+    return (isinstance(parsed, dict) and _storable(candidate)
+            and any(isinstance(value, str) and value == candidate for value in parsed.values()))
+
+
 def _cipher():
     key = hmac.new(settings.SECRET_KEY.encode(), b"dcm-assistant-protected-delivery-v1", hashlib.sha256).digest()
     return Fernet(base64.urlsafe_b64encode(key))

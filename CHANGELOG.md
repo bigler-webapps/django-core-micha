@@ -1,5 +1,9 @@
 # Changelog
 
+## 5.12.3 - 2026-12-25
+
+- DCM-CHAT-52 (a masked chat answer shows the reply, not the raw JSON). Fixed: in a protected turn the text of the after-turn hook was taken only when it was a literal part of the raw answer, so a reply taken out of a JSON answer was dropped as soon as it held a quote, a backslash, a line break or an escaped character, and the raw JSON was stored and shown. The hook text is now also taken when it equals, whole, one top-level string value of the answer parsed as one JSON object. A hook text that is neither a literal part of the answer nor such a value is still dropped, as is a value holding a NUL character or a lone surrogate; known names are masked as before and a protected turn still sends no app frames. No migration, no new setting, no new dependency.
+
 ## 5.12.2 - 2026-12-25
 
 - DCM-AUTH-21 (a removed password stays removed). Fixed: the `pre_save` receiver `prevent_password_wipe` restored the old password whenever an account was saved without a usable password, so `set_unusable_password()` followed by `save()` had no effect, also when the sign-in library removed the password of an unconfirmed address. The receiver is removed without replacement; saving an account without a usable password now removes the password. A person with a confirmed address and a password who signs in with Google or Microsoft keeps the password and can use both ways. Matching and connecting of provider sign-ins, settings, existing accounts and data are unchanged. No migration, no new setting, no new dependency.
