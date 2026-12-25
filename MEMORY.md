@@ -30,3 +30,7 @@ Patch-bumps (`X.Y.Z` → `X.Y.Z+1`) are the default for any change. Only minor-b
 ## Isolated-instance relay (DCM-DX-18)
 
 Code that runs inside an isolated app container runs with the dcm version the APP pins, not the host checkout: a new container-side CLI mode breaks every consumer on an older pin. Ship new loops from the host (`python -c`) on top of the container's stable functions (`relay()`), and test them against a stub module that only has the old surface. Run the dcm `backend` scope with `.venv-test/Scripts` first on PATH, otherwise the installed global dcm shadows the checkout. The relay runs with the interpreter of the global `run-dev`, so both global installs (Python313 and Python314) need the new version.
+
+## Deleting an account (DCM-AUTH-19)
+
+Receivers on delete signals also run for cascaded rows. The automatic audit writes an entry whose actor is the person being deleted, and the deletion then fails at commit: keep the deleted account out of the audit context while its rows go (`auditlog/audit_context.py`). Files in storage do not follow a cascade either; queue their removal with `transaction.on_commit`.
