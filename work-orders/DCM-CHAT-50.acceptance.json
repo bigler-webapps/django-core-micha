@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "wo": "DCM-CHAT-50",
+  "criteria": [
+    {
+      "id": "DCM-CHAT-50-T1",
+      "type": "T",
+      "scope": "backend",
+      "select": "src/django_core_micha/assistant/tests/test_dictation_access.py"
+    },
+    {
+      "id": "DCM-CHAT-50-T2",
+      "type": "T",
+      "scope": "backend",
+      "select": "src/django_core_micha/assistant/tests/test_dictation_audio.py"
+    },
+    {
+      "id": "DCM-CHAT-50-T3",
+      "type": "T",
+      "scope": "backend",
+      "select": "src/django_core_micha/assistant/tests/test_dictation_call.py"
+    },
+    {
+      "id": "DCM-CHAT-50-T4",
+      "type": "T",
+      "scope": "backend",
+      "select": [
+        "src/django_core_micha/assistant/tests/test_actor_chat_authorization.py",
+        "src/django_core_micha/assistant/tests/test_scope_list_status.py",
+        "src/django_core_micha/assistant/tests/test_removed_settings.py",
+        "src/django_core_micha/assistant/tests/test_team_pool_payer.py",
+        "tests/test_ai_guard.py",
+        "tests/test_ai_guard_abandoned_holds.py"
+      ]
+    }
+  ]
+}
