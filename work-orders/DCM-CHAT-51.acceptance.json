@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "wo": "DCM-CHAT-51",
+  "criteria": [
+    {
+      "id": "DCM-CHAT-51-T1",
+      "type": "T",
+      "scope": "backend",
+      "select": [
+        "src/django_core_micha/assistant/tests/test_subscription_route_lazy_user.py",
+        "src/django_core_micha/assistant/tests/test_subscription_route_rule.py",
+        "src/django_core_micha/assistant/tests/test_subscription_chat_rule.py",
+        "src/django_core_micha/assistant/tests/test_subscription_capability.py"
+      ]
+    }
+  ]
+}

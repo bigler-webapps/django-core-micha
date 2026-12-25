@@ -27,7 +27,9 @@ REVISION = "operator-subscription"
 
 def _current_user(user):
     """The user's current database row; the object itself when it is not a stored account. None: the account is gone."""
-    manager = getattr(type(user), "_default_manager", None)
+    # ``user.__class__``, not ``type(user)``: the lazy user of the chat socket (channels ``UserLazyObject``)
+    # reports the account class only through ``__class__``.
+    manager = getattr(user.__class__, "_default_manager", None)
     pk = getattr(user, "pk", None)
     if manager is None or pk is None:
         return user
@@ -57,7 +59,7 @@ def check_subscription_evidence(user, workload, chat=None, *, precreation=False,
         from django.contrib.auth import get_user_model
         if (not isinstance(user, get_user_model()) or user.pk is None or user.is_authenticated is not True):
             _refuse()
-        user = type(user)._default_manager.get(pk=user.pk)
+        user = user.__class__._default_manager.get(pk=user.pk)
         if user.is_active is not True:
             _refuse()
         if precreation:

@@ -1,5 +1,9 @@
 # Changelog
 
+## 5.12.1 - 2026-12-25
+
+- DCM-CHAT-51 (the Claude subscription route works with the lazy user of the chat socket). Fixed: the route rule read the stored account through the class of the object it was given; the user that channels `AuthMiddlewareStack` puts into `scope["user"]` is a `UserLazyObject`, so every chat turn on `claude_cli` was refused with `protected_content_unavailable`, also for an active superuser. The account is now read through the account class the object reports. Who may use the route is unchanged: an anonymous user, a removed account and a demoted or deactivated one stay refused. No migration, no new setting, no new dependency.
+
 ## 5.12.0 - 2026-12-25
 
 - DCM-RCPT-6 (read receipts with Claude again, and keep the consent per provider). One additive migration: `dcm_receipts.0002` (nullable column `providers` on `ReceiptConsent`; no data change, older code runs on the new schema). No new dependency. Contract in `docs/design/receipts.md` (Consent).
