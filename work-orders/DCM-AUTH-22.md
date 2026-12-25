@@ -93,4 +93,6 @@ Row DCM-AUTH-22. The push to `main` publishes the next minor version (normal flo
 
 ## Gate record
 
+Gate #1 approved by the operator 2026-12-26 (chat "AUTH-Aufgaben koordinieren", answer "Freigeben" to the question whether to approve DCM-AUTH-22; it covers the implementation and its release as a minor version on PyPI, and Part A as of db2183c).
+
 ## Completion
