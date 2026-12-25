@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "wo": "DCM-AUTH-22",
+  "criteria": [
+    {
+      "id": "DCM-AUTH-22-T1",
+      "type": "T",
+      "scope": "backend",
+      "select": "src/django_core_micha/billing/tests/test_account_deletion.py"
+    },
+    {
+      "id": "DCM-AUTH-22-T2",
+      "type": "T",
+      "scope": "backend",
+      "select": [
+        "tests/test_account_self_deletion.py",
+        "tests/test_account_deletion_confirmation.py",
+        "tests/test_account_deletion_mail_code.py",
+        "tests/test_account_deletion_sign_in_confirmation.py",
+        "tests/test_account_deletion_attachments.py"
+      ]
+    },
+    {
+      "id": "DCM-AUTH-22-T3",
+      "type": "T",
+      "scope": "backend",
+      "select": [
+        "src/django_core_micha/billing/tests/test_ai_metering_account_deletion.py",
+        "src/django_core_micha/billing/tests/test_ai_metering_flow.py",
+        "src/django_core_micha/billing/tests/test_purchase_sync.py",
+        "src/django_core_micha/billing/tests/test_purchase_checkout.py",
+        "src/django_core_micha/billing/tests/test_checkout_restart.py",
+        "src/django_core_micha/billing/tests/test_team_membership.py",
+        "src/django_core_micha/billing/tests/test_team_pool.py",
+        "src/django_core_micha/billing/tests/test_operator_endpoints.py",
+        "tests/test_usage_report.py",
+        "tests/test_usage_report_without_billing.py"
+      ]
+    }
+  ]
+}
