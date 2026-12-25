@@ -56,6 +56,22 @@ class DeviceActionThrottle(UserRateThrottle):
         return (api_settings.DEFAULT_THROTTLE_RATES or {}).get(self.scope) or DEFAULT_DEVICE_ACTION_RATE
 
 
+DEFAULT_DICTATION_RATE = "120/hour"
+
+
+class DictationThrottle(UserRateThrottle):
+    """Limits the dictation recordings of one signed-in person (DCM-CHAT-50).
+
+    Rate `assistant_dictation`, `120/hour` by default, also when an app's own rates lack the scope. An app adjusts
+    it through its `DEFAULT_THROTTLE_RATES`.
+    """
+
+    scope = "assistant_dictation"
+
+    def get_rate(self):
+        return (api_settings.DEFAULT_THROTTLE_RATES or {}).get(self.scope) or DEFAULT_DICTATION_RATE
+
+
 class _BodyKeyedScopedRateThrottle(ScopedRateThrottle):
     """Shared base for per-body-field scoped throttles.
 

@@ -34,3 +34,7 @@ Code that runs inside an isolated app container runs with the dcm version the AP
 ## Deleting an account (DCM-AUTH-19)
 
 Receivers on delete signals also run for cascaded rows. The automatic audit writes an entry whose actor is the person being deleted, and the deletion then fails at commit: keep the deleted account out of the audit context while its rows go (`auditlog/audit_context.py`). Files in storage do not follow a cascade either; queue their removal with `transaction.on_commit`.
+
+## Dictation and ffmpeg (DCM-CHAT-50)
+
+The dictation code measures recordings with `ffmpeg`/`ffprobe`. Put both on PATH for local test runs; without them the audio tests skip, and GitHub's Ubuntu runner has none, so the release run does not cover them. A recording's length must come from the decoded samples, not from container timestamps (`asetpts=N/SR/TB`, `-flags2 +skip_manual`, `-ignore_editlist 1` for MP4): gaps, edit lists and joined files otherwise shorten the measurement.

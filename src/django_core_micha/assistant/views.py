@@ -11,7 +11,7 @@ from rest_framework.views import APIView
 
 from django_core_micha.ai_policy import app_config
 
-from . import model_choice
+from . import dictation_setting, model_choice
 from .hooks import can_access_scope
 from .access import can_view_chat
 from .models import AssistantChat
@@ -70,9 +70,15 @@ class AvailabilityView(APIView):
     def get(self,request):
         if "scope" in request.query_params:
             if not can_access_scope(request.user,request.query_params.get("scope","")): return _problem("not_found",404)
-        if not app_config.served(): return Response({"status":"unavailable","reason":"not_served"})
-        if not model_choice.released_models(request.user): return Response({"status":"unavailable","reason":"no_model_enabled"})
-        return Response({"status":"available","reason":None})
+        if not app_config.served(): return self._answer("unavailable","not_served")
+        if not model_choice.released_models(request.user): return self._answer("unavailable","no_model_enabled")
+        return self._answer("available",None)
+    @staticmethod
+    def _answer(state,reason):
+        body={"status":state,"reason":reason}
+        dictation=dictation_setting.status_payload()  # absent unless the app switched dictation on
+        if dictation is not None: body["dictation"]=dictation
+        return Response(body)
 
 class ChatListCreateView(APIView):
     permission_classes=[IsAuthenticated]

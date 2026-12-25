@@ -376,6 +376,8 @@ REST_FRAMEWORK = {
         # DCM-PWA-1: device actions per signed-in person (offline.actions.run_action).
         # Ordinary calls without X-Action-Id are not counted.
         "device_action": "600/hour",
+        # DCM-CHAT-50: dictation recordings per signed-in person (assistant dictation route).
+        "assistant_dictation": "120/hour",
     },
 }
 
