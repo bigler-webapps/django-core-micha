@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "wo": "DCM-CHAT-53",
+  "criteria": [
+    {
+      "id": "DCM-CHAT-53-T1",
+      "type": "T",
+      "scope": "backend",
+      "select": "src/django_core_micha/assistant/tests/test_subscription_chat_protection.py"
+    },
+    {
+      "id": "DCM-CHAT-53-T2",
+      "type": "T",
+      "scope": "backend",
+      "select": [
+        "src/django_core_micha/assistant/tests/test_protected_input.py",
+        "src/django_core_micha/assistant/tests/test_protected_input_context_and_replay.py",
+        "src/django_core_micha/assistant/tests/test_chat_masking_modes.py",
+        "src/django_core_micha/assistant/tests/test_chat_selection_boundaries.py"
+      ]
+    }
+  ]
+}
