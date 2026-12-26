@@ -404,13 +404,6 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
             protected = True
             await emit({"type": "notice", "code": "protected_history_unverified"})
             raise DriverError("protected_content_unavailable")
-        if on_subscription and any(old_turn.protected_replay is not None and not isinstance(old_turn.protected_input, dict)
-                             for old_turn in history_turns):
-            # A turn made protected by a tool result or context carries no grant binding, so it is never
-            # replayed to the subscription route (turns with a protected input are bound by their digest).
-            protected = True
-            await emit({"type": "notice", "code": "protected_history_unverified"})
-            raise DriverError("protected_content_unavailable")
         declared_protected_tools = any(getattr(tool, "protected", False) for tool in tools)
         if declared_protected_tools and (turn.driver not in protectable or (is_cli and disclosure is None)):
             # A protected tool reaches the subscription route only through a resolved masking session.

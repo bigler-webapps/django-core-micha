@@ -6,11 +6,14 @@ import asyncio
 import json
 import logging
 import os
+import re
+from collections import OrderedDict
 
 import pytest
 from asgiref.sync import async_to_sync
 
-from django_core_micha.assistant import turns
+from django_core_micha.ai_policy.masking import MaskingProfile
+from django_core_micha.assistant import disclosure, turns
 from django_core_micha.assistant.disclosure import FieldSelection, ProtectedPayload
 from django_core_micha.assistant.drivers.base import DriverError
 from django_core_micha.assistant.hooks import AfterTurnResult, ToolSpec
@@ -330,22 +333,118 @@ def test_the_second_turn_replays_masked_history_only(cli):
     assert PRIVATE not in cli.fake.sent()
 
 
-def test_a_turn_made_protected_by_a_tool_result_is_not_replayed(cli, monkeypatch):
-    # No protected input: only the tool result made this turn protected, so nothing binds it to the route.
+def protected_tool_turn(cli, monkeypatch, selected_value="synthetic note"):
+    """A first turn made protected only by a tool result (no protected input)."""
     cli.settings.DCM_ASSISTANT_PROTECTED_INPUT = lambda *_: None
-    payload = ProtectedPayload("test-source", "tool", "v1", {"date": "synthetic date"})
+    payload = ProtectedPayload("test-source", "tool", "v1", {"date": "synthetic date", "selected": selected_value})
     monkeypatch.setattr(turns, "tools_for_chat", lookup_tool(lambda *_: (payload, [])))
+
+
+def test_a_turn_made_protected_by_a_tool_result_is_replayed(cli, monkeypatch):
+    protected_tool_turn(cli, monkeypatch)
     cli.fake.tool = ("lookup", {})
-    cli.run("ask")
+    cli.run("first question")
     assert cli.fake.tool_answers[0]["status"] == "ok"
+    first = AssistantTurn.objects.get(chat=cli.chat)
+    assert first.protected_replay and not first.protected_input
     cli.fake.tool = None
+    cli.run("follow-up")
+    assert cli.fake.calls == 2
+    history = json.loads(cli.fake.requests[1])["history"]
+    assert history == [{"role": "user", "content": "first question"},
+                       {"role": "assistant", "content": "Synthetic answer"}]
+    assert "synthetic date" not in cli.fake.sent()
+    assert all("--resume" not in argv for argv in cli.fake.argv)
+
+
+def test_a_tool_protected_turn_from_the_paid_route_is_replayed_after_switching(cli, monkeypatch):
+    from django_core_micha.assistant.drivers import openai_api
+    from django_core_micha.assistant.tests.test_protected_provider_disclosure import CapturingProvider
+    declare(cli.settings, {"chat": cli_ready("standard", routes=("openai_api", "claude_cli"))})
+    provider = CapturingProvider(use_tool=True)
+    monkeypatch.setattr(turns, "_make_driver", lambda name, *_: openai_api.OpenAIDriver(provider)
+                        if name == "openai_api" else cli.fake.driver())
+    protected_tool_turn(cli, monkeypatch)
+    AssistantChat.objects.filter(pk=cli.chat.pk).update(selected_driver="openai_api", selected_model=OPENAI_MODEL)
+    cli.run("first question")
+    stored = AssistantTurn.objects.get(chat=cli.chat)
+    assert stored.protected_replay
+    assert stored.assistant_text
+    AssistantChat.objects.filter(pk=cli.chat.pk).update(selected_driver="claude_cli", selected_model=CLAUDE_MODEL)
+    cli.run("follow-up")
+    assert cli.fake.calls == 1
+    history = json.loads(cli.fake.requests[0])["history"]
+    assert history[0] == {"role": "user", "content": "first question"}
+    assert history[1] == {"role": "assistant", "content": stored.assistant_text}
+    assert "synthetic date" not in cli.fake.sent()
+
+
+def test_a_release_refused_on_the_second_call_sends_nothing_to_the_cli(cli, monkeypatch, protected_setup):  # noqa: F811
+    protected_tool_turn(cli, monkeypatch)
+    cli.fake.tool = ("lookup", {})
+    cli.run("first question")
+    cli.fake.tool = None
+    protected_setup["release_allowed"] = False
     frames = []
 
     async def collect(frame):
         frames.append(frame)
     with pytest.raises(DriverError, match=REFUSED):
         cli.run("follow-up", collect)
-    assert cli.fake.calls == 1 and {"type": "notice", "code": "protected_history_unverified"} in frames
+    assert cli.fake.calls == 1 and not any("follow-up" in request for request in cli.fake.requests)
+    assert {"type": "notice", "code": "protected_history_unverified"} not in frames
+
+
+def test_a_masking_profile_changed_after_the_first_turn_refuses_the_replay(cli, monkeypatch):
+    protected_tool_turn(cli, monkeypatch)
+    cli.fake.tool = ("lookup", {})
+    cli.run("first question")
+    cli.fake.tool = None
+    category = cli.settings.DCM_ASSISTANT_PROTECTED_CATEGORIES["test-source"]
+    revised = MaskingProfile("baseline", 6, 1, {"person_name": False, "birth_date": False}, True)
+    monkeypatch.setattr(disclosure, "_profile", lambda _: (category, revised))
+    with pytest.raises(DriverError, match=REFUSED):
+        cli.run("follow-up")
+    assert cli.fake.calls == 1 and not any("follow-up" in request for request in cli.fake.requests)
+
+
+def test_a_turn_made_protected_only_by_the_turn_context_is_replayed(cli, monkeypatch):
+    cli.settings.DCM_ASSISTANT_PROTECTED_INPUT = lambda *_: None
+    monkeypatch.setattr(turns, "build_turn_context", context_payload())
+    first = cli.run("first question")
+    assert not first.protected_input
+    follow_up = cli.run("follow-up")
+    assert cli.fake.calls == 2 and follow_up.assistant_text == "Synthetic answer"
+    history = json.loads(cli.fake.requests[1])["history"]
+    assert history == [{"role": "user", "content": "first question"},
+                       {"role": "assistant", "content": first.assistant_text}]
+    assert "synthetic date" not in cli.fake.sent()
+
+
+def test_a_masked_name_of_an_earlier_answer_is_not_sent_in_the_clear(cli, monkeypatch):
+    category = cli.settings.DCM_ASSISTANT_PROTECTED_CATEGORIES["test-source"]
+    names_as_tokens = MaskingProfile("baseline", 5, 1, {"person_name": True, "birth_date": False}, True)
+    monkeypatch.setattr(disclosure, "_profile", lambda _: (category, names_as_tokens))
+    monkeypatch.setattr(disclosure, "_cache", OrderedDict())
+    protected_tool_turn(cli, monkeypatch, selected_value=PRIVATE)
+    call_bridge, tokens = cli.fake.call_bridge, []
+
+    async def answer_with_the_token(*args):
+        # The provider only ever sees the token, so its answer can only quote the token.
+        result = await call_bridge(*args)
+        tokens.append(re.search(r"\[NAME_[0-9a-f]{32}\]", json.dumps(result)).group())
+        cli.fake.answers = [f"The note names {tokens[-1]}"]
+        return result
+
+    monkeypatch.setattr(cli.fake, "call_bridge", answer_with_the_token)
+    cli.fake.tool = ("lookup", {})
+    first = cli.run("first question")
+    assert tokens and first.protected_names  # the app can restore the name for the reader
+    cli.fake.tool = None
+    cli.run("follow-up")
+    assert cli.fake.calls == 2
+    assert PRIVATE not in cli.fake.sent()
+    assert json.loads(cli.fake.requests[1])["history"][1]["content"] == f"The note names {tokens[0]}"
 
 
 def test_history_created_on_the_paid_route_is_not_replayed_to_the_cli(cli, monkeypatch):
