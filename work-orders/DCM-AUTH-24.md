@@ -87,4 +87,6 @@ Patch release; confirm it on PyPI. Report that apps receive it with their next p
 
 ## Gate record
 
+Gate #1 approved by the operator 2026-12-27 (chat "AUTH-Aufgaben koordinieren", answer "Freigeben und starten" to the question whether to approve and start DCM-AUTH-24 and have it published as a patch version; it covers Part A as of 7d5876f).
+
 ## Completion
