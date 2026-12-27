@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "wo": "DCM-AUTH-25",
+  "criteria": [
+    {
+      "id": "DCM-AUTH-25-T1",
+      "type": "T",
+      "scope": "backend",
+      "select": "tests/test_support_request_permissions.py"
+    },
+    {
+      "id": "DCM-AUTH-25-T2",
+      "type": "T",
+      "scope": "backend",
+      "select": [
+        "tests/test_auth_policy_threshold.py",
+        "tests/test_auth_perf.py"
+      ]
+    }
+  ]
+}
