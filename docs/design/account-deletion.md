@@ -218,6 +218,11 @@ every app:
 - function off: `403 {"code": "Auth.ACCOUNT_DELETION_BY_OTHER_ADMIN", "detail": "..."}`; another
   administrator has to delete the account.
 
+`PATCH` and `PUT .../users/<id>/` of one's own row are refused for everybody who manages users,
+superusers included, when the value that would be saved makes the account inactive (5.15.1,
+DCM-AUTH-24): `403 {"code": "Auth.OWN_ACCOUNT_DEACTIVATION", "detail": "..."}`; another
+administrator has to do it. Nothing of the request is saved.
+
 Deleting other people's accounts is unchanged.
 
 ## Confirming an account without a password

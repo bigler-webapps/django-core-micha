@@ -434,6 +434,23 @@ class BaseUserViewSet(AccountDeletionActionsMixin, InviteActionsMixin, viewsets.
             # behaves like `current()`: only the (already allowlisted)
             # submitted fields change, nothing is reset to a default.
             kwargs["partial"] = True
+        elif is_self_edit:
+            # DCM-AUTH-24: an administrator (superuser included) cannot lock
+            # themselves out. Decided here, on the value the serializer would
+            # save (spellings like "false" or 0, and a form-encoded PUT that
+            # leaves the field out, all arrive as False), and before any saving
+            # step, so an app that replaces `perform_update` is covered too.
+            check = self.get_serializer(
+                instance, data=request.data, partial=kwargs.get("partial", False)
+            )
+            check.is_valid(raise_exception=True)
+            if "is_active" in check.validated_data and not check.validated_data["is_active"]:
+                raise PermissionDenied(
+                    {
+                        "code": "Auth.OWN_ACCOUNT_DEACTIVATION",
+                        "detail": "Cannot deactivate your own account. Another administrator has to do it.",
+                    }
+                )
         return super().update(request, *args, **kwargs)
 
     def destroy(self, request, *args, **kwargs):

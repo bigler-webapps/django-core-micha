@@ -32,16 +32,25 @@ class _WideningUserViewSet(BaseUserViewSet):
         return get_user_model().objects.all()
 
 
+class _OwnSaveUserViewSet(BaseUserViewSet):
+    # Like an app that replaces the saving step without calling the shared one.
+    serializer_class = _MinimalUserSerializer
+
+    def perform_update(self, serializer):
+        serializer.save()
+
+
 _view = _UserViewSet.as_view(
     {"get": "retrieve", "patch": "partial_update", "put": "update", "delete": "destroy"}
 )
 _wide_view = _WideningUserViewSet.as_view(
     {"patch": "partial_update", "put": "update", "delete": "destroy"}
 )
+_own_save_view = _OwnSaveUserViewSet.as_view({"patch": "partial_update", "put": "update"})
 
 
-def _authed(method, path, user, data=None):
-    request = getattr(APIRequestFactory(), method)(path, data)
+def _authed(method, path, user, data=None, format=None):
+    request = getattr(APIRequestFactory(), method)(path, data, format=format)
     request.session = {}
     force_authenticate(request, user=user)
     return request
@@ -88,6 +97,68 @@ def admin(db):
         email="admin@example.com",
         password="testpassword123",
         is_superuser=True,
+    )
+
+
+@pytest.fixture(params=["role", "superuser"])
+def self_admin(request, db, settings):
+    if request.param == "superuser":
+        return get_user_model().objects.create_user(
+            username="own-admin", email="own-admin@example.com", password="x", is_superuser=True
+        )
+    # No Profile model in these settings: the default role decides the level.
+    settings.DEFAULT_ROLE_CODE = "admin"
+    return get_user_model().objects.create_user(
+        username="own-admin", email="own-admin@example.com", password="x"
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("view", [_view, _own_save_view], ids=["shared", "own_perform_update"])
+@pytest.mark.parametrize("method", ["patch", "put"])
+@pytest.mark.parametrize(
+    "data,format",
+    [
+        ({"first_name": "Nope", "is_active": False}, None),
+        ({"first_name": "Nope", "is_active": "false"}, "json"),
+        ({"first_name": "Nope", "is_active": 0}, "json"),
+        ({"first_name": "Nope"}, None),
+    ],
+    ids=["false", "string_false", "zero", "put_form_field_left_out"],
+)
+def test_admin_own_deactivation_is_refused(self_admin, view, method, data, format):
+    if method == "patch" and "is_active" not in data:
+        pytest.skip("a PATCH that leaves the field out does not touch it")
+    request = _authed(method, f"/users/{self_admin.pk}/", self_admin, data, format=format)
+    response = view(request, pk=self_admin.pk)
+
+    assert response.status_code == 403
+    assert response.data["code"] == "Auth.OWN_ACCOUNT_DEACTIVATION"
+    assert "administrator" in str(response.data["detail"])
+    self_admin.refresh_from_db()
+    assert self_admin.is_active is True
+    assert self_admin.first_name == ""
+
+
+@pytest.mark.django_db
+def test_admin_changes_own_name_with_patch_and_put_with_is_active_true(self_admin):
+    request = _authed("patch", f"/users/{self_admin.pk}/", self_admin, {"first_name": "Patched"})
+    assert _view(request, pk=self_admin.pk).status_code == 200
+    self_admin.refresh_from_db()
+    assert self_admin.first_name == "Patched"
+
+    request = _authed(
+        "put",
+        f"/users/{self_admin.pk}/",
+        self_admin,
+        {"first_name": "Put", "last_name": "Name", "is_active": True},
+    )
+    assert _view(request, pk=self_admin.pk).status_code == 200
+    self_admin.refresh_from_db()
+    assert (self_admin.first_name, self_admin.last_name, self_admin.is_active) == (
+        "Put",
+        "Name",
+        True,
     )
 
 

@@ -252,9 +252,9 @@ def test_level_two_self_edit_rules_remain_in_force(users):
     assert actor.first_name == "Self"
 
     response = _call_crud("patch", actor, actor, {"is_active": False})
-    assert response.status_code == 200
+    assert response.status_code == 403
     actor.refresh_from_db()
-    assert actor.is_active is False
+    assert actor.is_active is True
 
 
 @pytest.mark.django_db
