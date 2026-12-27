@@ -42,3 +42,7 @@ Saving an account with an empty or unusable password removes the password; no re
 ## Dictation and ffmpeg (DCM-CHAT-50)
 
 The dictation code measures recordings with `ffmpeg`/`ffprobe`. Put both on PATH for local test runs; without them the audio tests skip, and GitHub's Ubuntu runner has none, so the release run does not cover them. A recording's length must come from the decoded samples, not from container timestamps (`asetpts=N/SR/TB`, `-flags2 +skip_manual`, `-ignore_editlist 1` for MP4): gaps, edit lists and joined files otherwise shorten the measurement.
+
+## Route tests against the core URLs (DCM-AUTH-25)
+
+`tests/settings.py` sets no `ROOT_URLCONF`, so `pytest.mark.urls` fails at setup; set `settings.ROOT_URLCONF = "tests.urls_social"` in a fixture. There the recovery routes are `/api/support/recovery-requests/`, not `/api/recovery-requests/`.
