@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "wo": "DCM-AUTH-24",
+  "criteria": [
+    {
+      "id": "DCM-AUTH-24-T1",
+      "type": "T",
+      "scope": "backend",
+      "select": "tests/test_self_edit_delete_restriction.py"
+    },
+    {
+      "id": "DCM-AUTH-24-T2",
+      "type": "T",
+      "scope": "backend",
+      "select": [
+        "tests/test_user_rank_rule.py",
+        "tests/test_account_self_deletion.py"
+      ]
+    }
+  ]
+}
