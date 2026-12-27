@@ -78,7 +78,7 @@ from .throttles import (
     PerAccessCodeScopedRateThrottle,
     PerEmailScopedRateThrottle,
 )
-from .permissions import IsSupportAgent, IsAssignedSupportOrAdmin
+from .permissions import IsSupportAgent
 
 User = get_user_model()
 
@@ -992,11 +992,19 @@ class RecoveryRequestViewSet(viewsets.ReadOnlyModelViewSet):
     def get_permissions(self):
         if self.action == "recovery_login":
             return [AllowAny()]
-        if self.action in ("list", "retrieve"):
+        if self.action in ("list", "retrieve", "approve", "reject"):
             return [IsSupportAgent()]
-        if self.action in ("approve", "reject"):
-            return [IsAssignedSupportOrAdmin()]
         return super().get_permissions()
+
+    def _refuse_own_request(self, request, rr):
+        # Nobody decides the own request, superusers included.
+        if rr.user_id == request.user.pk:
+            raise PermissionDenied(
+                {
+                    "code": "Auth.OWN_RECOVERY_REQUEST",
+                    "detail": "Cannot decide your own recovery request. Another person has to decide it.",
+                }
+            )
 
     def get_queryset(self):
         qs = super().get_queryset()
@@ -1012,6 +1020,7 @@ class RecoveryRequestViewSet(viewsets.ReadOnlyModelViewSet):
         # gates the class but custom permissions.py logic is not always
         # automatically invoked by DRF for detail-actions).
         self.check_object_permissions(request, rr)
+        self._refuse_own_request(request, rr)
 
         support_note = request.data.get("support_note", "")
 
@@ -1028,9 +1037,10 @@ class RecoveryRequestViewSet(viewsets.ReadOnlyModelViewSet):
     def reject(self, request, pk=None):
         rr = self.get_object()
         self.check_object_permissions(request, rr)
+        self._refuse_own_request(request, rr)
 
         support_note = request.data.get("support_note", "")
-        
+
         # Call Service
         services.reject_recovery_request(request, rr, support_note)
         

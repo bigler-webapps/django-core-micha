@@ -22,6 +22,7 @@ from .permissions import (
     can_view_users_admin,
     can_write_auth_policy,
     can_manage_support_agents,
+    can_view_support,
 )
 
 User = get_user_model()
@@ -303,9 +304,6 @@ class BaseUserSerializer(serializers.ModelSerializer):
                 "can_view_support": False,
             }
 
-        profile = getattr(user, "profile", None)
-        is_support_agent = bool(getattr(profile, "is_support_agent", False))
-
         return {
             "can_view_users": can_view_users_admin(user, request=request),
             "can_invite": can_view_invite_admin(user, request=request),
@@ -315,8 +313,8 @@ class BaseUserSerializer(serializers.ModelSerializer):
             "can_send_invites": can_send_admin_invites(user, request=request),
             "can_manage_access_codes": has_access_code_admin_rights(user, request=request),
             "can_manage_signup_qr": can_manage_signup_qr(user, request=request),
-            # Support-UI: Support-Agent ODER jemand, der Support-Agent-Rollen verwalten darf
-            "can_view_support": is_support_agent or can_manage_support_agents(user, request=request),
+            # Same rule as reading and deciding recovery requests.
+            "can_view_support": can_view_support(user, request=request),
         }
     
     def get_available_roles(self, obj) -> list[str]:

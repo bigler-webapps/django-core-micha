@@ -153,39 +153,47 @@ class IsAccessCodeAdminOrSuperuser(permissions.BasePermission):
         )
 
 
+def can_view_support(user, request=None) -> bool:
+    """The one rule for the support tab, and for reading and deciding recovery requests.
+
+    Allowed: support agents, people who may manage support agents, and superusers.
+    An administrator whose session does not satisfy the admin policy is refused.
+    Without a request context the answer is False (the policy cannot be judged).
+    """
+    if request is None:
+        return False
+    if not user or not getattr(user, "is_authenticated", False):
+        return False
+    if not _admin_policy_satisfied(user, request=request):
+        return False
+    if getattr(user, "is_superuser", False):
+        return True
+    profile = getattr(user, "profile", None)
+    if getattr(profile, "is_support_agent", False):
+        return True
+    return base_can_manage_support_agents(user)
+
+
 class IsAssignedSupportOrAdmin(BasePermission):
+    """Who may manage support agents (``can_manage_support_agents``).
+
+    The recovery routes do not use this class; they use ``IsSupportAgent``.
     """
-    Checks if the user has rights to manage support agents / recovery.
-    """
+
     def has_object_permission(self, request, view, obj):
         return can_manage_support_agents(request.user, request=request)
-    
+
     def has_permission(self, request, view):
         return can_manage_support_agents(request.user, request=request)
 
 
 class IsSupportAgent(BasePermission):
-    def has_permission(self, request, view):
-        # No request context (e.g. unusual programmatic call): deny. The shared
-        # `_admin_policy_satisfied` helper returns True for request=None as a
-        # backward-compatible default for other call sites; here we override
-        # that default because S17 explicitly gates a privileged role.
-        if request is None:
-            return False
-        user = request.user
-        if not user or not user.is_authenticated:
-            return False
-        # Support agents handle privileged recovery flows — they must satisfy
-        # the admin-policy gate (typically: admin MFA active) regardless of role.
-        # When the admin MFA policy is not active for the app, a support-agent
-        # assignment is by definition redundant (users can self-reset), so the
-        # gate effectively requires both the role AND the policy to be active.
-        if not _admin_policy_satisfied(user, request=request):
-            return False
-        if getattr(user, "is_superuser", False):
-            return True
+    """Applies ``can_view_support``; kept under this name for importers."""
 
-        profile = getattr(user, "profile", None)
-        return bool(getattr(profile, "is_support_agent", False))
+    def has_permission(self, request, view):
+        return can_view_support(getattr(request, "user", None), request=request)
+
+    def has_object_permission(self, request, view, obj):
+        return self.has_permission(request, view)
 
 

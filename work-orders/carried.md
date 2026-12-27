@@ -224,6 +224,7 @@ Accepted findings of a closing review pass that were deliberately not fixed. One
 | 2026-12-25 | DCM-CHAT-50 | `src/django_core_micha/assistant/tests/test_dictation_call.py` | no test breaks off a real TLS socket at the wall-clock limit (probed once on Windows against a local server: stalled upload, trickled headers and trickled body all ended at the limit with no thread left) | nit |
 | 2026-12-25 | DCM-CHAT-50 | `src/django_core_micha/assistant/dictation_views.py` (`_recording`) | the uploaded files are closed without guarding `close()`, so a failing close would replace the refusal | nit |
 | 2026-12-26 | DCM-AUTH-22 | `src/django_core_micha/billing/tests/test_account_deletion.py` | over 600 lines, mixing billing, route and AI caller tests; the test list and the acceptance protocol of the order name the one file, so it was not split | nit |
+| 2026-12-27 | DCM-AUTH-25 | `src/django_core_micha/auth/services.py` (`approve_recovery_request`, `reject_recovery_request`) | the refusal of the own recovery request sits in the two routes, not in the service functions; today the routes are the only callers, a future caller of the services would have to repeat it | nit |
 
 ## Resolved
 
