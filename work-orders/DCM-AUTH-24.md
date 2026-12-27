@@ -40,7 +40,9 @@ Extended `tests/test_self_edit_delete_restriction.py`:
 - the same with `"false"`, and with a form-encoded `PUT` that leaves the field out;
 - the same on a view that overrides `perform_update` without calling the shared one;
 - an administrator changes the own name with `PATCH`, and with `PUT` including `is_active: true`: saved as today.
-Existing, unchanged: the other tests of that file, `tests/test_user_rank_rule.py`, `tests/test_account_self_deletion.py`.
+Existing, unchanged: the other tests of that file, `tests/test_account_self_deletion.py`, and `tests/test_user_rank_rule.py`
+except the last assertions of `test_level_two_self_edit_rules_remain_in_force`: the own deactivation of a users manager now
+expects `403` and an account that stays active (the old expectation was the behaviour this order removes).
 
 ---
 
@@ -88,5 +90,7 @@ Patch release; confirm it on PyPI. Report that apps receive it with their next p
 ## Gate record
 
 Gate #1 approved by the operator 2026-12-27 (chat "AUTH-Aufgaben koordinieren", answer "Freigeben und starten" to the question whether to approve and start DCM-AUTH-24 and have it published as a patch version; it covers Part A as of 7d5876f).
+
+2026-12-27 Operator: in `tests/test_user_rank_rule.py` the last assertions of `test_level_two_self_edit_rules_remain_in_force` change to `403` with the account staying active; Part A, Required evidence, says so (answer "Test anpassen" to the question in the Orchestrator chat "DCM-AUTH-24 Eigenes Konto nicht selbst stilllegen").
 
 ## Completion
