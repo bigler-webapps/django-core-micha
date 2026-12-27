@@ -88,4 +88,6 @@ Tier 3: general lenses and `sec_review`, concurrently. No frontend in the diff.
 
 ## Gate record
 
+Gate #1 approved by the operator 2026-12-27 (chat "Billing Expert", reply "Alle vier freigeben" to the question whether to release the four orders BCO-AI-28, BCO-BILL-15, DCM-BILL-46 and UCM-BILL-26; implementation by the Core Expert, release as a minor version).
+
 ## Completion
