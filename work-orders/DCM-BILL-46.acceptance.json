@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "wo": "DCM-BILL-46",
+  "criteria": [
+    {
+      "id": "DCM-BILL-46-T1",
+      "type": "T",
+      "scope": "backend",
+      "select": [
+        "src/django_core_micha/billing/tests/test_purchase_details.py",
+        "src/django_core_micha/billing/tests/test_purchase_sync.py"
+      ]
+    },
+    {
+      "id": "DCM-BILL-46-T2",
+      "type": "T",
+      "scope": "backend",
+      "select": [
+        "src/django_core_micha/billing/tests/test_purchase_actions.py",
+        "src/django_core_micha/billing/tests/test_account_deletion.py"
+      ]
+    },
+    {
+      "id": "DCM-BILL-46-T3",
+      "type": "T",
+      "scope": "backend",
+      "select": [
+        "src/django_core_micha/billing/tests/test_renewal_grace.py",
+        "src/django_core_micha/billing/tests/test_purchase_expiry.py",
+        "src/django_core_micha/billing/tests/test_me_details.py",
+        "src/django_core_micha/billing/tests/test_billing_migrations.py"
+      ]
+    }
+  ]
+}
