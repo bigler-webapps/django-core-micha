@@ -12,8 +12,8 @@ from .models import AICostRecord, TokenEntry, CheckoutAttempt, CentralPurchase, 
 from .purchase_actions import PurchaseActionError, cancel, resume
 from .purchase_catalogue import entries, features_of, declared_features
 from .purchase_checkout import PurchaseCheckoutError, attempt_status, start_checkout
-from .purchase_sync import request_sync_due, sync_purchases
-from .services import access_state, token_balance, models_q_expiry
+from .purchase_sync import SUBSCRIPTION_KINDS, request_sync_due, sync_purchases
+from .services import access_end, access_state, token_balance, models_q_expiry
 from .trial import TrialError, activate_trial, trial_state
 
 _CHECKOUT_LOCALES = ("de", "en", "fr")
@@ -36,8 +36,10 @@ def _grant_origin(entry):
     return "credit"
 
 def _purchase_row(row):
+    until=access_end(row.status,row.period_end) if row.kind in SUBSCRIPTION_KINDS and not row.refunded_at else None
     return {"id":row.purchase_id,"kind":row.kind,"status":row.status,"period_end":row.period_end.isoformat() if row.period_end else None,"product_id":row.product_id,
-        "currency":row.currency,"amount_minor":row.amount_minor,"refunded_at":row.refunded_at.isoformat() if row.refunded_at else None}
+        "currency":row.currency,"amount_minor":row.amount_minor,"refunded_at":row.refunded_at.isoformat() if row.refunded_at else None,
+        "renewal_failed_at":row.renewal_failed_at.isoformat() if row.renewal_failed_at else None,"access_until":until.isoformat() if until else None}
 
 def _purchase_state(user):
     """The keys of ``me`` that describe the central purchase path."""

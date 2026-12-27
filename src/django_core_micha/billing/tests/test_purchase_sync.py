@@ -30,6 +30,39 @@ def test_every_run_fetches_the_whole_list(central):
     assert central.paths == [("GET", "/v1/purchases/")] * 2
 
 
+def test_a_changed_failed_renewal_is_written_and_an_unchanged_state_is_not_written_again(central):
+    user = make_user()
+    failed = "2026-12-01T10:00:00+00:00"
+    central.purchases = [purchase(user)]
+    sync_purchases()
+    stamp = CentralPurchase.objects.get().updated_at
+
+    sync_purchases()  # nothing changed
+    assert CentralPurchase.objects.get().updated_at == stamp
+
+    central.purchases = [dict(central.purchases[0], renewal_failed_at=failed)]  # same update time, only the value
+    sync_purchases()
+    row = CentralPurchase.objects.get()
+    assert row.renewal_failed_at.isoformat() == failed and row.updated_at > stamp
+    stamp = row.updated_at
+
+    sync_purchases()  # the same value again
+    assert CentralPurchase.objects.get().updated_at == stamp
+    assert token_balance(user) == 100
+
+
+def test_an_unusable_failed_renewal_never_keeps_a_new_state_from_being_applied(central):
+    user = make_user()
+    central.purchases = [purchase(user, renewal_failed_at="2026-12-01T10:00:00+00:00")]
+    sync_purchases()
+    later = (timezone.now() + timedelta(seconds=5)).isoformat()
+    central.purchases = [dict(central.purchases[0], status="cancel_scheduled", renewal_failed_at="garbage",
+                              updated_at=later)]
+    assert sync_purchases()["applied"] == 1
+    row = CentralPurchase.objects.get()
+    assert (row.status, row.renewal_failed_at) == ("cancel_scheduled", None)
+
+
 def test_active_subscription_grants_once_per_period(central):
     user = make_user()
     start = timezone.now() - timedelta(days=1)

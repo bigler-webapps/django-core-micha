@@ -125,6 +125,18 @@ def test_what_is_over_or_only_runs_out_does_not_stop_it(central):
     assert gone(user) and gone(seat)
 
 
+def test_a_cancelled_failed_renewal_no_longer_stops_it(central):
+    user = make_user()
+    item = purchase(user, renewal_failed_at="2026-12-01T10:00:00+00:00")
+    central.purchases = [item]
+    purchase_sync.sync_purchases()
+    assert codes(user) == ["active_subscription"]
+    central.replies[("POST", "/v1/purchases/p-1/cancel")] = (
+        200, dict(item, status="ended", updated_at=(timezone.now() + timedelta(seconds=5)).isoformat()))
+    purchase_actions.cancel(user, "p-1")
+    assert codes(user) == []
+
+
 # --- what is said ---------------------------------------------------------------------------------------------------
 
 def test_nothing_is_said_where_it_does_not_apply():

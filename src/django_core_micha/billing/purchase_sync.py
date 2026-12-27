@@ -1,5 +1,6 @@
 """Apply the current state of each central purchase; applying the same state again changes nothing."""
 import logging
+from datetime import timezone as dt_timezone
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
@@ -26,7 +27,7 @@ ENTITLING = CentralPurchase.ENTITLING
 _MAX_ID = 200  # the ledger references built from the id must fit their column
 _PRICE_FIELDS = ("currency", "amount_minor")  # informational; an unusable value is stored as null
 _STATE_FIELDS = ("product_id", "kind", "status", "period_start", "period_end", "tokens_per_period",
-                 "remote_updated_at", *_PRICE_FIELDS)
+                 "remote_updated_at", "renewal_failed_at", *_PRICE_FIELDS)
 _REQUEST_SYNC_SECONDS = 10
 _REPEAT_SYNCS = 5  # repeats per app in that time, so the repeats of many users stay bounded
 _OUTAGE_SLOTS = LocMemCache("dcm-billing-repeat-sync", {})  # per process, for repeats while the shared cache fails
@@ -50,6 +51,16 @@ def _time(value):
     if parsed is None or timezone.is_naive(parsed):
         raise InvalidPurchase("invalid_purchase")
     return parsed
+
+
+def _info_time(value):
+    """A timestamp that is information only: an unusable value is None and never invalidates the purchase."""
+    try:
+        parsed = _time(value)
+        # a date that leaves the calendar in UTC could be neither stored nor read back
+        return parsed.astimezone(dt_timezone.utc) if parsed else None
+    except (ValueError, OverflowError):
+        return None
 
 
 def _currency(value):
@@ -92,6 +103,9 @@ def parse_purchase(item):
     data["tokens_per_period"] = tokens
     data["currency"] = _currency(item.get("currency"))
     data["amount_minor"] = _amount(item.get("amount_minor"))
+    # Only a running subscription can have a failed renewal: an ended or refunded purchase never keeps the value.
+    failed = data["kind"] in SUBSCRIPTION_KINDS and data["status"] in ENTITLING
+    data["renewal_failed_at"] = _info_time(item.get("renewal_failed_at")) if failed else None
     return data
 
 

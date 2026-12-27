@@ -8,7 +8,7 @@ from django.utils import timezone
 from django_core_micha.billing.metering import reserve_ai_cost, release_ai_reservation, reconcile_ai_reservations
 from django_core_micha.billing.metering_audit import audit_ai_metering, repair_ai_carry
 from django_core_micha.billing.metering_settlement import settle_ai_reservation, reverse_ai_settlement
-from django_core_micha.billing.models import AIReservation, AISettlement, AISettlementReversal, FxRateSnapshot, TokenAccount, TokenEntry
+from django_core_micha.billing.models import CentralPurchase, AIReservation, AISettlement, AISettlementReversal, FxRateSnapshot, TokenAccount, TokenEntry
 from django_core_micha.billing.services import debit_tokens, grant_tokens, reverse_debit, record_ai_call
 
 
@@ -127,6 +127,23 @@ def test_forward_repair_whole_tokens_is_atomic(settings, funded):
 @pytest.mark.django_db
 def test_metering_migration_matches_models():
     call_command('makemigrations', 'dcm_billing', 'dcm_ai_policy', check=True, dry_run=True, verbosity=0)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_upgrade_keeps_a_stored_purchase_without_a_failed_renewal():
+    user = get_user_model().objects.create_user(username="prior-purchase")
+    target = [("dcm_billing", "0033_purchase_resume_requested_at")]
+    try:
+        executor = MigrationExecutor(connection)
+        executor.migrate(target)
+        apps = executor.loader.project_state(target).apps
+        apps.get_model("dcm_billing", "CentralPurchase").objects.create(
+            user_id=user.pk, app="sample", purchase_id="old", product_id="personal", kind="personal_monthly",
+            status="active", period_end=timezone.now())
+    finally:
+        call_command("migrate", run_syncdb=True, verbosity=0)
+    row = CentralPurchase.objects.get(purchase_id="old")
+    assert (row.status, row.renewal_failed_at) == ("active", None)
 
 
 @pytest.mark.django_db(transaction=True)

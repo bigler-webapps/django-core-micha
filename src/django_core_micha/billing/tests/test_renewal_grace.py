@@ -114,6 +114,22 @@ def test_a_renewing_subscription_keeps_everything_for_two_days_after_the_period_
         assert access_state(subscribed.people[0]).ends_at == subscribed.end
 
 
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_failed_renewal_keeps_the_two_days_of_grace_and_names_their_end(central, monkeypatch, kind):
+    subscribed = Subscribed(central, kind)
+    subscribed.restate(renewal_failed_at=timezone.now().isoformat())
+
+    travel(monkeypatch, timedelta(hours=2))
+    _assert_access(subscribed, running=True)
+    assert token_balance(subscribed.owner) == subscribed.tokens
+    row = _get(views.me, subscribed.people[0])["purchases"][0]
+    assert (row["status"], row["access_until"]) == ("active", (subscribed.end + timedelta(days=2)).isoformat())
+
+    travel(monkeypatch, timedelta(days=2))
+    _assert_access(subscribed, running=False)
+    assert token_balance(subscribed.owner) == 0
+
+
 @pytest.mark.parametrize("status", ["cancel_scheduled", "ended", "refunded"])
 @pytest.mark.parametrize("kind", KINDS)
 def test_a_subscription_that_does_not_renew_gets_no_grace(central, monkeypatch, kind, status):

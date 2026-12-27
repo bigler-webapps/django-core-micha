@@ -1,5 +1,6 @@
 """The app API of the central purchase path, through the billing URLs."""
 import json
+from datetime import timedelta
 
 import pytest
 from django.test import Client
@@ -70,7 +71,9 @@ def test_me_of_a_user_with_a_purchase(central):
     row = CentralPurchase.objects.get(purchase_id="p-1")
     assert body["purchases"] == [{"id": "p-1", "kind": "personal_monthly", "status": "active",
                                   "period_end": row.period_end.isoformat(), "product_id": "personal",
-                                  "currency": None, "amount_minor": None, "refunded_at": None}]
+                                  "currency": None, "amount_minor": None, "refunded_at": None,
+                                  "renewal_failed_at": None,
+                                  "access_until": (row.period_end + timedelta(days=2)).isoformat()}]
     assert body["trial"] == {"state": "available"}
 
 

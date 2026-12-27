@@ -20,7 +20,10 @@ class PurchaseActionError(Exception):
 
 
 def cancel(user, purchase_id):
-    """Cancel at the end of the period; returns the updated row."""
+    """Cancel at the end of the period; returns the updated row.
+
+    The service ends a subscription whose renewal failed at once (answer ``ended``); that state is taken over as is.
+    """
     return _change(user, purchase_id, "cancel_purchase")
 
 

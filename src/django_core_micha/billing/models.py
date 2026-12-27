@@ -150,6 +150,7 @@ class CentralPurchase(models.Model):
     currency=models.CharField(max_length=3,null=True,blank=True)
     amount_minor=models.PositiveBigIntegerField(null=True,blank=True)
     resume_requested_at=models.DateTimeField(null=True,blank=True)  # set before a resume reaches the service; never cleared
+    renewal_failed_at=models.DateTimeField(null=True,blank=True)  # when the central service reports the renewal as not collected; information only
     created_at=models.DateTimeField(default=timezone.now)
     updated_at=models.DateTimeField(auto_now=True)
 
