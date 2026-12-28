@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "wo": "DCM-AUTH-20",
+  "criteria": [
+    {
+      "id": "DCM-AUTH-20-T1",
+      "type": "T",
+      "scope": "backend",
+      "select": "tests/test_reauthentication_required.py"
+    },
+    {
+      "id": "DCM-AUTH-20-T2",
+      "type": "T",
+      "scope": "backend",
+      "select": [
+        "tests/test_account_without_password.py",
+        "tests/test_account_deletion_mail_code.py",
+        "tests/test_social_signup.py",
+        "tests/test_security_notifications.py"
+      ]
+    },
+    {
+      "id": "DCM-AUTH-20-T3",
+      "type": "T",
+      "scope": "backend",
+      "select": [
+        "tests/test_account_deletion_confirmation.py",
+        "tests/test_account_self_deletion.py",
+        "tests/test_account_rate_limits.py",
+        "tests/test_account_mails.py"
+      ]
+    }
+  ]
+}

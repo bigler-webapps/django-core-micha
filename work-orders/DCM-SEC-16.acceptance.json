@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "wo": "DCM-SEC-16",
+  "criteria": [
+    {
+      "id": "DCM-SEC-16-T1",
+      "type": "T",
+      "scope": "backend",
+      "select": "tests/test_recovery_request_decided_once.py"
+    },
+    {
+      "id": "DCM-SEC-16-T2",
+      "type": "T",
+      "scope": "backend",
+      "select": [
+        "tests/test_support_request_permissions.py",
+        "tests/test_account_mails.py",
+        "tests/test_single_use_cleanup_contract.py"
+      ]
+    }
+  ]
+}
