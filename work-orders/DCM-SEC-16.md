@@ -78,4 +78,6 @@ Patch release; confirm it on PyPI. Report that apps receive it with their next p
 
 ## Gate record
 
+Gate #1 approved by the operator 2026-12-28 (chat "AUTH-Aufgaben koordinieren", answer "Freigeben und starten" to the question about the drawing and the three orders DCM-SEC-16, UCM-AUTH-30, DCM-AUTH-20; text as of django-core-micha fe21525).
+
 ## Completion
