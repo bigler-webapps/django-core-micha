@@ -92,4 +92,6 @@ Patch release; confirm it on PyPI. Report the version so that jg-ferien can take
 
 ## Gate record
 
+Gate #1 approved by the operator 2026-12-28 (JG Expert chat: "Freigeben", for DCM-PERF-6 including the read-only change around `auth/security.py` and the publication as a patch version; it covers Part A as of 1f443c8).
+
 ## Completion
