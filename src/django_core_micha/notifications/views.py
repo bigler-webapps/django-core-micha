@@ -452,27 +452,30 @@ class ChannelMatrixView(views.APIView):
     permission_classes = [IsAuthenticated]
 
     @staticmethod
-    def row(user, category, channel, label_key):
+    def row(user, category, channel, label_key, *, snapshot=None, language=None):
+        """One row; a caller with many rows passes the snapshot and language it read once."""
         from .dispatch import _recipient_language
-        from .models import NotificationCategoryChannelPreference
-        from .prefs import is_channel_enabled
+        from .prefs import PreferenceSnapshot
         from .text_registry import resolve_notification_text
 
-        override = NotificationCategoryChannelPreference.objects.filter(
-            user=user, category=category, channel=channel
-        ).values_list("enabled", flat=True).first()
+        snapshot = snapshot or PreferenceSnapshot(user)
+        language = language or _recipient_language(user)
+        override = snapshot.override(category, channel)
         return {
             "category": category, "channel": channel, "label_key": label_key,
-            "label": resolve_notification_text(label_key, _recipient_language(user)) or label_key,
+            "label": resolve_notification_text(label_key, language) or label_key,
             "choice": "inherit" if override is None else ("enabled" if override else "disabled"),
-            "effective_enabled": is_channel_enabled(user, category, channel),
+            "effective_enabled": snapshot.is_enabled(category, channel),
         }
 
     def get(self, request):
-        from .prefs import iter_editable_channel_pairs
+        from .dispatch import _recipient_language
+        from .prefs import PreferenceSnapshot, iter_editable_channel_pairs
 
+        snapshot = PreferenceSnapshot(request.user)
+        language = _recipient_language(request.user)
         return Response({"results": [
-            self.row(request.user, category, channel, label_key)
+            self.row(request.user, category, channel, label_key, snapshot=snapshot, language=language)
             for (category, channel), label_key in iter_editable_channel_pairs().items()
         ]})
 

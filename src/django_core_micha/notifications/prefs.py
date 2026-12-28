@@ -8,6 +8,66 @@ from .models import (
 )
 
 
+def _resolve_channel_enabled(category, channel, *, get_override, get_default, get_legacy) -> bool:
+    """The one place of the five precedence tiers (see ``is_channel_enabled``).
+
+    The getters return the stored value or None and are called only when a higher tier
+    did not decide, so a caller that reads from the database pays only for what it needs.
+    """
+    category_override = get_override()
+    if category_override is not None:
+        return bool(category_override)
+
+    if (category, channel) in _DECLARED_ON:
+        return True
+
+    channel_default = get_default()
+    if channel_default is not None:
+        return bool(channel_default)
+
+    if channel in {"email", "push"}:
+        legacy_preference = get_legacy()
+        if legacy_preference is not None:
+            return bool(legacy_preference)
+
+    if channel not in {"email", "push"}:
+        return True
+    return False
+
+
+class PreferenceSnapshot:
+    """One person's stored choices, read with three queries for any number of pairs."""
+
+    def __init__(self, user):
+        self._overrides = {
+            (category, channel): enabled
+            for category, channel, enabled in NotificationCategoryChannelPreference.objects.filter(
+                user=user
+            ).values_list("category", "channel", "enabled")
+        }
+        self._defaults = dict(
+            NotificationChannelDefault.objects.filter(user=user).values_list("channel", "enabled")
+        )
+        self._legacy = (
+            NotificationPreference.objects.filter(user=user)
+            .values("email_opt_in", "push_opt_in")
+            .first()
+        )
+
+    def override(self, category, channel):
+        """The person's own choice for the pair, or None."""
+        return self._overrides.get((category, channel))
+
+    def is_enabled(self, category, channel) -> bool:
+        return _resolve_channel_enabled(
+            category,
+            channel,
+            get_override=lambda: self.override(category, channel),
+            get_default=lambda: self._defaults.get(channel),
+            get_legacy=lambda: None if self._legacy is None else self._legacy[f"{channel}_opt_in"],
+        )
+
+
 def is_channel_enabled(user, category, channel) -> bool:
     """Resolve a channel's enabled state through five precedence tiers.
 
@@ -27,39 +87,19 @@ def is_channel_enabled(user, category, channel) -> bool:
        (chip/todo/popup) default True.
     """
 
-    category_override = (
-        NotificationCategoryChannelPreference.objects.filter(
-            user=user,
-            category=category,
-            channel=channel,
-        )
-        .values_list("enabled", flat=True)
-        .first()
-    )
-    if category_override is not None:
-        return bool(category_override)
-
-    if (category, channel) in _DECLARED_ON:
-        return True
-
-    channel_default = (
-        NotificationChannelDefault.objects.filter(user=user, channel=channel)
-        .values_list("enabled", flat=True)
-        .first()
-    )
-    if channel_default is not None:
-        return bool(channel_default)
-
-    if channel in {"email", "push"}:
-        legacy_preference = NotificationPreference.objects.filter(user=user).values_list(
+    return _resolve_channel_enabled(
+        category,
+        channel,
+        get_override=lambda: NotificationCategoryChannelPreference.objects.filter(
+            user=user, category=category, channel=channel
+        ).values_list("enabled", flat=True).first(),
+        get_default=lambda: NotificationChannelDefault.objects.filter(
+            user=user, channel=channel
+        ).values_list("enabled", flat=True).first(),
+        get_legacy=lambda: NotificationPreference.objects.filter(user=user).values_list(
             f"{channel}_opt_in", flat=True
-        ).first()
-        if legacy_preference is not None:
-            return bool(legacy_preference)
-
-    if channel not in {"email", "push"}:
-        return True
-    return False
+        ).first(),
+    )
 
 
 _CHANNELS = {"email", "push", "chip", "todo", "popup"}

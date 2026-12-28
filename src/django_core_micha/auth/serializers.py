@@ -3,7 +3,7 @@ from rest_framework import serializers
 from .recovery import RecoveryRequest
 from django.contrib.auth import get_user_model
 
-from .security import get_user_security_state
+from .security import get_preloaded_authenticator_types, get_user_security_state
 from .roles import RolePolicy, ROLE_LEVEL_0
 from .policy import (
     AUTH_FACTOR_SINGLE,
@@ -200,7 +200,11 @@ class BaseUserSerializer(serializers.ModelSerializer):
 
     def get_security_state(self, obj):
         request = self.context.get("request")
-        return get_user_security_state(obj, request=request)
+        return get_user_security_state(
+            obj,
+            request=request,
+            authenticator_types=get_preloaded_authenticator_types(obj),
+        )
 
     def get_can_manage(self, obj) -> bool:
         """

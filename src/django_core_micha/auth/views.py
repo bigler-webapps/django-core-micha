@@ -6,6 +6,8 @@ from django.shortcuts import get_object_or_404, redirect
 from django.contrib.auth import get_user_model
 from django.conf import settings
 from django.core import signing
+from django.db.models import QuerySet
+from django.db.models.query import ModelIterable
 from django.urls import reverse
 from django.utils.translation import gettext as _
 from django.views.decorators.cache import never_cache
@@ -37,6 +39,7 @@ from django_core_micha.auth.account_deletion import offered as account_deletion_
 from django_core_micha.auth.account_deletion_views import AccountDeletionActionsMixin
 from django_core_micha.auth.account_password import has_password
 from django_core_micha.auth.roles import RolePolicy
+from django_core_micha.auth.security import prefetch_second_factors
 from django_core_micha.auth import services  # <--- Central Logic Import
 from django_core_micha.auth.methods import get_auth_methods
 from django_core_micha.auth.permissions import (
@@ -269,6 +272,24 @@ class BaseUserViewSet(AccountDeletionActionsMixin, InviteActionsMixin, viewsets.
         if can_view_users_admin(user, request=self.request):
             return queryset
         return queryset.filter(pk=user.pk)
+
+    def filter_queryset(self, queryset):
+        queryset = super().filter_queryset(queryset)
+        if getattr(self, "action", None) == "list" and self._yields_user_instances(queryset):
+            # Lists only, and after every get_queryset override: one query for
+            # the second factors of all listed people. get_object also passes here.
+            queryset = queryset.prefetch_related(prefetch_second_factors())
+        return queryset
+
+    @staticmethod
+    def _yields_user_instances(queryset):
+        """True for a plain queryset of user model instances (no list, values, union)."""
+        return (
+            isinstance(queryset, QuerySet)
+            and issubclass(queryset.model, get_user_model())
+            and issubclass(queryset._iterable_class, ModelIterable)
+            and not queryset.query.combinator
+        )
 
     def _upsert_user_for_registration(self, email: str):
         email = email.lower()

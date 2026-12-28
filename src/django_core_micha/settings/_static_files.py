@@ -50,8 +50,14 @@ def _is_vite_hashed_asset(url, settings):
         return False
 
     hash_part = match.group(1)
-    if not (re.search(r"[A-Z]", hash_part) and re.search(r"[a-z]", hash_part)):
+    has_upper = re.search(r"[A-Z]", hash_part) is not None
+    if not has_upper:
         return False
+
+    if re.search(r"[a-z]", hash_part) is None:
+        # No lower-case letter (``index-271YRHRY.js``): a hash needs digits besides the
+        # capitals, so a name of capital letters only stays short-lived.
+        return re.search(r"[0-9]", hash_part) is not None
 
     return _CAPITALIZED_WORDS.fullmatch(hash_part) is None
 

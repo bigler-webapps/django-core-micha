@@ -6,6 +6,7 @@ from django_core_micha.auth.access import is_subject_to_admin_auth_policy
 from django_core_micha.auth.recovery import RecoveryRequest
 from django_core_micha.auth.policy import get_policy_state, AUTH_FACTOR_TWO
 from django.core.mail import send_mail
+from django.db.models import Prefetch
 from django.urls import reverse
 
 logger = logging.getLogger(__name__)
@@ -73,9 +74,32 @@ def is_user_security_sufficient(user, request=None, policy=None) -> bool:
     )
 
 
-def get_user_security_state(user, request=None) -> dict:
+PRELOADED_FACTORS_ATTR = "_dcm_preloaded_authenticators"
+
+
+def prefetch_second_factors() -> Prefetch:
+    """Prefetch for a list queryset: the second factors of all listed people in one query."""
+    return Prefetch(
+        "authenticator_set",
+        queryset=Authenticator.objects.only("user_id", "type"),
+        to_attr=PRELOADED_FACTORS_ATTR,
+    )
+
+
+def get_preloaded_authenticator_types(user) -> set | None:
+    """The factor types a list query loaded for this person, or None if it did not."""
+    preloaded = getattr(user, PRELOADED_FACTORS_ATTR, None)
+    if preloaded is None:
+        return None
+    return {authenticator.type for authenticator in preloaded}
+
+
+def get_user_security_state(user, request=None, *, authenticator_types=None) -> dict:
     """
     Beschreibt, wie 'sicher' die aktuelle Session im Vergleich zur Projektpolicy ist.
+
+    ``authenticator_types`` is only for list rows whose factors were loaded for all
+    listed people at once; every other caller reads them from the database.
     """
     if not user or not user.is_authenticated:
         return {
@@ -102,9 +126,10 @@ def get_user_security_state(user, request=None) -> dict:
         current_level = "basic"
 
     # 3. Vorhandene MFA-Authenticators (nur Info)
-    authenticator_types = set(
-        Authenticator.objects.filter(user=user).values_list("type", flat=True)
-    )
+    if authenticator_types is None:
+        authenticator_types = set(
+            Authenticator.objects.filter(user=user).values_list("type", flat=True)
+        )
     has_totp = Authenticator.Type.TOTP.value in authenticator_types
     has_webauthn = Authenticator.Type.WEBAUTHN.value in authenticator_types
     has_recovery = Authenticator.Type.RECOVERY_CODES.value in authenticator_types

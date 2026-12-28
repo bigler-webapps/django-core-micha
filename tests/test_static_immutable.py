@@ -18,6 +18,8 @@ from django_core_micha.settings._static_files import immutable_file_test
         "apiClient-CJL0hVEu.css",
         "dm-sans-latin-400-normal-CW0RaeGs.woff2",
         "apiClient-BFiUcIo-.js",
+        "index-271YRHRY.js",
+        "dm-sans-latin-ext-500-normal-DR84L5F-.woff",
     ],
 )
 def test_vite_hashed_top_level_assets_are_immutable(name):
@@ -35,6 +37,11 @@ def test_vite_hashed_top_level_assets_are_immutable(name):
         "OpenSans-SemiBold.ttf",
         "pdf-template-boho-abstract.png",
         "webfont-20261021.woff2",
+        "logo512-maskable.png",
+        "gustav-haas-exact-variant1.png",
+        "index-ABCDEFGH.js",
+        "index-abcd1234.js",
+        "index-12345678.js",
     ],
 )
 def test_unhashed_top_level_assets_are_not_immutable(name):
