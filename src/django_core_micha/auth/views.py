@@ -38,6 +38,7 @@ from django_core_micha.auth.account_deletion import is_enabled as account_deleti
 from django_core_micha.auth.account_deletion import offered as account_deletion_offered
 from django_core_micha.auth.account_deletion_views import AccountDeletionActionsMixin
 from django_core_micha.auth.account_password import has_password
+from django_core_micha.auth.reauthentication import ReauthenticationActionsMixin, required_response
 from django_core_micha.auth.roles import RolePolicy
 from django_core_micha.auth.security import prefetch_second_factors
 from django_core_micha.auth import services  # <--- Central Logic Import
@@ -202,7 +203,9 @@ AUTH_POLICY_WRITABLE_FIELDS = frozenset({
 })
 
 
-class BaseUserViewSet(AccountDeletionActionsMixin, InviteActionsMixin, viewsets.ModelViewSet):
+class BaseUserViewSet(
+    ReauthenticationActionsMixin, AccountDeletionActionsMixin, InviteActionsMixin, viewsets.ModelViewSet
+):
     queryset = User.objects.all()
     serializer_class = None 
     permission_classes = [IsAuthenticated]
@@ -976,12 +979,9 @@ class PasskeyViewSet(viewsets.ViewSet):
         except ReauthenticationRequired:
             # Outside allauth's headless views the exception would become an HTML
             # redirect to the login page. Answer in the headless shape the SPA
-            # client reacts to (401 + `reauthenticate` flow); nothing was removed.
+            # client reacts to (401 + the ways this account can confirm); nothing was removed.
             # allauth's ReauthenticationResponse is not used: it needs `request.allauth.headless`, set only by headless views.
-            return Response(
-                {"status": 401, "data": {"flows": [{"id": "reauthenticate"}]}},
-                status=status.HTTP_401_UNAUTHORIZED,
-            )
+            return required_response(request.user)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 

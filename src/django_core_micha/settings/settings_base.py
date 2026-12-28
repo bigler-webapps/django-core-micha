@@ -452,6 +452,19 @@ ACCOUNT_RATE_LIMITS_DEFAULTS = {
 if not IS_LOCAL:
     ACCOUNT_RATE_LIMITS = ACCOUNT_RATE_LIMITS_DEFAULTS
 
+# Changes that can take over an account (e-mail addresses, a first password,
+# connecting and disconnecting Google or Microsoft) need a confirmation that is at most five
+# minutes old; passkeys and two-step settings need it in the library already. The ways to
+# confirm: the password, a code by mail to a confirmed address, a passkey, the authenticator
+# app, a recovery code. The code has six digits, is valid for 10 minutes and takes five wrong
+# tries. Signing in with a code stays off (ACCOUNT_LOGIN_BY_CODE_ENABLED). See
+# docs/design/reauthentication.md.
+ACCOUNT_REAUTHENTICATION_REQUIRED = True
+ACCOUNT_REAUTHENTICATION_TIMEOUT = 300
+ACCOUNT_LOGIN_BY_CODE_FORMAT = {"length": 6, "numeric": True, "dashed": False}
+ACCOUNT_LOGIN_BY_CODE_TIMEOUT = 600
+ACCOUNT_LOGIN_BY_CODE_MAX_ATTEMPTS = 5
+
 LOGIN_REDIRECT_URL = "/"
 ACCOUNT_DEFAULT_HTTP_PROTOCOL = "https"
 

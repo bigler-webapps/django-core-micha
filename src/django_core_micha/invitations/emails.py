@@ -101,6 +101,31 @@ def send_account_deletion_code_email(*, email: str, code: str, language: str | N
     message.send(fail_silently=False)
 
 
+def send_reauthentication_code_email(*, email: str, code: str, language: str | None = None) -> None:
+    """The one-time code that confirms a change of the account. No name, no
+    link. A failure raises; the caller must not log the address.
+    """
+    language = email_texts.get_pending_registration_language(language)
+    subject, body = email_texts.render_reauthentication_code_email(code, language)
+
+    if getattr(settings, "ENV_TYPE", "") == "local":
+        logger.info("[LOCAL] Confirmation code: %s", code)
+        return
+
+    from_email = getattr(settings, "INVITATIONS_FROM_EMAIL", None)
+    reply_to = getattr(settings, "INVITATIONS_REPLY_TO", None)
+    headers = {"Reply-To": reply_to} if reply_to else {}
+    message = _account_message(
+        html=render_account_mail_html("reauthentication_code", url="", language=language, code=code),
+        subject=subject,
+        body=body,
+        from_email=from_email,
+        to=[email],
+        headers=headers,
+    )
+    message.send(fail_silently=False)
+
+
 def send_invite_or_reset_email(*, user, url, is_new_user: bool) -> None:
     """
     Generic helper: nimmt User + Link, holt sich Texte aus dem emails Modul

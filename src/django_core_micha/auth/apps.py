@@ -15,6 +15,14 @@ class CoreAuthConfig(AppConfig):
 
         secure_default_admin_site()
         install_stock_throttle_identity()
+        if django_apps.is_installed("allauth.account"):
+            from django_core_micha.auth.reauthentication import (
+                install_code_try_limit,
+                install_no_resume_of_refused_change,
+            )
+
+            install_code_try_limit()
+            install_no_resume_of_refused_change()
 
         # DCM-AUTH-19: a person deletes the own account. The check reports at the start
         # a switch without the app's part (or in an app with billing); the module's

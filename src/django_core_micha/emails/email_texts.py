@@ -262,6 +262,36 @@ ACCOUNT_TEXTS = {
             "Ton code est valable 10 minutes.",
         ),
     },
+    # The one-time code that confirms a change of the account: no name, no link.
+    "reauthentication_code": {
+        "en": _text(
+            "Your confirmation code for {project_name}",
+            "Confirm your change",
+            "Hello. Your confirmation code for {project_name} is {code}.",
+            "",
+            "The code is valid for 10 minutes. If you did not ask for it, do not pass it on: sign out on "
+            "your devices, change your password and contact the support of {project_name}.",
+            "Your code is valid for 10 minutes.",
+        ),
+        "de": _text(
+            "Dein Bestätigungscode für {project_name}",
+            "Änderung bestätigen",
+            "Hallo. Dein Bestätigungscode für {project_name} lautet {code}.",
+            "",
+            "Der Code ist 10 Minuten gültig. Wenn du ihn nicht angefordert hast, gib ihn nicht weiter: melde "
+            "dich auf deinen Geräten ab, ändere dein Passwort und melde dich beim Support von {project_name}.",
+            "Dein Code ist 10 Minuten gültig.",
+        ),
+        "fr": _text(
+            "Ton code de confirmation pour {project_name}",
+            "Confirmer la modification",
+            "Bonjour. Ton code de confirmation pour {project_name} est {code}.",
+            "",
+            "Le code est valable 10 minutes. Si tu ne l'as pas demandé, ne le transmets pas : déconnecte-toi "
+            "de tes appareils, change ton mot de passe et contacte le support de {project_name}.",
+            "Ton code est valable 10 minutes.",
+        ),
+    },
 }
 
 # The line at the end of a mail; the mail about a deleted account must not say that it
@@ -304,6 +334,11 @@ DELETION_CODE_SUBJECT = _subjects("deletion_code")
 DELETION_CODE_BODY = {
     lang: f"{text['intro']}\n\n{text['note']}\n\n{ACCOUNT_FOOTER[lang]}\n"
     for lang, text in ACCOUNT_TEXTS["deletion_code"].items()
+}
+REAUTHENTICATION_CODE_SUBJECT = _subjects("reauthentication_code")
+REAUTHENTICATION_CODE_BODY = {
+    lang: f"{text['intro']}\n\n{text['note']}\n\n{ACCOUNT_FOOTER[lang]}\n"
+    for lang, text in ACCOUNT_TEXTS["reauthentication_code"].items()
 }
 
 
@@ -350,6 +385,14 @@ def render_deletion_code_email(code, language=None):
     """The mail with the one-time code for deleting the account."""
     lang = get_pending_registration_language(language)
     return _render(DELETION_CODE_SUBJECT, DELETION_CODE_BODY, lang, {**account_context(""), "code": code})
+
+
+def render_reauthentication_code_email(code, language=None):
+    """The mail with the one-time code that confirms a change of the account."""
+    lang = get_pending_registration_language(language)
+    return _render(
+        REAUTHENTICATION_CODE_SUBJECT, REAUTHENTICATION_CODE_BODY, lang, {**account_context(""), "code": code}
+    )
 
 
 def render_deleted_email(language=None):

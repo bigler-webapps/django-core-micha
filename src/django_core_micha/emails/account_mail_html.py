@@ -9,7 +9,7 @@ logger = logging.getLogger(__name__)
 
 def render_account_mail_html(kind, *, url, user=None, language=None, **values) -> str | None:
     """HTML for ``registration``, ``invite``, ``reset``, ``recovery``, ``deleted`` (no link) or
-    ``deletion_code`` (no link, takes ``code``).
+    ``deletion_code`` or ``reauthentication_code`` (no link, take ``code``).
 
     Returns None if it cannot be drawn: the plain-text mail with its link still goes out.
     """

@@ -79,6 +79,14 @@ class CoreAccountAdapter(DefaultAccountAdapter):
             logger.warning("Security notification %s failed: %s", template_prefix, type(exc).__name__)
             return None
 
+    def send_mail(self, template_prefix, email, context):
+        """The code that confirms a change is written and limited by the core."""
+        from django_core_micha.auth import reauthentication
+
+        if template_prefix == reauthentication.CODE_MAIL_TEMPLATE and context.get("reauthentication"):
+            return reauthentication.send_code(context, email)
+        return super().send_mail(template_prefix, email, context)
+
     def get_client_ip(self, request):
         client_ip = resolve_client_ip(request)
         if client_ip is None:
