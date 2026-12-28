@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "wo": "DCM-PERF-6",
+  "criteria": [
+    {
+      "id": "DCM-PERF-6-T1",
+      "type": "T",
+      "scope": "backend",
+      "select": "src/django_core_micha/notifications/tests/test_preference_queries.py"
+    },
+    {
+      "id": "DCM-PERF-6-T2",
+      "type": "T",
+      "scope": "backend",
+      "select": "tests/test_user_list_queries.py"
+    },
+    {
+      "id": "DCM-PERF-6-T3",
+      "type": "T",
+      "scope": "backend",
+      "select": "tests/test_static_immutable.py"
+    },
+    {
+      "id": "DCM-PERF-6-T4",
+      "type": "T",
+      "scope": "backend",
+      "select": [
+        "src/django_core_micha/notifications/tests/test_preference_matrix.py",
+        "src/django_core_micha/notifications/tests/test_declared_channel_defaults.py",
+        "tests/test_auth_perf.py"
+      ]
+    }
+  ]
+}
