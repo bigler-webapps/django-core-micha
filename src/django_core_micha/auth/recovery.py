@@ -133,6 +133,27 @@ class RecoveryRequest(models.Model):
             update_fields.append("support_note")
         self.save(update_fields=update_fields)
 
+    def decide(self, new_status, by=None, note=None) -> bool:
+        """Decide a PENDING request exactly once.
+
+        One conditional UPDATE on `status=PENDING` makes the decision atomic:
+        of two decisions at the same moment exactly one changes a row. Returns
+        False (and changes nothing, in the database and in memory) when the
+        request is no longer pending. `approved_at` starts the link lifetime.
+        """
+        now = timezone.now()
+        values = {"status": new_status, "resolved_by": by, "resolved_at": now}
+        if new_status == self.Status.APPROVED:
+            values["approved_at"] = now
+        if note is not None:
+            values["support_note"] = note
+        changed = type(self).objects.filter(pk=self.pk, status=self.Status.PENDING).update(**values)
+        if not changed:
+            return False
+        for field, value in values.items():
+            setattr(self, field, value)
+        return True
+
     def mark_completed(self):
         self.status = self.Status.COMPLETED
         self.resolved_at = timezone.now()

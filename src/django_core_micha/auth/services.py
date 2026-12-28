@@ -1,9 +1,10 @@
 import logging
 from django.conf import settings
 from django.contrib.auth import login as auth_login
+from django.db import transaction
 from django.urls import reverse
 from django.utils import timezone
-from rest_framework.exceptions import AuthenticationFailed, PermissionDenied
+from rest_framework.exceptions import APIException, AuthenticationFailed, PermissionDenied
 
 from django_core_micha.auth.access import can_user_authenticate
 from django_core_micha.auth.account_deletion import SUPPORT_SESSION_KEY
@@ -37,6 +38,23 @@ def send_recovery_link_to_user(rr: RecoveryRequest, recovery_url: str):
 
 # --- Business Logic ---
 
+class RecoveryRequestAlreadyDecided(APIException):
+    status_code = 409
+    default_code = "Auth.RECOVERY_REQUEST_ALREADY_DECIDED"
+
+    def __init__(self):
+        super().__init__(
+            {
+                "code": "Auth.RECOVERY_REQUEST_ALREADY_DECIDED",
+                "detail": "This recovery request has already been decided.",
+            }
+        )
+
+
+def _decide_once(recovery_request: RecoveryRequest, new_status, by, note) -> None:
+    if not recovery_request.decide(new_status, by=by, note=note):
+        raise RecoveryRequestAlreadyDecided()
+
 def approve_recovery_request(request, recovery_request: RecoveryRequest, support_note: str) -> None:
     """Approve the request, mark it APPROVED, and email the recovery link
     to the user.
@@ -49,22 +67,15 @@ def approve_recovery_request(request, recovery_request: RecoveryRequest, support
     path = reverse("mfa-recovery-complete", args=[recovery_request.token])
     recovery_url = request.build_absolute_uri(path)
 
-    # 2. Update DB
-    recovery_request.mark_resolved(
-        RecoveryRequest.Status.APPROVED,
-        by=request.user,
-        note=support_note,
-    )
-
-    # 3. Send Email
-    send_recovery_link_to_user(recovery_request, recovery_url)
+    # 2. Decide once; a request that is not pending raises the 409.
+    with transaction.atomic():
+        _decide_once(recovery_request, RecoveryRequest.Status.APPROVED, request.user, support_note)
+        # 3. The mail waits for the commit: the link is valid only then.
+        transaction.on_commit(lambda: send_recovery_link_to_user(recovery_request, recovery_url))
 
 def reject_recovery_request(request, recovery_request: RecoveryRequest, support_note: str):
-    recovery_request.mark_resolved(
-        RecoveryRequest.Status.REJECTED,
-        by=request.user,
-        note=support_note,
-    )
+    with transaction.atomic():
+        _decide_once(recovery_request, RecoveryRequest.Status.REJECTED, request.user, support_note)
 
 def perform_recovery_login(request, identifier: str, password: str, token: str):
     """
