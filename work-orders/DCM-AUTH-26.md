@@ -86,4 +86,6 @@ Minor release; confirm it on PyPI. The changelog says that every app's security 
 
 ## Gate record
 
+Gate #1 approved by the operator 2026-12-29 (chat "AUTH-Aufgaben koordinieren", answer "Freigeben und starten" to the order as committed in 49ed072).
+
 ## Completion
