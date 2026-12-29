@@ -1,3 +1,4 @@
+import copy
 from urllib.parse import urlparse
 
 from allauth.socialaccount.adapter import DefaultSocialAccountAdapter
@@ -6,6 +7,8 @@ from allauth.account.adapter import DefaultAccountAdapter
 from allauth.mfa.adapter import DefaultMFAAdapter
 from django.conf import settings
 from django.core.exceptions import PermissionDenied
+from django.utils.encoding import force_str
+from django_core_micha.emails.email_texts import get_project_name
 from django_core_micha.auth.security import get_security_level, set_security_level
 from django_core_micha.auth.social import provider_vouched_email
 from django_core_micha.auth.client_ip import resolve_client_ip
@@ -74,18 +77,46 @@ class InvitationOnlySocialAdapter(DefaultSocialAccountAdapter):
 class CoreAccountAdapter(DefaultAccountAdapter):
     def send_notification_mail(self, template_prefix, user, context=None, email=None):
         try:
-            return super().send_notification_mail(template_prefix, user, context, email)
+            # The account decides the language of the notice.
+            return super().send_notification_mail(template_prefix, user, {"user": user, **(context or {})}, email)
         except Exception as exc:
             logger.warning("Security notification %s failed: %s", template_prefix, type(exc).__name__)
             return None
 
+    def format_email_subject(self, subject):
+        """The library names the site in the prefix; the core names the app."""
+        from allauth.account import app_settings
+
+        if app_settings.EMAIL_SUBJECT_PREFIX is None:
+            return f"[{get_project_name()}] {force_str(subject)}"
+        return super().format_email_subject(subject)
+
     def send_mail(self, template_prefix, email, context):
-        """The code that confirms a change is written and limited by the core."""
+        """The code that confirms a change and the notices of a change are written by the core."""
+        from allauth.core import context as allauth_context
+        from django.contrib.sites.shortcuts import get_current_site
+
         from django_core_micha.auth import reauthentication
+        from django_core_micha.emails.security_mail import build_security_mail
 
         if template_prefix == reauthentication.CODE_MAIL_TEMPLATE and context.get("reauthentication"):
             return reauthentication.send_code(context, email)
-        return super().send_mail(template_prefix, email, context)
+        notice = build_security_mail(template_prefix, email, context, self.get_from_email())
+        if notice is not None:
+            return notice.send()
+        # A mail the core has no text for keeps the library's text, with the name of the app.
+        request = allauth_context.request
+        site = copy.copy(get_current_site(request))
+        site.name = get_project_name()
+        public_host = urlparse(getattr(settings, "PUBLIC_ORIGIN", None) or "").hostname
+        if public_host:
+            site.domain = public_host
+        elif site.domain == "example.com":
+            site.domain = site.name
+        message = self.render_mail(
+            template_prefix, email, {"request": request, "email": email, "current_site": site, **context}
+        )
+        return message.send()
 
     def get_client_ip(self, request):
         client_ip = resolve_client_ip(request)
@@ -137,6 +168,10 @@ class CoreAccountAdapter(DefaultAccountAdapter):
         return response
 
 class CoreMFAAdapter(DefaultMFAAdapter):
+    def _get_site_name(self) -> str:
+        """The name of a passkey and the issuer of an authenticator app is the app, not the site record."""
+        return get_project_name()
+
     def get_public_key_credential_rp_entity(self) -> dict[str, str]:
         # Derive RP-ID from PUBLIC_ORIGIN so it is stable regardless of how the
         # Host header arrives (direct, Vite proxy with changeOrigin:true, nginx, …).

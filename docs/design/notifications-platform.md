@@ -568,7 +568,8 @@ and `context` when present.
 
 **Look.** `NOTIFICATION_EMAIL_ACCENT` is the colour of the head and the button (contrast checked,
 default `#3D5A99`). `NOTIFICATION_EMAIL_LOGO_URL` is a path on `PUBLIC_ORIGIN` or an https
-address; without a usable one the app name stands alone. The account mails use the same layout.
+address; without a usable one the app name stands alone. The account mails and the security notices (password, address, sign-in provider, authenticator app,
+passkey, recovery codes) use the same layout.
 
 ### Browser push actions
 

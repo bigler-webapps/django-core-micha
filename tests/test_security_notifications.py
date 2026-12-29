@@ -96,7 +96,7 @@ def test_reset_and_invite_password_notifications(user, has_password):
     assert user.check_password("another-strong-password-731")
     assert len(mail.outbox) == 1
     assert mail.outbox[0].to == ["old@example.com"]
-    expected = "Password Reset" if has_password else "Password Set"
+    expected = "Your password was reset" if has_password else "A password was set for your account"
     assert expected in mail.outbox[0].subject
 
 
@@ -107,7 +107,7 @@ def test_invitation_accepted_with_an_empty_password_notifies_password_set(user):
     response = confirm(user, invite=True)
     assert response.status_code == 200
     assert len(mail.outbox) == 1
-    assert "Password Set" in mail.outbox[0].subject
+    assert "A password was set for your account" in mail.outbox[0].subject
 
 
 @pytest.mark.parametrize("existing", [True, False])
@@ -122,7 +122,8 @@ def test_allauth_password_change_and_set(user, existing):
     assert user.check_password("new-password-456")
     assert len(mail.outbox) == 1
     assert mail.outbox[0].to == ["old@example.com"]
-    assert ("Password Changed" if existing else "Password Set") in mail.outbox[0].subject
+    expected = "Your password was changed" if existing else "A password was set for your account"
+    assert expected in mail.outbox[0].subject
 
 
 def test_totp_activation_and_deactivation(user, django_capture_on_commit_callbacks):
@@ -134,12 +135,12 @@ def test_totp_activation_and_deactivation(user, django_capture_on_commit_callbac
             authenticator, _ = totp_flows.activate_totp(request, form)
         assert len(mail.outbox) == 1
         assert mail.outbox[0].to == [user.email]
-        assert "Authenticator App Activated" in mail.outbox[0].subject
+        assert "The authenticator app was switched on" in mail.outbox[0].subject
         mail.outbox.clear()
         totp_flows.deactivate_totp(request, authenticator)
     assert len(mail.outbox) == 1
     assert mail.outbox[0].to == [user.email]
-    assert "Authenticator App Deactivated" in mail.outbox[0].subject
+    assert "The authenticator app was switched off" in mail.outbox[0].subject
 
 
 def test_changed_email_notifies_previous_address(user):
@@ -178,7 +179,7 @@ def test_passkey_removal_sends_notification_and_signal(user):
     assert removed == [Authenticator.Type.WEBAUTHN]
     assert len(mail.outbox) == 1
     assert mail.outbox[0].to == [user.email]
-    assert "Security Key Removed" in mail.outbox[0].subject
+    assert "A passkey was removed" in mail.outbox[0].subject
 
 
 def test_passkey_removal_requires_recent_reauthentication(user):

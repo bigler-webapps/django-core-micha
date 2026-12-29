@@ -90,12 +90,18 @@ def format_due_date(value, language) -> str:
             moment = date.fromisoformat(value)
     except ValueError:
         return value
+    return labels(language)["due"].format(date=write_moment(moment, language))
+
+
+def write_moment(moment, language) -> str:
+    """A date or datetime in words, e.g. ``29. Dezember 2026 um 14:05 Uhr``."""
+    language = language if language in LABELS else "de"
     day = f"{moment.day}." if language == "de" else str(moment.day)
     written = f"{day} {_MONTHS[language][moment.month - 1]} {moment.year}"
     if isinstance(moment, datetime):
         clock = moment.strftime("%H:%M")
         written += {"de": f" um {clock} Uhr", "en": f" at {clock}", "fr": f" à {clock}"}[language]
-    return labels(language)["due"].format(date=written)
+    return written
 
 
 def list_subject(names, language, *, reminders=False) -> str:
