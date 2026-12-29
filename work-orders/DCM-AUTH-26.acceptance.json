@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "wo": "DCM-AUTH-26",
+  "criteria": [
+    {
+      "id": "DCM-AUTH-26-T1",
+      "type": "T",
+      "scope": "backend",
+      "select": "tests/test_security_mail_texts.py"
+    },
+    {
+      "id": "DCM-AUTH-26-T2",
+      "type": "T",
+      "scope": "backend",
+      "select": [
+        "tests/test_security_notifications.py",
+        "tests/test_account_mails.py",
+        "tests/test_reauthentication_required.py",
+        "tests/test_social_signup.py"
+      ]
+    }
+  ]
+}
