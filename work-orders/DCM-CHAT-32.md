@@ -83,5 +83,7 @@ Per `AGENTS.md` → Finalize. The completion report names the published version 
 
 ## Gate record
 
+Gate #1 approved by the operator 2026-12-30 (dcm/ucm Expertenchat, answer "Beide übergeben: Freigabe für beide; zwei Texte für den anderen Computer, dcm zuerst"; covers DCM-CHAT-32 and MAANA-AI-5).
+
 ## Completion
 
