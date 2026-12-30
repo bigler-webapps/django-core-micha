@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "wo": "DCM-CHAT-32",
+  "criteria": [
+    {
+      "id": "DCM-CHAT-32-T1",
+      "type": "T",
+      "scope": "backend",
+      "select": "src/django_core_micha/assistant/tests/test_withdrawn_release_history.py"
+    },
+    {
+      "id": "DCM-CHAT-32-T2",
+      "type": "T",
+      "scope": "backend",
+      "select": [
+        "src/django_core_micha/assistant/tests/test_protected_turn_flow.py",
+        "src/django_core_micha/assistant/tests/test_protected_input.py",
+        "src/django_core_micha/assistant/tests/test_protected_input_context_and_replay.py",
+        "src/django_core_micha/assistant/tests/test_protected_delivery.py",
+        "src/django_core_micha/assistant/tests/test_protected_reply.py",
+        "src/django_core_micha/assistant/tests/test_protected_provider_disclosure.py",
+        "src/django_core_micha/assistant/tests/test_subscription_chat_protection.py",
+        "src/django_core_micha/assistant/tests/test_chat_masking_modes.py",
+        "src/django_core_micha/assistant/tests/test_chat_selection_boundaries.py",
+        "src/django_core_micha/assistant/tests/test_mcp_disclosure.py"
+      ]
+    }
+  ]
+}

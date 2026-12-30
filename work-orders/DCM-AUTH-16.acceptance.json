@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "wo": "DCM-AUTH-16",
+  "criteria": [
+    {
+      "id": "DCM-AUTH-16-T1",
+      "type": "T",
+      "scope": "backend",
+      "select": "tests/test_exception_handler_fields.py"
+    },
+    {
+      "id": "DCM-AUTH-16-T2",
+      "type": "T",
+      "scope": "backend",
+      "select": "tests/test_drf_audit.py"
+    }
+  ]
+}

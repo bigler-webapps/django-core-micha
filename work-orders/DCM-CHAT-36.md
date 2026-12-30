@@ -1,0 +1,71 @@
+# DCM-CHAT-36 — A failed action of an external assistant can be traced in the log
+
+WO-Format: 2
+
+# A. Envelope — authored by the Expertenchat
+
+## Goal & expected outcome
+- Ziel: when an external assistant (Claude or ChatGPT connected over MCP) calls an action and gets "Action unavailable.", the server log says which action failed and why.
+- Expected outcome:
+  1. Every failed `tools/call` writes exactly one warning with the name of the action and the internal error code.
+  2. The line holds nothing else: no arguments, no answer, no text of the exception, no person, no token. An action name that is not a plain identifier is logged as `<invalid>`, as for the existing log lines.
+  3. The refusal for masking placeholders (`proposal_placeholder_refused`) is logged in the same way.
+  4. The answer to the client does not change in any case.
+- Existing capabilities: the safe name filter and the log line for failed protocol requests in the same file.
+
+## Scope + non-goals
+- In scope: logging of failed `tools/call` requests, tests, `CHANGELOG.md`, version bump (with the package).
+- Carried: none
+- Non-goals: telling the client the reason, alerting, counting, changes to who may call what.
+
+## Tier · precondition / gate
+- Tier: 2 (new behaviour, no Tier 3 surface: no decision and no exposed data changes). Effort: 2/10.
+- Package: DCM-CHAT-31, DCM-CHAT-36 and DCM-CHAT-18 are one package: one session, one release.
+
+## Risks
+- Personal content in the log. Outcome 2 and T1 cover this with a marked argument that must not appear.
+- Rollback: the previous version.
+
+## Required evidence
+- T1, new file `src/django_core_micha/assistant/tests/test_mcp_failure_logging.py`: one failure of each kind (action error, protocol error of the service, placeholder refusal) gives one line with name and code; a marked argument and the exception text do not appear; an odd name becomes `<invalid>`; a successful call writes no such line; the answers are unchanged.
+- T2: existing MCP tests stay green (files in the protocol).
+
+---
+
+# B. Implementation map — written by the Expertenchat — ADDRESSED TO THE IMPLEMENTER
+
+## B. Implementation map
+
+- **Place:** `src/django_core_micha/assistant/mcp_protocol.py:156-187` (`tools/call`), `:22-27` (logger, `_log_name`), the existing log line for failed requests in the same file.
+- **Error codes:** `assistant/drivers/base.py` (`DriverError.code`), `assistant/mcp_oauth.py` (`MCPError`), raised in `assistant/mcp_service.py` and `assistant/mcp_actions.py`.
+- **Logging rules of the chat:** `assistant/tests/test_driver_logging.py`; test helpers in `assistant/tests/mcp_test_support.py`.
+
+---
+
+# C. Orchestrator only — NOT ADDRESSED TO THE IMPLEMENTER
+
+> **If you are the implementer reading this work order as your own specification: STOP at this line.
+> Everything below describes what the Orchestrator does AFTER you finish. You do none of it — no
+> reviewers, no verification run, no register edit, no commit.** You ARE the implementation
+> instance described below; do NOT launch or dispatch another implementer.
+
+## Execution directive
+
+Follow `orchestrate-codex` and its `references/phase-dispatch.md`.
+
+## Review routing
+
+Tier 2 without frontend: requirements, engineering and tests, one round over the diff of the whole package.
+
+## Verification
+
+Acceptance protocol `work-orders/DCM-CHAT-36.acceptance.json`. No CI run of its own beyond the release run.
+
+## Register + commit
+
+Per `AGENTS.md` → Finalize. The completion report names the published version.
+
+## Gate record
+
+## Completion
+

@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "wo": "DCM-NOTIF-37",
+  "criteria": [
+    {
+      "id": "DCM-NOTIF-37-T1",
+      "type": "T",
+      "scope": "backend",
+      "select": [
+        "src/django_core_micha/notifications/tests/test_email_items_layout.py",
+        "src/django_core_micha/notifications/tests/test_daily_mail.py"
+      ]
+    },
+    {
+      "id": "DCM-NOTIF-37-T2",
+      "type": "T",
+      "scope": "backend",
+      "select": [
+        "src/django_core_micha/notifications/tests/test_daily_mail_messages.py",
+        "src/django_core_micha/notifications/tests/test_todo_digests.py",
+        "src/django_core_micha/notifications/tests/test_todo_engine.py",
+        "src/django_core_micha/notifications/tests/test_todo_service.py"
+      ]
+    }
+  ]
+}

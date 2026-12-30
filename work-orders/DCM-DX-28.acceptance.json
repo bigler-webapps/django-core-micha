@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "wo": "DCM-DX-28",
+  "criteria": [
+    {
+      "id": "DCM-DX-28-T1",
+      "type": "T",
+      "scope": "backend",
+      "select": [
+        "tests/test_health_view.py",
+        "tests/test_security_abuse_bounds.py"
+      ]
+    }
+  ]
+}
