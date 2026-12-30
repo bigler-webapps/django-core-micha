@@ -1,11 +1,11 @@
-# DCM-CHAT-32 — A withdrawn excerpt no longer ends the whole chat
+# DCM-CHAT-32 — An excerpt whose release has ended no longer ends the whole chat
 
 WO-Format: 2
 
 # A. Envelope — authored by the Expertenchat
 
 ## Goal & expected outcome
-- Ziel: a chat stays usable after an excerpt that an earlier answer used has been withdrawn. In maana interview excerpts are withdrawn regularly, and today every later turn of such a chat ends with `protected_content_unavailable`.
+- Ziel: a chat stays usable after the release of an excerpt that an earlier answer used has ended. The app decides how long a release lasts; this order settles only what happens afterwards. In maana a released passage stays in the context for the first question and ten follow-up rounds, also when the researcher removes it with the X (MAANA-AI-5). Today every turn after that end fails with `protected_content_unavailable`.
 - Expected outcome ("refused" means: the app's release check answers that this excerpt may not be used, be it withdrawn or replaced by a new source version):
   1. **The chat goes on.** A refused release that comes only from earlier completed turns does not end the turn. The person gets an answer.
   2. **All earlier answers stay in the context.** The questions and answers of earlier turns go to the provider as before, in their stored masked form, also those that discussed the refused excerpt. Nothing is removed, shortened or replaced by a marker.
@@ -20,9 +20,9 @@ WO-Format: 2
 
 ## Scope + non-goals
 - In scope: how the turn treats release records and names of earlier turns, tests, `docs/design/assistant-masking.md`, `CHANGELOG.md`, version bump.
-- Decided by the operator on 30 December 2026: all earlier answers stay in the context, although they may still reflect the content of the withdrawn excerpt; the chat shows no notice.
+- Decided by the operator on 30 December 2026: all earlier answers stay in the context, although they may still reflect the content of the withdrawn excerpt; the chat shows no notice; the passage itself stays in the context for about ten further rounds, which maana does with MAANA-AI-5 by keeping the release valid for that time. While the app's check allows a release, nothing changes in dcm.
 - Carried: none
-- Non-goals: changing or deleting stored answers; protected user messages (`DCM_ASSISTANT_PROTECTED_INPUT`); a changed masking profile; the external MCP route; summaries of protected chats (they stay switched off); any migration; any change in maana (MAANA-AI-5 adopts the version). Left open on purpose: carried rows 0a8ceeca (DCM-BILL-31) and df0ce4f2 (DCM-CHAT-47) in `turns.py`.
+- Non-goals: changing or deleting stored answers; protected user messages (`DCM_ASSISTANT_PROTECTED_INPUT`); a changed masking profile; the external MCP route; summaries of protected chats (they stay switched off); any migration; the length of a release and sending its text along in each round (both in MAANA-AI-5, which adopts the version). Left open on purpose: carried rows 0a8ceeca (DCM-BILL-31) and df0ce4f2 (DCM-CHAT-47) in `turns.py`.
 
 ## Tier · precondition / gate
 - Tier: 3 (decides which stored text of a protected chat goes to a provider after a withdrawal). Effort: 5/10.
