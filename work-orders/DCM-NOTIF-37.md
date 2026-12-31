@@ -69,5 +69,7 @@ Per `AGENTS.md` → Finalize. The completion report names the published version 
 
 ## Gate record
 
+Gate #1 approved by the operator 2026-12-31 (chat "AUTH-Aufgaben koordinieren", answer "Freigeben und starten" to the three packages): package DCM-DX-28, DCM-NOTIF-37, DCM-AUTH-16 with DCM-DX-22, including its minor or patch release.
+
 ## Completion
 

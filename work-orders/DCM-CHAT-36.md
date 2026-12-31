@@ -67,5 +67,7 @@ Per `AGENTS.md` → Finalize. The completion report names the published version.
 
 ## Gate record
 
+Gate #1 approved by the operator 2026-12-31 (chat "AUTH-Aufgaben koordinieren", answer "Freigeben und starten" to the three packages): package DCM-CHAT-31, DCM-CHAT-36, DCM-CHAT-18, including its minor or patch release. It starts after the package of DCM-DX-28 has landed.
+
 ## Completion
 
