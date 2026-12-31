@@ -221,9 +221,12 @@ class DisclosureSession:
                     if record in self._required:
                         raise ValueError
                     continue
-                if not await sync_to_async(_release_decision)(self.user, self.chat, record.category,
-                        record.release_id, record.source_version):
-                    if record in self._required:
+                args = (self.user, self.chat, record.category, record.release_id, record.source_version)
+                if not await sync_to_async(release_allowed)(*args):
+                    # `release_allowed` cannot tell a refusal from a fault of the check. Only an explicit
+                    # False of the app's callback, confirmed by a second ask, is a refusal; any other
+                    # answer or error stays fail-closed.
+                    if record in self._required or await sync_to_async(_release_decision)(*args) is not False:
                         raise ValueError
                     self._withdrawn.add(record)
         except Exception:

@@ -174,7 +174,7 @@ def test_an_invalid_stored_replay_stops_the_turn(history, cli, damage):  # noqa:
 
 
 @pytest.mark.parametrize("fault", ["missing", "raised", "nonbool", "profile", "record", "names", "capability",
-                                   "input", "fresh", "redisclose", "refused_again"])
+                                   "input", "fresh", "redisclose", "refused_again", "flapping"])
 def test_after_skipping_one_release_other_failures_still_stop_the_turn(history, cli, settings, monkeypatch, fault):
     assert history.run().protected_replay == [asdict(B)]
     latest = cli.chat.turns.order_by("-sequence").first()
@@ -186,6 +186,10 @@ def test_after_skipping_one_release_other_failures_still_stop_the_turn(history, 
         settings.DCM_ASSISTANT_PROTECTED_RELEASE_CHECK = broken
     elif fault == "nonbool":
         settings.DCM_ASSISTANT_PROTECTED_RELEASE_CHECK = lambda *_: 0
+    elif fault == "flapping":
+        # A refusal is only taken as one when the check says an explicit False twice; False then True is a fault.
+        answers = iter([False] + [True] * 20)
+        settings.DCM_ASSISTANT_PROTECTED_RELEASE_CHECK = lambda *_: next(answers)
     elif fault == "profile":
         latest.protected_replay[0]["profile_revision"] = 6
         latest.save(update_fields=["protected_replay"])
