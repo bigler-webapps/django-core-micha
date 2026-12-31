@@ -1,4 +1,4 @@
-"""Generate a first-turn title through the completion workload."""
+"""Generate a chat title from its first completed turn through the completion workload."""
 import re
 
 from asgiref.sync import sync_to_async

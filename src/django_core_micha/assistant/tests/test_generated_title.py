@@ -181,6 +181,8 @@ def test_only_successful_automatic_first_turn_schedules_title(monkeypatch, case)
     chat = AssistantChat.objects.create(owner=user, selected_driver="openai_api", selected_model="slow", selected_effort="low")
     if case == "later":
         AssistantTurn.objects.create(chat=chat, sequence=1, state="completed", user_text="old", assistant_text="old")
+        chat.title = "old"
+        chat.save(update_fields=["title"])
     if case == "user_title":
         chat.title, chat.title_source = "Mine", "user"
         chat.save(update_fields=["title", "title_source"])
@@ -201,3 +203,70 @@ def test_only_successful_automatic_first_turn_schedules_title(monkeypatch, case)
     async_to_sync(run)()
     assert scheduled == []
     assert frames[-1]["type"] == "turn"
+
+
+def _run_turns(monkeypatch, chat, user, outcomes):
+    """Run one turn per outcome and generate a title for every turn that schedules one."""
+    from django_core_micha.assistant.drivers.base import DriverError
+    remaining = list(outcomes)
+    class Driver:
+        async def stream(self, **kwargs):
+            outcome = remaining.pop(0)
+            if outcome == "failed": raise DriverError("provider_error")
+            if outcome == "stopped": raise asyncio.CancelledError
+            yield {"type": "delta", "text": "answer"}
+    monkeypatch.setattr(turns, "build_system_prompt", lambda chat: "system")
+    monkeypatch.setattr(turns, "tools_for_chat", lambda chat: [])
+    monkeypatch.setattr(turns, "_make_driver", lambda *args: Driver())
+    completion = AsyncMock(return_value=SimpleNamespace(text="Generated topic"))
+    monkeypatch.setattr(title, "acomplete", completion)
+
+    async def emit(frame): pass
+
+    async def run():
+        for number, outcome in enumerate(outcomes, start=1):
+            scheduled = []
+            try:
+                await turns.run_turn(chat, user, f"Question {number}", emit, post_completion=scheduled.append)
+            except (DriverError, asyncio.CancelledError):
+                assert outcome != "completed"
+            for turn in scheduled:
+                current = await sync_to_async(AssistantChat.objects.get)(pk=chat.pk)
+                assert current.title == f"Question {number}"
+                await title.generate_title(turn, user, current.title)
+    async_to_sync(run)()
+    chat.refresh_from_db()
+    return completion
+
+
+@pytest.mark.parametrize("outcomes,titled", [
+    (["failed", "completed"], 2),
+    (["stopped", "completed"], 2),
+    (["completed", "completed"], 1),
+])
+def test_first_completed_turn_names_the_chat_once(monkeypatch, outcomes, titled):
+    user = get_user_model().objects.create_user(username="first-completed")
+    chat = AssistantChat.objects.create(owner=user, selected_driver="openai_api", selected_model="slow", selected_effort="low")
+    completion = _run_turns(monkeypatch, chat, user, outcomes)
+    assert chat.title == "Generated topic"
+    completion.assert_awaited_once()
+    assert f"User: Question {titled}\n" in completion.await_args.kwargs["prompt"]
+
+
+def test_chosen_title_stays_after_a_failed_first_turn(monkeypatch):
+    user = get_user_model().objects.create_user(username="chosen-title")
+    chat = AssistantChat.objects.create(owner=user, title="Mine", title_source="user",
+                                        selected_driver="openai_api", selected_model="slow", selected_effort="low")
+    completion = _run_turns(monkeypatch, chat, user, ["failed", "completed"])
+    assert chat.title == "Mine"
+    completion.assert_not_awaited()
+
+
+def test_existing_chat_with_default_title_is_named_by_its_next_completed_turn(monkeypatch):
+    user = get_user_model().objects.create_user(username="old-chat")
+    chat = AssistantChat.objects.create(owner=user, selected_driver="openai_api", selected_model="slow", selected_effort="low")
+    AssistantTurn.objects.create(chat=chat, sequence=1, state="failed", user_text="one")
+    AssistantTurn.objects.create(chat=chat, sequence=2, state="completed", user_text="two", assistant_text="two")
+    completion = _run_turns(monkeypatch, chat, user, ["completed"])
+    assert chat.title == "Generated topic"
+    completion.assert_awaited_once()

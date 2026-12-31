@@ -52,4 +52,6 @@ The API returns safe failure codes such as `invalid_client`, `invalid_request`, 
 
 Access tokens last 3600 seconds. Authorization-code exchanges also return an opaque refresh token valid for 30 days. Refresh with `grant_type=refresh_token`, `client_id`, `refresh_token`, and an optional matching `resource`; rotation consumes the old token. Reuse invalidates all outstanding refresh tokens for the connection. Revocation or lost project access prevents refresh. Credentials are stored only as digests.
 
-The transport ignores unknown `tools/list` and `tools/call` parameters; pagination cursors remain unsupported. Error logs contain only sanitized method and parameter names and the error code, never values.
+The transport ignores unknown `tools/list` and `tools/call` parameters; pagination cursors remain unsupported. Error logs contain only sanitized method and parameter names, the error code and, for `tools/call`, the sanitized action name, never argument values.
+
+Every failed `tools/call` writes exactly one warning with the action name and the internal error code (DCM-CHAT-36): `MCP action failed name=... code=...` for an answer with `isError`, and for a JSON-RPC error the request-error line, which names the action. The code is where the failure started (for example `action_unavailable` or `invalid_arguments`), the placeholder refusal included. The line carries no arguments, answer, exception text, person or token; a name or code that is not a plain identifier is logged as `<invalid>`. The client answer does not tell the reason.

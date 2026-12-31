@@ -1,5 +1,11 @@
 # Changelog
 
+## 5.19.1 - 2026-12-31
+
+- DCM-CHAT-31 (chat tools with optional fields on OpenAI models). Fixed: the `openai_api` route sent every tool as a strict function, so a tool with an optional field was refused. A tool is now sent as strict only when its `input_schema` meets the strict rules (the root is an object, every object at every depth has `additionalProperties: false` and lists all its properties in `required`, and only constructs the check knows are used); every other tool is sent with `strict: false` and its schema unchanged. The decision is made per tool. Note: a closed schema that uses a keyword the check does not know (for example `default` or `oneOf`) is now sent as not strict. `response_schema` stays strict; the Anthropic and subscription routes are unchanged. An app may drop a workaround for optional tool fields with this pin.
+- DCM-CHAT-36 (failed actions of external assistants in the log). Changed: every failed MCP `tools/call` writes exactly one warning with the action name and the internal error code (`MCP action failed name=... code=...`); for a JSON-RPC error the existing request-error line is that one line and now ends with `name=...`. No arguments, answer, exception text, person or token; a name or code that is not a plain identifier is logged as `<invalid>`. The answer to the client is unchanged.
+- DCM-CHAT-18 (chat title when the first answer failed). Fixed: the first turn that completes gives a chat its automatic title, whatever its number; an existing chat that still has the default title gets one with its next completed turn. Later turns do not change it, a chosen title is never replaced, and turns with protected content get no generated title, as before. No migration, no new setting, no new dependency in this release.
+
 ## 5.19.0 - 2026-12-31
 
 - DCM-DX-28 (health check on a loaded host). Changed: `healthz` reads the migration files once per process and keeps them; which migrations the database has applied is still read in every check, so a missing migration is reported as before, also when it goes missing while the process runs. A first reading that takes longer than the limit fails only that check and is used by the next one; a failed reading is not kept. What counts as healthy, the answers, the 3 s limit and the 10 s result cache are unchanged. No migration, no new setting, no new dependency.

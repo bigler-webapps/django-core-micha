@@ -103,6 +103,7 @@ async def _mask_egress(value, disclosure, tool=None, surface="content"):
 
 
 async def invoke_mcp_action(connection_id, user_id, name, arguments):
+    refusals = []  # MCPError codes swallowed by the authorization recheck inside the tool call
     try:
         connection, user = await sync_to_async(_connection_and_user)(connection_id, user_id)
         action = await sync_to_async(_current_action)(connection, user, name)
@@ -127,7 +128,8 @@ async def invoke_mcp_action(connection_id, user_id, name, arguments):
                 _validate_arguments(safe_arguments, current_connection.project_id,
                                     current_action["group_ids"])
                 return True
-            except MCPError:
+            except MCPError as exc:
+                refusals.append(exc.code)
                 return False
 
         content, sources = await invoke_tool(
@@ -163,9 +165,13 @@ async def invoke_mcp_action(connection_id, user_id, name, arguments):
         if disclosure.active:
             await disclosure.recheck()
         return content, sources
-    except MCPError:
-        raise DriverError("access_lost") from None
-    except DriverError:
+    except MCPError as exc:
+        error = DriverError("access_lost")
+        error.origin_code = exc.code  # for the log only; the caller still sees access_lost
+        raise error from None
+    except DriverError as exc:
+        if exc.code == "access_lost" and refusals:
+            exc.origin_code = refusals[-1]
         raise
     except Exception:
         raise DriverError("provider_error") from None

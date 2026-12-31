@@ -187,7 +187,8 @@ def _finish(turn_id, text, state, error="", usage=None, trace=None, session_id=N
         turn.save(update_fields=("assistant_text", "state", "error_code", "finished_at", "usage", "usage_reported",
                                  "tool_trace", "cost_usd_micros", "context_tokens", "tool_validity_references") + protected_fields)
         chat = turn.chat
-        if state == "completed" and turn.sequence == 1 and chat.title_source == "automatic" and chat.title == TITLE_DEFAULT:
+        # The default title marks a chat without a completed turn so far, whatever this turn's number is.
+        if state == "completed" and chat.title_source == "automatic" and chat.title == TITLE_DEFAULT:
             title = re.sub(r"\s+", " ", turn.user_text).strip()
             if len(title) > 60:
                 title = title[:60].rsplit(" ", 1)[0] if " " in title[:60] else title[:60]
@@ -347,7 +348,7 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
                 selected_driver=turn.driver, selected_model=turn.model, selected_effort=turn.effort,
                 selected_source_id=turn.source_id, selected_provider=turn.provider, selected_family=turn.family)
         current = await sync_to_async(AssistantChat.objects.get)(pk=chat.pk)
-        title_pending = turn.sequence == 1 and current.title_source == "automatic" and current.title == TITLE_DEFAULT
+        title_pending = current.title_source == "automatic" and current.title == TITLE_DEFAULT
         # One counter for the whole turn (tool rounds and repairs); a failing hook ends it before any provider call.
         billing = RequestCounter(await sync_to_async(billing_project)(user, current))
         # Fail closed even if the server hook itself fails.

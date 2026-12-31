@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from .base import (DEFAULT_MAX_OUTPUT_TOKENS, DriverError, arguments_json, invoke_tool,
                    map_effort, tool_specs, open_call, pop_billing, log_provider_error,
                    log_protected_provider_error, estimate_tokens, disclosure_client, prepare_disclosure)
+from .openai_strict import is_strict_schema
 
 
 class OpenAIDriver:
@@ -23,7 +24,8 @@ class OpenAIDriver:
         if system:
             input_rows.insert(0, {"role": "system", "content": system})
         specs = [{"type": "function", "name": t["name"], "description": t["description"],
-                  "parameters": t["parameters"], "strict": True} for t in tool_specs(tools)]
+                  "parameters": t["parameters"], "strict": is_strict_schema(t["parameters"])}
+                 for t in tool_specs(tools)]
         authorize = kwargs.pop("authorize", None)
         calls = 0
         try:

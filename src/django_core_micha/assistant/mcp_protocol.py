@@ -43,7 +43,11 @@ def _object_without_duplicates(pairs):
 
 def _rpc_error(request_id, code, message, method=None, params=None):
     keys = sorted(_log_name(key) for key in params)[:10] if isinstance(params, dict) else []
-    logger.warning("MCP request error method=%s code=%s params=%s", _log_name(method), code, keys)
+    line, values = "MCP request error method=%s code=%s params=%s", [_log_name(method), code, keys]
+    if method == "tools/call":
+        line += " name=%s"
+        values.append(_log_name(params.get("name") if isinstance(params, dict) else None))
+    logger.warning(line, *values)
     return {"jsonrpc": "2.0", "id": request_id,
             "error": {"code": code, "message": message}}
 
@@ -75,6 +79,7 @@ class MCPTransportView(MCPBaseView):
 
     def post(self, request):
         method, params = None, None
+        self._action_failure = None  # (action name, internal code) of a tools/call that answers with isError
         content_type = request.META.get("CONTENT_TYPE", "").split(";", 1)[0].lower()
         try:
             content_length = int(request.META.get("CONTENT_LENGTH") or 0)
@@ -126,6 +131,10 @@ class MCPTransportView(MCPBaseView):
             encoded = json.dumps(response, separators=(",", ":")).encode("utf-8")
         if len(encoded) > MAX_MCP_RESPONSE_BYTES:
             response = _rpc_error(request_id, -32603, "Request failed.", method, params)
+        # A request error has already written the one line of this call.
+        if self._action_failure and "error" not in response:
+            name, code = self._action_failure
+            logger.warning("MCP action failed name=%s code=%s", _log_name(name), _log_name(code))
         output = Response(response)
         output["Cache-Control"] = "no-store"
         return output
@@ -167,19 +176,15 @@ class MCPTransportView(MCPBaseView):
                     "structuredContent": {"result": _safe_result_text(text), "citations": citations},
                     "isError": False,
                 }
-            except DriverError as exc:
-                if exc.code == PLACEHOLDER_REFUSED:
+            except (DriverError, MCPError) as exc:
+                self._action_failure = (params["name"], getattr(exc, "origin_code", None) or exc.code)
+                if isinstance(exc, DriverError) and exc.code == PLACEHOLDER_REFUSED:
                     # A stable code, so the client can repair the arguments instead of retrying blindly.
                     return {
                         "content": [{"type": "text", "text": PLACEHOLDER_REFUSED}],
                         "structuredContent": {"error": PLACEHOLDER_REFUSED},
                         "isError": True,
                     }
-                return {
-                    "content": [{"type": "text", "text": "Action unavailable."}],
-                    "isError": True,
-                }
-            except MCPError:
                 return {
                     "content": [{"type": "text", "text": "Action unavailable."}],
                     "isError": True,

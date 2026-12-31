@@ -19,7 +19,8 @@ WO-Format: 2
 - Non-goals: telling the client the reason, alerting, counting, changes to who may call what.
 
 ## Tier · precondition / gate
-- Tier: 2 (new behaviour, no Tier 3 surface: no decision and no exposed data changes). Effort: 2/10.
+- Tier: 3 (raised by the operator, see Gate record; the change itself has no Tier 3 surface: no decision and no exposed
+  data changes). Effort: 2/10.
 - Package: DCM-CHAT-31, DCM-CHAT-36 and DCM-CHAT-18 are one package: one session, one release.
 
 ## Risks
@@ -69,5 +70,26 @@ Per `AGENTS.md` → Finalize. The completion report names the published version.
 
 Gate #1 approved by the operator 2026-12-31 (chat "AUTH-Aufgaben koordinieren", answer "Freigeben und starten" to the three packages): package DCM-CHAT-31, DCM-CHAT-36, DCM-CHAT-18, including its minor or patch release. It starts after the package of DCM-DX-28 has landed.
 
+2026-12-31, Operator: the package is raised to Tier 3 (answer "Auf Stufe 3 heben" in the Orchestrator chat), because
+the register entry says 3; review lenses are requirements, engineering, tests and sec_review.
+
 ## Completion
 
+
+
+<!-- acceptance:begin -->
+Acceptance (tests, ; derived cause: none)
+
+| ID | Type | Status | Run time | Evidence | Reason |
+|---|---|---|---|---|---|
+| DCM-CHAT-36-T1 | T | pass | 2026-12-31 23:10 | .claude/scratch/acceptance-DCM-CHAT-36 @142c206+63d94acc; scope backend, 11 tests, batched x2; shared batch wall 33.72s; reported test time 31.57s; files/classes: src.django_core_micha.assistant.tests.test_mcp_actions 5.26s, src.django_core_micha.assistant.tests.test_mcp_failure_logging 9.81s, src.django_core_micha.assistant.tests.test_mcp_request_tolerance 0.85s, src.django_core_micha.assistant.tests.test_mcp_transport_contract 3.94s, src.django_core_micha.assistant.tests.test_propose_placeholders 11.72s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup |  |
+| DCM-CHAT-36-T2 | T | pass | 2026-12-31 23:10 | .claude/scratch/acceptance-DCM-CHAT-36 @142c206+63d94acc; scope backend, 76 tests, batched x2; shared batch wall 33.72s; reported test time 31.57s; files/classes: src.django_core_micha.assistant.tests.test_mcp_actions 5.26s, src.django_core_micha.assistant.tests.test_mcp_failure_logging 9.81s, src.django_core_micha.assistant.tests.test_mcp_request_tolerance 0.85s, src.django_core_micha.assistant.tests.test_mcp_transport_contract 3.94s, src.django_core_micha.assistant.tests.test_propose_placeholders 11.72s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup |  |
+<!-- acceptance:end -->
+
+- Release 5.19.1. Implementation: claude/sonnet; documentation and release: Orchestrator.
+- Review: package round 1 and delta, recorded in `work-orders/DCM-CHAT-31.md` (agy/gemini-helium-medium and -high,
+  requirements, engineering, tests, sec_review); for this WO: 2 test gaps raised and fixed.
+- Tests: gate affected set green, 138 tests; acceptance T1 and T2 pass.
+- Built beside the outcomes: the existing request-error line of a `tools/call` also names the action; the logged code
+  is the one where the failure started.
+- Part B: accurate
