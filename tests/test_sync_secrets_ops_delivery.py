@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from django_core_micha.scripts import ops_delivery, sync_secrets
+from django_core_micha.scripts import ops_delivery, proton_access, sync_secrets
 
 SECRETS_YAML = (
     "config:\n"
@@ -46,6 +46,7 @@ def app(tmp_path, monkeypatch):
     monkeypatch.setattr(sync_secrets.subprocess, "run", fake_run)
     monkeypatch.setattr(sync_secrets, "check_dependencies", lambda *a, **k: True)
     monkeypatch.setattr(sync_secrets, "resolve_secret_value", lambda key, *a, **k: ("VALUE-NEVER-PRINTED", "proton"))
+    monkeypatch.setattr(proton_access, "allowed_pairs", lambda *a, **k: frozenset({"Vault/Item"}))
 
     def fake_deliver(environments, **kwargs):
         deliveries.append(list(environments))
@@ -418,6 +419,7 @@ def test_the_real_deliver_output_and_exit_status_reach_sync_secrets_unmocked(app
     monkeypatch.setattr(sync_secrets.subprocess, "run", fake_run)
     monkeypatch.setattr(sync_secrets, "check_dependencies", lambda *a, **k: True)
     monkeypatch.setattr(sync_secrets, "resolve_secret_value", lambda key, *a, **k: ("VALUE-NEVER-PRINTED", "proton"))
+    monkeypatch.setattr(proton_access, "allowed_pairs", lambda *a, **k: frozenset({"Vault/Item"}))
     with pytest.raises(SystemExit) as exc:
         sync_secrets.main(["--staging"])
     assert exc.value.code == 1

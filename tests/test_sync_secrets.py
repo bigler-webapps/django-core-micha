@@ -1,12 +1,14 @@
 """Tests for sync_secrets.py — focused on project.yaml-based env/server resolution."""
 
 import argparse
+import subprocess
 import sys
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 
+from django_core_micha.scripts import proton_access
 from django_core_micha.scripts.sync_secrets import (
     _resolve_bare_targets,
     get_proton_secret,
@@ -25,6 +27,16 @@ _MINIMAL_SECRETS_YAML = (
     "  MY_SECRET:\n"
     "    source: proton://Vault/Item/field\n"
 )
+
+
+_REAL_ALLOWED_PAIRS = proton_access.allowed_pairs
+
+
+@pytest.fixture(autouse=True)
+def allow_list(monkeypatch):
+    """Fake the webapp-management list for the foreign references these tests read."""
+    pairs = frozenset({"Vault/Item", "Vault/Item-local-dev", "Vault/Runner"})
+    monkeypatch.setattr(proton_access, "allowed_pairs", lambda *a, **k: pairs)
 
 
 @pytest.fixture()
@@ -967,6 +979,166 @@ def test_only_environments_rejects_invalid_values(invalid, capsys):
     output = capsys.readouterr().out
     assert "only_environments" in output
     assert "RUNNER_SECRET" in output
+
+
+def _app_with_query(tmp_path, monkeypatch, query):
+    """An app directory `my-app` beside a stub webapp-management CLI whose answer is `query`."""
+    cli = tmp_path / "webapp-management" / "ansible" / "deliver_secrets.py"
+    cli.parent.mkdir(parents=True)
+    cli.write_text("# stub\n", encoding="utf-8")
+    app_dir = tmp_path / "my-app"
+    app_dir.mkdir()
+    monkeypatch.chdir(app_dir)
+    monkeypatch.delenv("WEBAPP_MANAGEMENT_DIR", raising=False)
+    monkeypatch.setattr(proton_access, "allowed_pairs", _REAL_ALLOWED_PAIRS)
+    calls = []
+
+    def fake_run(cmd, **kwargs):
+        calls.append(list(cmd))
+        if cmd[0] == "pass-cli":
+            return _OK
+        if "sources" in cmd:
+            return query(cmd)
+        if "list" in cmd:  # the ops delivery asks first: no managed environment
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+        if cmd[:3] == ["gh", "secret", "set"]:
+            return _OK
+        return SimpleNamespace(returncode=1, stdout="", stderr="")
+
+    monkeypatch.setattr(proton_access.subprocess, "run", fake_run)
+    return app_dir, cli, calls
+
+
+def _answer(stdout, returncode=0):
+    return lambda cmd: SimpleNamespace(returncode=returncode, stdout=stdout, stderr="")
+
+
+def _timeout(cmd):
+    raise subprocess.TimeoutExpired(cmd, 1)
+
+
+def test_own_vault_and_listed_item_are_read_and_others_are_not(tmp_path, monkeypatch):
+    _, cli, calls = _app_with_query(tmp_path, monkeypatch, _answer("Shared/Listed\n"))
+
+    assert get_proton_secret("proton://MY-App/Anything/password") == "secret-value"
+    assert calls[-1][0] == "pass-cli"  # own vault needs no query
+    assert len(calls) == 1
+    assert get_proton_secret("proton://Shared/Listed/password") == "secret-value"
+    assert calls[1] == [sys.executable, "-I", str(cli), "sources", "--app", "my-app"]
+    before = len(calls)
+    assert get_proton_secret("proton://shared/Listed/password") is None
+    assert get_proton_secret("proton://Shared/Other/password") is None
+    assert len(calls) == before
+
+
+@pytest.mark.parametrize(
+    "query",
+    [None, _answer("error: unexpected_error\n", 2), _answer("Shared/Listed\nnot a pair\n"), _timeout],
+    ids=["no-cli", "nonzero-exit", "unexpected-line", "timeout"],
+)
+def test_without_a_usable_query_only_own_vault_references_are_read(tmp_path, monkeypatch, query):
+    _, cli, calls = _app_with_query(tmp_path, monkeypatch, query)
+    if query is None:
+        cli.unlink()
+
+    assert get_proton_secret("proton://Shared/Listed/password") is None
+    assert not [cmd for cmd in calls if cmd[0] == "pass-cli"]
+    assert get_proton_secret("proton://my-app/Item/password") == "secret-value"
+
+
+def test_a_refusal_in_a_later_target_stops_the_run_before_any_read_or_push(tmp_path, monkeypatch, capsys):
+    app_dir, _, calls = _app_with_query(tmp_path, monkeypatch, _answer("Shared/stage-box-staging\n"))
+    (app_dir / "project.yaml").write_text(
+        "environments:\n  staging: {server: stage-box}\n  production: {server: prod-box}\n", encoding="utf-8"
+    )
+    (app_dir / "secrets.yaml").write_text(
+        "config:\n"
+        "  target_repo: org/repo\n"
+        "secrets:\n"
+        "  OWN:\n"
+        "    source: proton://my-app/Item/password\n"
+        "  SERVER_KEY:\n"
+        "    source_template: proton://Shared/{server}-{target}/password\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("django_core_micha.scripts.sync_secrets.check_dependencies", lambda *a, **k: True)
+
+    with pytest.raises(SystemExit) as exc_info:
+        main(["--github"])
+
+    assert exc_info.value.code == 1
+    assert not [cmd for cmd in calls if cmd[0] == "pass-cli" or cmd[:3] == ["gh", "secret", "set"]]
+    output = capsys.readouterr().out
+    assert "Refused SERVER_KEY: vault 'Shared', item 'prod-box-production'" in output
+    assert "stage-box-staging" not in output
+    assert "secret-value" not in output
+
+
+def test_a_single_target_run_with_a_refused_source_reads_and_pushes_nothing(tmp_path, monkeypatch):
+    app_dir, _, calls = _app_with_query(tmp_path, monkeypatch, _answer("Shared/Listed\n"))
+    (app_dir / "secrets.yaml").write_text(
+        "config:\n"
+        "  target_repo: org/repo\n"
+        "secrets:\n"
+        "  OWN:\n"
+        "    source: proton://my-app/Item/password\n"
+        "  FOREIGN:\n"
+        "    source: proton://Shared/Other/password\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("django_core_micha.scripts.sync_secrets.check_dependencies", lambda *a, **k: True)
+
+    with pytest.raises(SystemExit) as exc_info:
+        main(["--staging"])
+
+    assert exc_info.value.code == 1
+    assert not [cmd for cmd in calls if cmd[0] == "pass-cli" or cmd[:3] == ["gh", "secret", "set"]]
+
+
+def test_refused_sources_of_keys_that_are_never_read_do_not_stop_the_run(tmp_path, monkeypatch, capsys):
+    app_dir, _, calls = _app_with_query(tmp_path, monkeypatch, _answer("Shared/Listed\n"))
+    (app_dir / "secrets.yaml").write_text(
+        "config:\n"
+        "  target_repo: org/repo\n"
+        "  github_environment_template: '{target}'\n"
+        "secrets:\n"
+        "  OWN:\n"
+        "    source: proton://my-app/Item/password\n"
+        "  EXCLUDED:\n"
+        "    source: proton://Shared/Excluded/password\n"
+        "    exclude_from_github: true\n"
+        "  ELSEWHERE:\n"
+        "    source: proton://Shared/Elsewhere/password\n"
+        "    only_environments: [runners]\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("django_core_micha.scripts.sync_secrets.check_dependencies", lambda *a, **k: True)
+
+    main(["--github"])
+
+    pushed = [cmd[3] for cmd in calls if cmd[:3] == ["gh", "secret", "set"]]
+    assert pushed == ["OWN", "OWN"]
+    assert "Refused" not in capsys.readouterr().out
+
+
+def test_auto_source_does_not_refuse_a_key_whose_value_comes_from_the_values_file(tmp_path, monkeypatch, capsys):
+    app_dir, _, calls = _app_with_query(tmp_path, monkeypatch, _answer("Shared/Listed\n"))
+    (app_dir / "secrets.yaml").write_text(
+        "config:\n"
+        "  target_repo: org/repo\n"
+        "secrets:\n"
+        "  FOREIGN:\n"
+        "    source: proton://Shared/Other/password\n",
+        encoding="utf-8",
+    )
+    (app_dir / "values.yaml").write_text("targets:\n  staging:\n    FOREIGN: yaml-value\n", encoding="utf-8")
+    monkeypatch.setattr("django_core_micha.scripts.sync_secrets.check_dependencies", lambda *a, **k: True)
+
+    main(["--staging", "--secret-source", "auto", "--values-file", "values.yaml"])
+
+    assert [cmd[3] for cmd in calls if cmd[:3] == ["gh", "secret", "set"]] == ["FOREIGN"]
+    assert not [cmd for cmd in calls if cmd[0] == "pass-cli"]
+    assert "Refused" not in capsys.readouterr().out
 
 
 def test_only_environments_rejects_repo_scope(capsys):

@@ -10,7 +10,7 @@ from pathlib import Path
 
 import yaml
 
-from django_core_micha.scripts import ops_delivery
+from django_core_micha.scripts import ops_delivery, proton_access
 
 # --- Configuration ---
 SECRETS_YAML_PATH = "secrets.yaml"
@@ -388,16 +388,19 @@ def get_proton_secret(proton_path):
     if not proton_path or not proton_path.startswith("proton://"):
         return None
 
-    clean_path = proton_path.replace("proton://", "")
-    parts = clean_path.split("/")
-
-    if len(parts) < 3:
+    parsed = proton_access.parse_reference(proton_path)
+    if parsed is None:
+        clean_path = proton_path.replace("proton://", "")
         print(f"   Invalid path format: {clean_path} (Expected: Vault/Item/Field)")
         return None
 
-    vault = parts[0]
-    item = parts[1]
-    field = parts[2]
+    vault, item, field = parsed
+    # The gate in front of pass-cli: it checks the very names passed on below.
+    if not proton_access.is_allowed(vault, item):
+        failure = proton_access.query_failure()
+        reason = f"the list could not be queried ({failure})" if failure else "not on its list"
+        print(f"   Refused [{vault}] -> [{item}]: not this app's own vault and {reason}.")
+        return None
 
     try:
         print(f"   Fetching [{vault}] -> [{item}] -> {field} ...", end="", flush=True)
@@ -523,6 +526,10 @@ def resolve_secret_value(key, source, has_proton, secret_source, secret_target=N
             return yaml_value, "yaml"
 
     if has_proton and source:
+        refused = proton_access.refused_references([(key, source)])
+        if refused:
+            proton_access.report_refused(refused)
+            return None, None
         proton_value = get_proton_secret(source)
         if proton_value is not None:
             return proton_value, "proton"
@@ -553,20 +560,55 @@ def validate_effective_settings(target, settings):
         sys.exit(1)
 
 
+def github_skip_reason(key, definition, environment_name, ops_managed):
+    """Return why a secret is not part of this GitHub sync, or None when it is."""
+    if is_excluded_from_github(definition):
+        return "exclude_from_github is set."
+    if not secret_applies_to_environment(definition, environment_name, key=key):
+        return f"only_environments {definition['only_environments']} does not include {environment_name}."
+    if ops_managed and skipped_for_ops_managed(definition, key=key):
+        return "delivered to the ops-managed server by sync-secrets, not pushed to GitHub."
+    return None
+
+
+def github_proton_references(config, secrets_def, secret_target, secret_source, values_data, environment_name, project_config, ops_managed):
+    """The (variable, source) pairs one GitHub sync would read from Proton."""
+    references = []
+    if secret_source == "yaml":
+        return references
+    for key, definition in secrets_def.items():
+        if github_skip_reason(key, definition, environment_name, ops_managed):
+            continue
+        if secret_source == "auto" and get_yaml_secret(key, values_data, secret_target) is not None:
+            continue
+        source = resolve_source(definition, config, secret_target=secret_target, project_config=project_config)
+        references.append((key, source))
+    return references
+
+
+def stop_on_refused_references(references):
+    """End the run before any push when it would read an entry the app must not read."""
+    refused = proton_access.refused_references(references)
+    if not refused:
+        return
+    proton_access.report_refused(refused)
+    print(
+        "Error: unable to resolve all GitHub secrets, refused: "
+        + ", ".join(dict.fromkeys(key for key, _, _ in refused))
+        + ". Nothing was pushed or delivered."
+    )
+    sys.exit(1)
+
+
 def collect_github_secret_values(config, secrets_def, has_proton, secret_target, secret_source, values_data, environment_name=None, project_config=None, ops_managed=False):
     """Resolve all GitHub secret values before any write when yaml input is active."""
     planned = []
     missing = []
 
     for key, definition in secrets_def.items():
-        if is_excluded_from_github(definition):
-            print(f"    Skipping {key}: exclude_from_github is set.")
-            continue
-        if not secret_applies_to_environment(definition, environment_name, key=key):
-            print(f"    Skipping {key}: only_environments {definition['only_environments']} does not include {environment_name}.")
-            continue
-        if ops_managed and skipped_for_ops_managed(definition, key=key):
-            print(f"    Skipping {key}: delivered to the ops-managed server by sync-secrets, not pushed to GitHub.")
+        skip_reason = github_skip_reason(key, definition, environment_name, ops_managed)
+        if skip_reason:
+            print(f"    Skipping {key}: {skip_reason}")
             continue
 
         source = resolve_source(definition, config, secret_target=secret_target, project_config=project_config)
@@ -631,6 +673,10 @@ def sync_github(
     else:
         print("   (Fetching REAL secrets from local YAML values first, then Proton - ignoring defaults)")
 
+    stop_on_refused_references(github_proton_references(
+        config, secrets_def, secret_target, secret_source, values_data, environment_name, project_config, ops_managed,
+    ))
+
     preflight_required = secret_source == "yaml" or (secret_source == "auto" and values_data is not None)
 
     if preflight_required:
@@ -655,14 +701,9 @@ def sync_github(
     else:
         planned_values = []
         for key, definition in secrets_def.items():
-            if is_excluded_from_github(definition):
-                print(f"    Skipping {key}: exclude_from_github is set.")
-                continue
-            if not secret_applies_to_environment(definition, environment_name, key=key):
-                print(f"    Skipping {key}: only_environments {definition['only_environments']} does not include {environment_name}.")
-                continue
-            if ops_managed and skipped_for_ops_managed(definition, key=key):
-                print(f"    Skipping {key}: delivered to the ops-managed server by sync-secrets, not pushed to GitHub.")
+            skip_reason = github_skip_reason(key, definition, environment_name, ops_managed)
+            if skip_reason:
+                print(f"    Skipping {key}: {skip_reason}")
                 continue
 
             source = resolve_source(definition, config, secret_target=secret_target, project_config=project_config)
@@ -970,6 +1011,38 @@ def _sync_all_github_targets(parser, config, secrets_def, project_config, projec
         )
 
     managed = _ops_managed_environments()
+    # Check every target before the first push: a refusal in a later target must not leave earlier ones synced.
+    references = []
+    for target_name in bare_targets:
+        effective = resolve_effective_settings(
+            config,
+            cli_secret_source=args.secret_source,
+            cli_values_file=args.values_file,
+            cli_secret_target=target_name,
+            project_config=project_config,
+            project_config_path=project_config_path,
+        )
+        values_data = None
+        if effective["values_file"] and effective["secret_source"] in ("yaml", "auto"):
+            values_data = load_values_file(effective["values_file"])
+        environment_name = resolve_github_environment(
+            config,
+            secret_target=effective["secret_target"],
+            github_environment=args.github_environment,
+            project_config=project_config,
+        )
+        references += github_proton_references(
+            config,
+            secrets_def,
+            effective["secret_target"],
+            effective["secret_source"],
+            values_data,
+            environment_name,
+            project_config,
+            effective["secret_target"] in managed,
+        )
+    stop_on_refused_references(references)
+
     delivered = []
     for target_name in bare_targets:
         print(f"\n{'-' * 60}")
