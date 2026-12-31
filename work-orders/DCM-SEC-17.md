@@ -61,6 +61,14 @@ Tier 3: general lenses (requirements, engineering, tests) and `sec_review`, inde
 
 T1-T2 through `acceptance.py --repo django-core-micha --wo DCM-SEC-17`. Before dispatch, quote the landed WM-SEC-87 query invocation and output format here.
 
+### Query contract (landed in webapp-management `992c6a91`; the WM-SEC-87 Completion does not restate it, taken from the landed code)
+
+- Invocation: `python -I ansible/deliver_secrets.py sources --app <app directory name>`.
+- Docstring, quoted: "`sources` prints the foreign `vault/item` pairs the app's `secrets.yaml` may name (`ansible/vars/credential-sources.json` of this checkout), one per line; it reads nothing else. Exit status 0, or 2 with `error: <code>`."
+- Success: exit 0; stdout holds zero or more lines `vault/item` (sorted; own-vault pairs omitted; no output for an app without a list entry).
+- Failure: exit 2; stdout `error: <code>` (`app_invalid`, `source_list_unreadable`, `unexpected_error`).
+- Matching in the ops path (`credential_value.refused_sources`): the own vault is compared case-insensitively with the app name; a foreign pair must equal a printed line exactly.
+
 ## Gate record
 
 Gate #1 approved by the operator 2026-12-31 (chat, "Alle drei freigeben", for WM-SEC-87, DCM-SEC-17 and WS-GOV-394)
