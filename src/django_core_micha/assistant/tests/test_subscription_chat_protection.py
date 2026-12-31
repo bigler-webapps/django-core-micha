@@ -379,7 +379,7 @@ def test_a_tool_protected_turn_from_the_paid_route_is_replayed_after_switching(c
     assert "synthetic date" not in cli.fake.sent()
 
 
-def test_a_release_refused_on_the_second_call_sends_nothing_to_the_cli(cli, monkeypatch, protected_setup):  # noqa: F811
+def test_a_refused_tool_release_keeps_masked_cli_history(cli, monkeypatch, protected_setup):  # noqa: F811
     protected_tool_turn(cli, monkeypatch)
     cli.fake.tool = ("lookup", {})
     cli.run("first question")
@@ -389,9 +389,10 @@ def test_a_release_refused_on_the_second_call_sends_nothing_to_the_cli(cli, monk
 
     async def collect(frame):
         frames.append(frame)
-    with pytest.raises(DriverError, match=REFUSED):
-        cli.run("follow-up", collect)
-    assert cli.fake.calls == 1 and not any("follow-up" in request for request in cli.fake.requests)
+    row = cli.run("follow-up", collect)
+    assert row.protected_replay == []
+    assert cli.fake.calls == 2 and "first question" in cli.fake.requests[-1]
+    assert "synthetic date" not in cli.fake.sent()
     assert {"type": "notice", "code": "protected_history_unverified"} not in frames
 
 

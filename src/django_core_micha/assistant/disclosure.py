@@ -76,11 +76,18 @@ def contains_protected(value):
     return False
 
 
+def _release_decision(user, chat, category, release_id, source_version):
+    checker = settings.DCM_ASSISTANT_PROTECTED_RELEASE_CHECK
+    decision = checker(user, chat, category, release_id, source_version)
+    if type(decision) is not bool:
+        raise ValueError
+    return decision
+
+
 def release_allowed(user, chat, category, release_id, source_version):
     """Return true only for the configured server callback's literal True."""
     try:
-        checker = settings.DCM_ASSISTANT_PROTECTED_RELEASE_CHECK
-        return checker(user, chat, category, release_id, source_version) is True
+        return _release_decision(user, chat, category, release_id, source_version)
     except Exception:
         return False
 
@@ -103,11 +110,21 @@ def _profile(category):
     return config, profile
 
 
+def check_replay_profile(record):
+    _, profile = _profile(record.category)
+    if (profile.id, profile.revision, profile.version) != (
+            record.profile_id, record.profile_revision, record.profile_version):
+        raise ValueError
+
+
 class DisclosureSession:
     def __init__(self, user, chat=None, *, workload=None, route=None):
         self.user = user
         self.chat = chat
         self._releases = {}
+        self._required = set()
+        self._withdrawn = set()
+        self._profile_only = {}
         self._names = []
         self.workload, self.route = workload, route
         self._mode = None
@@ -158,22 +175,35 @@ class DisclosureSession:
 
     @property
     def active(self):
-        return bool(self._releases)
+        # Profile-only records count: their masked text is still sent, so every request is rechecked.
+        return bool(self._releases or self._profile_only)
 
     @property
     def releases(self):
-        return tuple(self._releases)
+        return tuple(record for record in self._releases if record not in self._withdrawn)
 
     @property
     def names(self):
         return tuple((release, MappingProxyType(dict(names))) for release, names in self._names)
 
-    def add_replay(self, releases):
+    def add_replay(self, releases, *, inherited=False):
         try:
             records = tuple(releases)
             if not all(type(record) is Release for record in records):
                 raise ValueError
             self._releases.update(dict.fromkeys(records))
+            if not inherited:
+                self._required.update(records)
+        except Exception:
+            raise DriverError("protected_content_unavailable") from None
+
+    def add_profile_only(self, records):
+        """Records whose masked text stays in the history: profile-checked only, never released or asked for."""
+        try:
+            records = tuple(records)
+            if not all(type(record) is Release for record in records):
+                raise ValueError
+            self._profile_only.update(dict.fromkeys(records))
         except Exception:
             raise DriverError("protected_content_unavailable") from None
 
@@ -183,14 +213,19 @@ class DisclosureSession:
     async def recheck(self):
         try:
             self.mode()
-            for record in self._releases:
-                if not await sync_to_async(release_allowed)(self.user, self.chat, record.category,
+            for record in tuple(self._profile_only):
+                await sync_to_async(check_replay_profile)(record)
+            for record in tuple(self._releases):
+                await sync_to_async(check_replay_profile)(record)
+                if record in self._withdrawn:
+                    if record in self._required:
+                        raise ValueError
+                    continue
+                if not await sync_to_async(_release_decision)(self.user, self.chat, record.category,
                         record.release_id, record.source_version):
-                    raise ValueError
-                _, profile = await sync_to_async(_profile)(record.category)
-                if (profile.id, profile.revision, profile.version) != (
-                        record.profile_id, record.profile_revision, record.profile_version):
-                    raise ValueError
+                    if record in self._required:
+                        raise ValueError
+                    self._withdrawn.add(record)
         except Exception:
             raise DriverError("protected_content_unavailable") from None
 
@@ -241,6 +276,7 @@ class DisclosureSession:
                     while len(_cache) > _CACHE_LIMIT:
                         _cache.popitem(last=False)
             self._releases[record] = None
+            self._required.add(record)
             self._names.append((record, dict(cached[1])))
             await self.recheck()
             return json.loads(cached[0])

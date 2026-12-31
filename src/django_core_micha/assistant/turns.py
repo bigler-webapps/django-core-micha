@@ -395,7 +395,7 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
         context_text = await sync_to_async(build_turn_context)(current, user, message, turn,
             **({"client_context": client_context} if client_context is not None else {}))
         from . import disclosure as disclosure_module
-        from .disclosure import DisclosureSession, contains_protected, Release, ProtectedPayload
+        from .disclosure import contains_protected, ProtectedPayload
         from dataclasses import asdict
         context_protected = contains_protected(context_text)
         history, history_replay, history_turns = await sync_to_async(build_history)(current, with_turns=True)
@@ -431,6 +431,7 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
                     category_config.fields, **selection_options)
                 if await sync_to_async(latest_summary)(current):
                     raise ValueError
+                input_releases = set()
                 replay_check = disclosure_module.open_session(user, current, workload="chat", route=turn.driver)
                 replay_check.mode()
                 for index, old_turn in enumerate(history_turns):
@@ -440,6 +441,7 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
                     if not isinstance(old_turn.protected_replay, list) or asdict(release) not in old_turn.protected_replay:
                         raise ValueError
                     replay_check.add_replay([release])
+                    input_releases.add(release)
                     history[index * 2]["content"] = masked
                 await replay_check.recheck()
             except Exception:
@@ -523,11 +525,24 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
         included_replay = history_replay[trimmed:] if rebuilding else []
         if disclosure:
             try:
+                from .protected_delivery import replay_names, replay_records
+
+                # Each completed protected turn carries the cumulative set. Older
+                # snapshots still need validation, but cannot revive dropped grants.
+                latest_records = ()
+                historical = set()
                 for receipts in included_replay:
                     if receipts is not None:
-                        disclosure.add_replay([Release(**item) for item in receipts])
+                        latest_records = replay_records(receipts)
+                        historical.update(latest_records)
+                dropped = historical.difference(latest_records)
+                for record in dropped:
+                    await sync_to_async(disclosure_module.check_replay_profile)(record)
+                disclosure.add_profile_only(dropped)
+                disclosure.add_replay(latest_records, inherited=True)
+                if input_spec is not None:
+                    disclosure.add_replay(input_releases.intersection(historical))
                 await disclosure.recheck()
-                from .protected_delivery import replay_names
                 for old_turn in history_turns[trimmed:] if rebuilding else ():
                     if old_turn.protected_replay is not None:
                         old_names = await sync_to_async(replay_names)(old_turn, current)
@@ -733,6 +748,10 @@ async def run_turn(chat, user, message, emit, cancel_event=None, authorize=None,
             text, names = mask_known_names(text, disclosure.names)
             if input_provenance is not None:
                 names = disclosure.names
+            # Even a withdrawn name must be masked if the model spells it out.
+            # Only active receipts may provide a restoration mapping.
+            allowed = set(disclosure.releases)
+            names = tuple(pair for pair in names if pair[0] in allowed)
         await _finish_and_hook(turn.pk, text, "completed", usage=usage, trace=[] if protected else trace, session_id=session_id,
             protected_replay=receipts, protected_names=names, protected_input=input_provenance,
             session_tokens=session_tokens, session_version=configured_version or None, context_tokens=last_context_tokens,

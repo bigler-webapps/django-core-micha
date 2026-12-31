@@ -248,7 +248,7 @@ def test_chat_bodies_are_protected_on_repair_and_replay(driver_name, driver_type
 
         monkeypatch.setattr(masking.MaskingDetector, "detect", detection_failure)
 
-    if followup == "allowed":
+    if followup in {"allowed", "revoked"}:
         async_to_sync(turns.run_turn)(chat, user, "safe follow-up", emit)
         assert len(client.requests) == 3
         assert "Synthetic answer" in str(client.requests[-1])

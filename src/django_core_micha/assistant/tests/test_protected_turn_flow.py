@@ -40,8 +40,10 @@ class Session:
             self.names.append((RECEIPT, {TOKEN: "Alice Example"}))
             return TOKEN
         return value
-    def add_replay(self, records):
+    def add_replay(self, records, *, inherited=False):
         self.releases.extend(records)
+    def add_profile_only(self, records):
+        pass
     def add_replay_names(self, names):
         self.names.extend(names)
     async def recheck(self):

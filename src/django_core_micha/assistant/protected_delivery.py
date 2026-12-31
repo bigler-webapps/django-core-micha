@@ -66,6 +66,16 @@ def _record(value):
     return value
 
 
+def replay_records(receipts):
+    if not isinstance(receipts, list):
+        raise ValueError("invalid replay")
+    records = tuple(Release(**_record(item)) for item in receipts)
+    if any(type(value) not in (str, int) or value == ""
+           for record in records for value in (record.release_id, record.source_version)):
+        raise ValueError("invalid identifier")
+    return records
+
+
 def encode_names(turn_id, chat_id, names):
     """Encrypt DisclosureSession.names; empty maps need no stored ciphertext."""
     entries, seen = [], {}
