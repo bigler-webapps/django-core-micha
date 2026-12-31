@@ -82,7 +82,8 @@ def test_the_turn_title_and_summary_of_a_chat_take_the_route_its_rule_allows(swi
 
     with override_settings(DCM_ASSISTANT_LIMITS={"context_limit_tokens": 1, "summary_keep_turns": 1}):
         turn = async_to_sync(turns.run_turn)(chat, operator, "question", emit)
-    assert async_to_sync(title.generate_title)(turn, operator, "New chat") is not None
+    # The chat had no title yet, so this completed turn gave it the short one.
+    assert async_to_sync(title.generate_title)(turn, operator, "question") is not None
 
     assert turn.state == "completed" and AssistantSummary.objects.filter(chat=chat).exists()
     assert routes == ["claude_cli" if allowed else "anthropic_api"] * 3

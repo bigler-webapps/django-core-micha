@@ -136,5 +136,12 @@ heading in `CHANGELOG.md` restored; an object needs `properties` and `required` 
 added. Rejected: a first message equal to the default title lets the next turn name the chat, which is Expected
 outcome 5 of DCM-CHAT-18. Gates of all three WOs green after the fixes.
 
+### Red test found by the publish run
+Publish run 53046606066 of `27241bd` failed (2 of 5100 tests), so 5.19.1 was not published by it.
+`test_subscription_chat_rule.py` expected a chat with two completed turns to keep the title "New chat", the behaviour
+DCM-CHAT-18 changes (Expected outcome 5). The test now passes the short title of the completed turn to the title call;
+no product code changed. Self-check: one argument and one comment in an existing test, nothing else; the file and the
+CHAT-18 gate are green (103 of 103). The file was not in the test selection of the package.
+
 - Tier: raised from 2 to 3 by the operator (Gate record), to match the register rows.
 
