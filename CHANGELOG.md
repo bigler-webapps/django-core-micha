@@ -1,5 +1,11 @@
 # Changelog
 
+## 5.19.0 - 2026-12-31
+
+- DCM-DX-28 (health check on a loaded host). Changed: `healthz` reads the migration files once per process and keeps them; which migrations the database has applied is still read in every check, so a missing migration is reported as before, also when it goes missing while the process runs. A first reading that takes longer than the limit fails only that check and is used by the next one; a failed reading is not kept. What counts as healthy, the answers, the 3 s limit and the 10 s result cache are unchanged. No migration, no new setting, no new dependency.
+- DCM-NOTIF-37 (a reminder can say when something takes place). Added: the optional content key `due_kind` next to `due`, in reminder content, message content and the items of `content["email"]["items"]`. With `"event"` the mail shows only the date, with the time if there is one (for example "29. Dezember 2026 um 14:05 Uhr"), in de, en and fr. Without it, and with any other value, "Fällig am", "Due on" and "Échéance le" stay as before. The text of push messages is unchanged. No migration, no new setting, no new dependency.
+- DCM-AUTH-16 (errors of fields named `message`, `code`, `params` or `i18nKey`). Fixed: the shared exception handler reports a refused field with one of these names (a list of errors, or the errors of a sub-form) with this name in `field` and its own code and message, instead of taking the whole form for one error object. A finished error object with plain `code`, `message`, `i18nKey` and an object as `params` gives the same answer as before; answers for 401, 403 and 429 are unchanged. Apps that carry their own copy of the handler for this can drop it with this pin.
+
 ## 5.18.0 - 2026-12-31
 
 - DCM-CHAT-32 (continuing a chat after an excerpt release ends). Changed: API and subscription chats silently keep earlier questions and masked answers in context when the app refuses an earlier excerpt. The new turn drops that release and its name restoration. A fresh disclosure still needs permission throughout the turn. Failed checks, changed masking profiles and unverifiable protected inputs still stop the turn. No migration, no new setting, no new dependency.

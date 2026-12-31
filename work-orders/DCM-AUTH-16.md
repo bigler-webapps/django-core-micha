@@ -72,3 +72,21 @@ Gate #1 approved by the operator 2026-12-31 (chat "AUTH-Aufgaben koordinieren", 
 
 ## Completion
 
+- Release 5.19.0 (version for bigler-consult; it can drop its own copy of the handler with this pin).
+  Implementation: claude/sonnet; fixes and release: Orchestrator.
+- Compared with the copy in bigler-consult: a list beside the four names means field errors in both; the core also
+  reads a nested sub-form (a dict value) as field errors, which the copy does not.
+- Review: package round 1, recorded in `work-orders/DCM-NOTIF-37.md` (agy/gemini-helium-medium, requirements,
+  engineering, tests); for this WO: accepted and fixed: a list beside a plain code was swallowed, two test gaps.
+- Tests: gate affected set green, 85 tests; acceptance T1 and T2 pass.
+- Part B: errors: the handler lines are 25-64, not 31-75 (found by the Orchestrator)
+
+
+<!-- acceptance:begin -->
+Acceptance (tests, ; derived cause: none)
+
+| ID | Type | Status | Run time | Evidence | Reason |
+|---|---|---|---|---|---|
+| DCM-AUTH-16-T1 | T | pass | 2026-12-31 22:21 | .claude/scratch/acceptance-DCM-AUTH-16 @c4e567c+69393f61; scope backend, 19 tests, batched x2; shared batch wall 9.22s; reported test time 6.67s; files/classes: tests.test_drf_audit.TestAuditFailureSafety 0.00s, tests.test_drf_audit.TestNotAuthenticated 6.51s, tests.test_drf_audit.TestPermissionDenied 0.03s, tests.test_drf_audit.TestThrottled 0.02s, tests.test_drf_audit.TestUnhandledException 0.01s, tests.test_exception_handler_fields 0.10s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup |  |
+| DCM-AUTH-16-T2 | T | pass | 2026-12-31 22:21 | .claude/scratch/acceptance-DCM-AUTH-16 @c4e567c+69393f61; scope backend, 13 tests, batched x2; shared batch wall 9.22s; reported test time 6.67s; files/classes: tests.test_drf_audit.TestAuditFailureSafety 0.00s, tests.test_drf_audit.TestNotAuthenticated 6.51s, tests.test_drf_audit.TestPermissionDenied 0.03s, tests.test_drf_audit.TestThrottled 0.02s, tests.test_drf_audit.TestUnhandledException 0.01s, tests.test_exception_handler_fields 0.10s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup |  |
+<!-- acceptance:end -->

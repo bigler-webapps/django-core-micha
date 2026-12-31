@@ -1,8 +1,9 @@
 """Turn what an app put into a message into the parts of its e-mail.
 
 ``content["email"]`` is optional and may carry ``greeting`` (bool), ``items`` (list of
-``name``, ``context``, ``due``, ``amount``, ``link``), ``quote`` and ``quote_label_key``,
-``action_label_key``, ``reason_key``, ``settings_url``, ``preview_key`` and ``bad_news``.
+``name``, ``context``, ``due``, ``due_kind``, ``amount``, ``link``), ``quote`` and
+``quote_label_key``, ``action_label_key``, ``reason_key``, ``settings_url``, ``preview_key``
+and ``bad_news``.
 """
 from .mail_parts import MailItem, MailParts, format_due_date, labels
 from .prefs import get_mail_footer
@@ -58,7 +59,7 @@ def item_from(data, language, params, fallback_name="") -> MailItem:
     return MailItem(
         name=name,
         context=_string(data.get("context")),
-        due=format_due_date(data.get("due"), language),
+        due=format_due_date(data.get("due"), language, data.get("due_kind")),
         amount=_string(data.get("amount")),
         url=_string(data.get("link")),
     )

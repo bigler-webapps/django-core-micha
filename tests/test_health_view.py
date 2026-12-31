@@ -12,12 +12,18 @@ from __future__ import annotations
 import json
 import os
 import time
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 from unittest.mock import MagicMock, patch
 
 import pytest
+from django.db import connection
+from django.db.migrations.loader import MigrationLoader
+from django.db.migrations.recorder import MigrationRecorder
 from django.test import RequestFactory
 
 from django_core_micha.health.views import (
+    _bounded_checks,
     _check_config,
     _check_db,
     _check_migrations,
@@ -193,6 +199,90 @@ class TestMigrationsCheck:
         # driver-level error must not leak
         assert "secret_user" not in json.dumps(result)
         assert "password" not in json.dumps(result)
+
+
+# ---------------------------------------------------------------------------
+# Migration files are read once per process
+# ---------------------------------------------------------------------------
+
+def _count_reads(monkeypatch, *, before_read=lambda number: None):
+    """Record every reading of the migration files; returns the list of them."""
+    read = MigrationLoader.load_disk
+    reads = []
+
+    def counted(loader):
+        reads.append(1)
+        before_read(len(reads))
+        read(loader)
+
+    monkeypatch.setattr(MigrationLoader, "load_disk", counted)
+    return reads
+
+
+class TestMigrationFilesAreKept:
+    @pytest.mark.django_db
+    def test_files_are_read_once_over_several_checks(self, monkeypatch):
+        reads = _count_reads(monkeypatch)
+
+        results = [_check_migrations() for _ in range(3)]
+
+        assert all(result["ok"] for result in results)
+        assert len(reads) == 1
+
+    @pytest.mark.django_db
+    def test_a_migration_removed_from_the_database_is_reported(self):
+        graph = MigrationLoader(connection).graph
+        app, name = next(key for key in graph.leaf_nodes() if not graph.nodes[key].replaces)
+        recorder = MigrationRecorder(connection)
+        assert _check_migrations()["ok"] is True
+
+        recorder.record_unapplied(app, name)
+        try:
+            result = _check_migrations()
+        finally:
+            recorder.record_applied(app, name)
+
+        assert result["error"] == "1 migration(s) pending"
+        assert _check_migrations()["ok"] is True
+
+    @pytest.mark.django_db
+    def test_a_failed_first_reading_is_repeated(self, monkeypatch):
+        def fail_first(number):
+            if number == 1:
+                raise OSError("unreadable")
+
+        reads = _count_reads(monkeypatch, before_read=fail_first)
+
+        assert _check_migrations()["error"] == "migrations check failed"
+        assert _check_migrations()["ok"] is True
+        assert len(reads) == 2
+
+    def test_a_reading_beyond_the_limit_is_used_by_the_next_check(self, monkeypatch, settings):
+        release = Event()
+        reads = _count_reads(monkeypatch, before_read=lambda number: release.wait(5))
+        # Without a database nothing counts as applied; only the reading matters here.
+        monkeypatch.setattr("django_core_micha.health.views.connection", None)
+        checks = {"migrations": _check_migrations}
+
+        settings.HEALTHZ_CHECK_TIMEOUT_SECONDS = 0.1
+        first = _bounded_checks(checks)["migrations"]
+        release.set()
+        settings.HEALTHZ_CHECK_TIMEOUT_SECONDS = 5.0
+        second = _bounded_checks(checks)["migrations"]
+
+        assert "timed out" in first["error"]
+        assert "pending" in second["error"]
+        assert len(reads) == 1
+
+    def test_parallel_checks_read_once(self, monkeypatch):
+        reads = _count_reads(monkeypatch, before_read=lambda number: time.sleep(0.2))
+        monkeypatch.setattr("django_core_micha.health.views.connection", None)
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            results = list(pool.map(lambda _: _check_migrations(), range(4)))
+
+        assert all("pending" in result["error"] for result in results)
+        assert len(reads) == 1
 
 
 # ---------------------------------------------------------------------------

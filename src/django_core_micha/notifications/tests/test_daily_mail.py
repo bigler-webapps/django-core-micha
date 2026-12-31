@@ -9,6 +9,7 @@ from django.utils import timezone
 from django_core_micha.notifications import prefs
 from django_core_micha.notifications.api import notify
 from django_core_micha.notifications.delivery import EmailOutcome
+from django_core_micha.notifications.mail_parts import write_moment
 from django_core_micha.notifications.models import (
     NotificationCategoryChannelPreference,
     NotificationDelivery,
@@ -18,6 +19,7 @@ from django_core_micha.notifications.models import (
 )
 from django_core_micha.notifications.text_registry import _REGISTRY as TEXTS
 from django_core_micha.notifications.todo import digests, registry
+from django_core_micha.notifications.todo.engine import TODO_TIMEZONE
 from django_core_micha.notifications.todo.registry import TodoSeed, TodoTypeConfig
 from django_core_micha.notifications.types import NotificationType, _REGISTRY, register_notification_type
 from tests.testapp.models import Widget
@@ -358,6 +360,45 @@ def test_push_carries_only_the_important_reminder(monkeypatch, link, url):
     assert pushed[0]["url"] == url
     assert pushed[0]["body"].startswith("Fällig am ")
     assert "Pack list" not in str(pushed[0])
+
+
+@pytest.mark.django_db
+def test_an_event_reminder_shows_its_date_alone_in_the_mail_but_not_in_the_push(monkeypatch):
+    user = _user()
+    due = _reminders(user, {"Camp": "important"}, content={"due_kind": "event"})
+    pushed = _push(monkeypatch, user)
+
+    _run()
+
+    written = write_moment(due.astimezone(TODO_TIMEZONE).date(), "de")
+    for body in (mail.outbox[0].body, mail.outbox[0].alternatives[0][0]):
+        assert written in body and "Fällig am" not in body
+    assert pushed[0]["body"] == f"Fällig am {written}"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("content, shown", [
+    ({"due": "2026-12-29", "due_kind": "event"}, ["29. Dezember 2026"]),
+    ({"email": {"items": [
+        {"name": "Camp", "due": "2026-12-29", "due_kind": "event"},
+        {"name": "Fee", "due": "2027-06-30", "due_kind": "unknown"},
+    ]}}, ["29. Dezember 2026", "Fällig am 30. Juni 2027"]),
+], ids=["content", "items"])
+def test_a_waiting_message_can_name_an_event(content, shown):
+    user = _user(email_opt_in=False)
+    register_notification_type(NotificationType(
+        key="camp", category="system", mode="event", resolution="user-done", active=True,
+    ))
+    notify(
+        type="camp", recipients=[user], content={"title_key": "Camp", "body_key": "Text", **content},
+        channels=["email"], level="important", daily=True,
+    )
+
+    _run()
+
+    for body in (mail.outbox[0].body, mail.outbox[0].alternatives[0][0]):
+        assert all(value in body for value in shown)
+        assert "Fällig am 29." not in body
 
 
 @pytest.mark.django_db

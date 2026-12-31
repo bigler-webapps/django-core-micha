@@ -1,7 +1,7 @@
 """The content of the daily mail and of the reminder push."""
 from ..dispatch import _recipient_language, _render_content
 from ..email_layout import _safe_url
-from ..mail_parts import MailParts, labels, list_subject
+from ..mail_parts import MailParts, format_due_date, labels, list_subject
 from ..message_mail import footer_parts, greeting_for, item_from
 from ..prefs import get_important_level, get_mail_footer
 
@@ -33,7 +33,8 @@ def _message_items(user, delivery, language) -> list:
     title, body, link = _render_content(content, user, app_profile_fallback=True)
     return [item_from(
         {"name": title, "title": content.get("title"), "context": content.get("context") or body,
-         "due": content.get("due"), "amount": content.get("amount"), "link": link},
+         "due": content.get("due"), "due_kind": content.get("due_kind"),
+         "amount": content.get("amount"), "link": link},
         language, {}, fallback_name=notification.notification_type,
     )]
 
@@ -67,9 +68,11 @@ def _push_message(user, members) -> dict:
     language = _recipient_language(user, app_profile_fallback=True)
     items = [_reminder_item(reminder, language) for reminder in members]
     first = items[0]
+    # ``due_kind`` words the mail only; a push always says when something is due.
+    due = format_due_date(members[0].notification.content.get("due"), language)
     return {
         "title": list_subject([item.name for item in items], language, reminders=True),
-        "body": ", ".join(value for value in (first.context, first.due, first.amount) if value),
+        "body": ", ".join(value for value in (first.context, due, first.amount) if value),
         # A relative link stays relative; only its safety is checked.
         "url": first.url if _safe_url(first.url) else "/",
     }

@@ -55,7 +55,9 @@ from threading import Lock
 from django.conf import settings
 from django.core.cache import cache
 from django.db import connection, connections
-from django.db.migrations.executor import MigrationExecutor
+from django.db.migrations.executor import MigrationExecutor as DjangoMigrationExecutor
+from django.db.migrations.loader import MigrationLoader
+from django.db.migrations.recorder import MigrationRecorder
 from django.http import JsonResponse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_exempt
@@ -72,12 +74,48 @@ _health_result = None
 _health_expires = 0.0
 
 
+_migration_files_lock = Lock()
+_migration_files = None
+
+
+class _ProcessMigrationLoader(MigrationLoader):
+    """Read the migration files once per process.
+
+    Only what comes from disk is kept. The applied migrations and the graph,
+    including squash replacements, are built from the database for each loader.
+    """
+
+    def load_disk(self):
+        global _migration_files
+        with _migration_files_lock:
+            files = _migration_files
+            if files is None:
+                # A failed read raises here and therefore is never kept.
+                super().load_disk()
+                files = (self.disk_migrations, self.unmigrated_apps, self.migrated_apps)
+                _migration_files = files
+        self.disk_migrations, self.unmigrated_apps, self.migrated_apps = files
+
+
+class MigrationExecutor(DjangoMigrationExecutor):
+    """Django's executor on top of the migration files kept by the process."""
+
+    def __init__(self, connection):
+        # Not calling super(): it would read the files again.
+        self.connection = connection
+        self.loader = _ProcessMigrationLoader(connection)
+        self.recorder = MigrationRecorder(connection)
+        self.progress_callback = None
+
+
 def reset_healthz_cache():
-    """Clear the process-local health result."""
-    global _health_result, _health_expires
+    """Clear the process-local health result and the kept migration files."""
+    global _health_result, _health_expires, _migration_files
     with _health_lock:
         _health_result = None
         _health_expires = 0.0
+    # Without its lock: a reading which hangs must not block the reset.
+    _migration_files = None
 
 
 def _bounded_checks(check_map):

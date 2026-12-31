@@ -95,6 +95,33 @@ def test_a_due_time_is_written_in_the_todo_timezone(settings):
     assert format_due_date("2027-06-30T22:30:00+00:00", "de") == "Fällig am 1. Juli 2027 um 00:30 Uhr"
 
 
+@pytest.mark.parametrize("language, date_only, with_time, due_words", [
+    ("de", "29. Dezember 2026", "29. Dezember 2026 um 14:05 Uhr", "Fällig am "),
+    ("en", "29 December 2026", "29 December 2026 at 14:05", "Due on "),
+    ("fr", "29 décembre 2026", "29 décembre 2026 à 14:05", "Échéance le "),
+])
+def test_an_event_date_stands_without_the_due_words(settings, language, date_only, with_time, due_words):
+    settings.TODO_ENGINE_TIMEZONE = "UTC"
+
+    for value, written in (("2026-12-29", date_only), ("2026-12-29T14:05:00.000Z", with_time)):
+        assert format_due_date(value, language, "event") == written
+        for kind in (None, "due", "party", 7, ["event"]):
+            assert format_due_date(value, language, kind) == due_words + written
+
+
+def test_both_kinds_stand_in_one_mail_in_text_and_html():
+    items = [
+        item_from({"name": "Camp", "due": "2026-12-29", "due_kind": "event"}, "de", {}),
+        item_from({"name": "Fee", "due": "2027-06-30"}, "de", {}),
+    ]
+
+    text, html = render_email("Title", "", None, "de", parts=_parts(items=items))
+
+    for body in (text, html):
+        assert "29. Dezember 2026" in body and "Fällig am 29." not in body
+        assert "Fällig am 30. Juni 2027" in body
+
+
 def test_a_literal_title_template_names_an_item_without_other_names():
     assert item_from({"title_key": "Fee {amount}"}, "de", {"amount": "CHF 5"}).name == "Fee CHF 5"
 

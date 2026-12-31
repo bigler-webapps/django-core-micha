@@ -566,6 +566,10 @@ the app, has expired, or was handed over more than three days ago.
 may carry `title` or `title_key`, `context`, `due`, `amount` and `link`; the feed returns `due`
 and `context` when present.
 
+Next to `due`, reminder content, message content and `items` may carry `due_kind`: `"event"` means
+the date is when something takes place, so the mail shows it alone; `"due"`, absence or any other
+value keeps "Due on ...". It does not change push messages.
+
 **Look.** `NOTIFICATION_EMAIL_ACCENT` is the colour of the head and the button (contrast checked,
 default `#3D5A99`). `NOTIFICATION_EMAIL_LOGO_URL` is a path on `PUBLIC_ORIGIN` or an https
 address; without a usable one the app name stands alone. The account mails and the security notices (password, address, sign-in provider, authenticator app,

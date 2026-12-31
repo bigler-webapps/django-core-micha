@@ -72,3 +72,19 @@ Gate #1 approved by the operator 2026-12-31 (chat "AUTH-Aufgaben koordinieren", 
 
 ## Completion
 
+- Release 5.19.0. Implementation: claude/sonnet; fixes and release: Orchestrator.
+- Review: package round 1, recorded in `work-orders/DCM-NOTIF-37.md` (agy/gemini-helium-medium, requirements,
+  engineering, tests); for this WO: 2 findings raised, both rejected as nits (reset helper, executor signature).
+- Tests: gate affected set green, 41 tests; acceptance T1 pass.
+- Tier: the register row says 3, the approved Envelope says 2 (what counts as healthy is unchanged); reviewed as the
+  Envelope orders. `wo.py` cannot lower a tier.
+- Part B: accurate
+
+
+<!-- acceptance:begin -->
+Acceptance (tests, ; derived cause: none)
+
+| ID | Type | Status | Run time | Evidence | Reason |
+|---|---|---|---|---|---|
+| DCM-DX-28-T1 | T | pass | 2026-12-31 22:20 | .claude/scratch/acceptance-DCM-DX-28 @c4e567c+ebafc2f5; scope backend, 41 tests; wall 20.16s; reported test time 11.73s; files/classes: tests.test_health_view 3.03s, tests.test_health_view.TestBackwardCompat 8.12s, tests.test_health_view.TestConfigCheck 0.01s, tests.test_health_view.TestDbFailureRedaction 0.00s, tests.test_health_view.TestMigrationFilesAreKept 0.45s, tests.test_health_view.TestMigrationsCheck 0.00s, tests.test_health_view.TestVersionInfo 0.11s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup; wall 22.81s; reported test time 0.50s; files/classes: tests.test_security_abuse_bounds 0.50s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup |  |
+<!-- acceptance:end -->

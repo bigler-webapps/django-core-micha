@@ -76,8 +76,12 @@ def labels(language) -> dict:
     return LABELS.get(language, LABELS["de"])
 
 
-def format_due_date(value, language) -> str:
-    """Write an ISO date or datetime for the reader; other text is kept as it is."""
+def format_due_date(value, language, kind=None) -> str:
+    """Write an ISO date or datetime for the reader; other text is kept as it is.
+
+    With ``kind`` ``"event"`` the date is when something takes place and stands alone;
+    any other value means that something is due then.
+    """
     if not isinstance(value, str) or not value:
         return ""
     language = language if language in LABELS else "de"
@@ -90,7 +94,8 @@ def format_due_date(value, language) -> str:
             moment = date.fromisoformat(value)
     except ValueError:
         return value
-    return labels(language)["due"].format(date=write_moment(moment, language))
+    written = write_moment(moment, language)
+    return written if kind == "event" else labels(language)["due"].format(date=written)
 
 
 def write_moment(moment, language) -> str:

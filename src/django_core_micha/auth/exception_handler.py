@@ -23,9 +23,23 @@ _AUDIT_EVENT_TYPES = {
 
 
 def _is_error_object(d: dict) -> bool:
+    """Tell a finished error object from errors of fields with the same names.
+
+    The REST framework reports a field as a list of errors, or as a dict for a
+    sub-form. A finished object has plain values, apart from a dict as
+    ``params``; a list or dict anywhere else makes it a dict of field errors.
+    """
     if not isinstance(d, dict):
         return False
-    return any(k in d for k in ("code", "i18nKey", "message", "params"))
+    params = d.get("params")
+    if isinstance(params, list) or any(isinstance(v, (list, dict)) for k, v in d.items() if k != "params"):
+        return False
+    if any(k in d for k in ("code", "i18nKey", "message")):
+        return True
+    if "params" not in d:
+        return False
+    # Only ``params``: a dict made of nothing but errors is a sub-form of that name.
+    return not (isinstance(params, dict) and params and all(isinstance(v, (list, dict)) for v in params.values()))
 
 
 def _flatten(detail, field=None):

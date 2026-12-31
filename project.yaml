@@ -16,8 +16,10 @@ tests:
     stack_container: dcm-test-postgres
     stack_env: POSTGRES_DB=dcm_test
     stack_fix: docker compose -f compose.test-db.yml up -d
+  # Opt-in real Docker proof: without handles the test is skipped. With approval for the named
+  # disposal, run the command with --dcm-disposal-proof-handles=<JSON file with two instance ids>.
   test-management-disposal-proof:
-    command: 'pytest -q -o "pythonpath=src ." --dcm-disposal-proof-handles=../.claude/scratch/DCM-DX-19-proof-handles.json tests/test_test_management_disposal_proof.py'
+    command: 'pytest -q -o "pythonpath=src ." tests/test_test_management_disposal_proof.py'
     stack_container: dcm-test-postgres
     stack_env: POSTGRES_DB=dcm_test
     stack_fix: docker compose -f compose.test-db.yml up -d
