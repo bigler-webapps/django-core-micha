@@ -143,5 +143,7 @@ DCM-CHAT-18 changes (Expected outcome 5). The test now passes the short title of
 no product code changed. Self-check: one argument and one comment in an existing test, nothing else; the file and the
 CHAT-18 gate are green (103 of 103). The file was not in the test selection of the package.
 
+Published: publish run 53047592349 of `36e5ac5` green, PyPI serves 5.19.1 (checked 2026-12-31).
+
 - Tier: raised from 2 to 3 by the operator (Gate record), to match the register rows.
 
