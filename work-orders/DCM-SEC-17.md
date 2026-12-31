@@ -1,0 +1,66 @@
+# DCM-SEC-17 — sync-secrets and generate-env read only the own vault and the items the webapp-management list allows (S545, part 2)
+
+WO-Format: 2
+
+# A. Envelope — authored by the Expertenchat
+
+## Goal & expected outcome
+- Ziel: `sync-secrets` (push to GitHub Environments and repository secrets) and the local `generate-env` read a Proton entry only when it is in the app's own vault or on the app's list in webapp-management. A write on one app repository can then no longer make these tools pull a platform credential into that repository's GitHub secrets or a local `.env`.
+- Finding S545 (webapp-management `SECURITY_FINDINGS.md`, confirmed in the code 2026-12-31 by the Infra Expertenchat): `get_proton_secret` (`src/django_core_micha/scripts/sync_secrets.py:382`) checks only the `proton://` prefix and three path parts; `resolve_source` (`:164-201`) even resolves `{server}` to a server entry. Nothing compares vault or item with the app.
+- Operator decisions (2026-12-31, Infra Expertenchat): all three read paths are covered; WM-SEC-87 (webapp-management) owns the list and its read-only query, this WO uses it; an app may read its own vault without a list entry; a list entry is `vault/item`.
+- Expected outcome:
+  - Before any Proton read, `sync-secrets` and `generate-env` determine the app (the checkout directory name, as `ops_delivery.app_name` does) and its allowed foreign `vault/item` pairs from the webapp-management query of WM-SEC-87, found the same way `ops_delivery.cli_path` finds the delivery CLI.
+  - A reference whose vault is not the app's own (case-insensitive name match) and whose `vault/item` is not allowed is not read: the secret counts as unresolved, the run reports the variable, vault and item (never a value), and nothing is pushed for that run. The check applies after `source_template` resolution, including `{target}` and `{server}`.
+  - When the query is unavailable (no webapp-management checkout beside the app and no `WEBAPP_MANAGEMENT_DIR`), or it fails, only own-vault references are read; every foreign reference is refused. `dev_default` values and values files are unaffected.
+  - The change lands on `main` without a version bump; it ships with the next batched dcm release (operator rule 2026-12-19).
+- Existing capabilities: `ops_delivery.app_name`, `ops_delivery.cli_path` and the subprocess pattern of `ops_delivery.managed_environments` (timeout, fixed error codes); `resolve_source`, `resolve_secret_value`, `get_proton_secret` in `sync_secrets.py`; `generate_env.py` reads through `sync_secrets.resolve_secret_value`.
+
+## Scope + non-goals
+- In scope: the allow check in front of every Proton read of `sync_secrets.py` (and so of `generate_env.py`), the call of the WM-SEC-87 query, tests.
+- Explicit non-goals / do-not-touch: the list itself and the ops delivery (WM-SEC-87); the gate-file protection (WS-GOV-394); a dcm version bump or release; consumer pin bumps; the `values_file`/`yaml` secret sources; any change to which items an app reads.
+- Carried: none
+
+## Tier · precondition / gate
+- Tier 3: changes secret handling.
+- Precondition: WM-SEC-87 landed on webapp-management `main`; its query's invocation and output format are taken from that landing.
+
+## Risks
+- A missing webapp-management checkout beside an app turns every foreign read into a refusal for that run (fail closed). On the operator's machines the layout exists; elsewhere the run reports the refused variables.
+- The operator's globally installed `sync-secrets` and `generate-env` carry the check only after the next dcm release is installed there; until then S545 stays open for these two paths.
+
+## Required evidence
+- T1: tests in `tests/test_sync_secrets.py`: an unlisted foreign item is refused before any `pass-cli` call and its run pushes nothing; the own vault is allowed case-insensitively; a listed item is allowed; a `{server}` or `{target}` template is checked after resolution; with the query missing or failing only own-vault references are read; the report names variable, vault and item and no value.
+- T2: tests in `tests/test_generate_env.py`: the local `.env` path refuses an unlisted foreign item and keeps `dev_default` values.
+
+---
+
+# B. Implementation map — written by the Expertenchat — ADDRESSED TO THE IMPLEMENTER
+
+## B. Implementation map
+
+- Proton read: `src/django_core_micha/scripts/sync_secrets.py:382-430` (`get_proton_secret`), its caller at `:526` (`resolve_secret_value`), source resolution `:164-201` (`resolve_source`, `{target}`/`{server}`), dependency check `:376-378`.
+- Local path: `src/django_core_micha/scripts/generate_env.py:90-135` (`load_inputs_from_secrets_yaml`, calls `sync_secrets.resolve_secret_value`).
+- App and CLI lookup: `src/django_core_micha/scripts/ops_delivery.py:45-60` (`app_name`, `cli_path`), `:71-96` (`managed_environments`, subprocess and error pattern).
+- Query contract: webapp-management `ansible/deliver_secrets.py` (the read-only query added by WM-SEC-87; invocation and output per its landed commit, quoted into Part C by the Orchestrator).
+- Tests: `tests/test_sync_secrets.py`, `tests/test_sync_secrets_ops_delivery.py`, `tests/test_generate_env.py` (scope `backend` in `project.yaml`).
+
+---
+
+# C. Orchestrator only — NOT ADDRESSED TO THE IMPLEMENTER
+
+> **If you are the implementer reading this work order as your own specification: STOP at this line.
+> Everything below describes what the Orchestrator does AFTER you finish. You do none of it — no
+> reviewers, no verification run, no register edit, no commit.** You ARE the implementation
+> instance described below; do NOT launch or dispatch another implementer.
+
+## Review routing
+
+Tier 3: general lenses (requirements, engineering, tests) and `sec_review`, independent fresh instances. Codex reviewers cannot read the sibling webapp-management repo: quote the WM-SEC-87 query contract into the payload.
+
+## Verification
+
+T1-T2 through `acceptance.py --repo django-core-micha --wo DCM-SEC-17`. Before dispatch, quote the landed WM-SEC-87 query invocation and output format here.
+
+## Gate record
+
+## Completion
