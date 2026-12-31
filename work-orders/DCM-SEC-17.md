@@ -63,4 +63,8 @@ T1-T2 through `acceptance.py --repo django-core-micha --wo DCM-SEC-17`. Before d
 
 ## Gate record
 
+Gate #1 approved by the operator 2026-12-31 (chat, "Alle drei freigeben", for WM-SEC-87, DCM-SEC-17 and WS-GOV-394)
+
+- Starts after WM-SEC-87 has landed on webapp-management `main`.
+
 ## Completion
