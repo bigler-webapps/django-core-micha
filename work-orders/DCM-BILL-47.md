@@ -109,4 +109,6 @@ Second review brought by the operator on 2027-01-01: 8 points for both orders, 6
 
 ## Gate record
 
+Gate #1 approved by the operator 2027-01-01 (message in the Expertenchat: «möchtest du nicht dcm auch starten?», in answer to the offer to start this order together with the release of version 5.20.0).
+
 ## Completion
