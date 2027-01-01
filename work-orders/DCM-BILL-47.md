@@ -9,8 +9,8 @@ WO-Format: 2
 - Today: the core only knows subscriptions and token packages. Each shop calculates shipping itself, and none can take an online payment.
 - Expected outcome, with a minor version:
   - **BILL47-01 Opt-in.** A module of its own, which an app switches on. It works without the subscription module being installed. Apps that do not switch it on notice nothing.
-  - **BILL47-02 Start a payment.** The app hands over the key of its order, the amount, the order number and the language, and receives the reference and the address of the payment page. The reference cannot be guessed. The name of the return destination is a setting with the default `shop`. A second start for the same order with the same amount returns the same payment; with another amount it is refused, because the amount of an order never changes. One order has one payment: after `expired` or `cancelled` the customer places a new order. When BCO refuses or gives no answer, the app gets a refusal with a code and the payment is `expired` at once (BILL47-05), so that the app's reaction ends the order; the customer orders anew. A second start while the first is still running waits for its result; one after an interruption opens the same payment.
-  - **BILL47-03 Public state.** A customer without an account reads the state of a payment by its reference: `open`, `processing`, `paid`, `expired` or `cancelled`, with the address of the payment page while it is open and the time until which it is open. The answer holds nothing else about the order or the person. When BCO cannot be reached, the last known state is returned. Paying again means opening this address. Reading and taking back are limited per visitor.
+  - **BILL47-02 Start a payment.** The app hands over the key of its order, the amount, the order number and the language, and receives the reference and the address of the payment page. The reference cannot be guessed. The name of the return destination is a setting with the default `shop`. The limits of BCO are checked before anything is stored or sent: an order number of 1 to 40 characters and CHF 0.50 to 10'000.00, otherwise a refusal with a code of its own; a language other than `de`, `en` or `fr` is sent as `en`. A second start for the same order with the same amount returns the same payment; with another amount it is refused, because the amount of an order never changes. One order has one payment: after `expired` or `cancelled` the customer places a new order. When BCO refuses or gives no answer, the app gets a refusal with a code and the payment is `expired` at once (BILL47-05), so that the app's reaction ends the order; the customer orders anew. A second start while the first is still running waits for its result; one after an interruption opens the same payment.
+  - **BILL47-03 Public state.** A customer without an account reads the state of a payment by its reference: `open`, `processing`, `paid`, `expired` or `cancelled`, with the address of the payment page while it is open and the time until which it is open. The answer holds nothing else about the order or the person. It comes from the stored state. BCO is asked first only when the payment is `open` or `processing` and was last asked more than ten seconds ago, counted per payment and not per visitor, so that many questions never become as many questions to BCO and Stripe. Taking back always asks BCO. When BCO cannot be reached, the last known state is returned. Paying again means opening this address. Reading and taking back are limited per visitor.
   - **BILL47-04 The app hears it once.** The app names an object with its reactions to: paid, ended without payment, refunded amount changed, disputed. The state BCO reported is stored first and is visible to the customer at once. The reaction runs after that in a transaction of its own, together with the note that it ran, so that it takes effect exactly once, also when the return page and the regular run arrive together. A failing reaction changes nothing and is tried again in every run; at its first failure the app is told once through a reaction of its own, so that it can inform its staff. The app can ask which payments are paid but not processed. A payment that BCO reports as paid and the app does not know, as after a restore of its database, is stored without an order and told once in the same way, with order number, amount and time; outside production it is only logged, because staging loses its orders every night.
   - **BILL47-05 Paid means paid.** An order counts as paid only when BCO reports `paid` with exactly the expected amount. Another amount leaves the order unpaid and writes an error for the operator. A payment ends without money only when BCO says so, never because of the app's own clock. One exception: a payment whose address the app never received cannot be paid by anyone. It is `expired` at once when the opening was refused or got no answer, and after ten minutes when the start was interrupted. A payment that had an address never ends because BCO does not know it. Money reported for a payment that has ended is not processed; the app is told once.
   - **BILL47-06 Change the order.** A customer can take back an unpaid order in order to change it. It is `cancelled` only when BCO answers `expired`. With `paid` or `processing` the order stays and the answer names this state; when BCO cannot be reached, nothing changes and the refusal says so.
@@ -18,11 +18,11 @@ WO-Format: 2
   - **BILL47-08 Availability.** The app can ask whether online payment is available, not set up, or currently unavailable. The answer is kept for a short time and never delays a page by more than a few seconds.
   - **BILL47-09 Shipping.** A pure function returns the price of shipping for articles with quantity, weight and size and for tariff steps with a maximum weight, a maximum size and a price. The cheapest matching step counts. A step matches when the total weight fits, every article fits in one of its orientations, and the summed volume fits. A step without a size has no size limit, an article without a size is not checked against the size. No matching step, or an article without a weight, means that shipping is not possible, with the reason. A free-shipping threshold is optional.
   - **BILL47-10 VAT.** A pure function returns the VAT included in a total for a rate, rounded to Rappen.
-  - **BILL47-11 Tests without BCO.** The setting `DCM_SHOP_TEST_TRANSPORT`, refused by a system check outside test settings, answers for BCO: available, opening with an address on the app's own host, and the states. A helper creates a payment with a given reference, order and state for fixtures.
+  - **BILL47-11 Tests without BCO.** The setting `DCM_SHOP_TEST_TRANSPORT`, refused by a system check and again when it is used unless `ENV_TYPE` is `local` or `test`, as the core does for its fake receipt reader, answers for BCO: available, opening with an address on the app's own host, and the states. A helper creates a payment with a given reference, order and state for fixtures.
 - Existing capabilities: the client for BCO with its refusals, the connection settings, the scheduler, the public throttles, the privacy module.
 
 ## Scope + non-goals
-- In scope: the outcomes above, a design document, `README.md`, `CHANGELOG.md`, the version, tests.
+- In scope: the outcomes above, a new document `docs/design/shop.md` with the concept and what an app has to do, `CHANGELOG.md`, the version, tests.
 - Contract with BCO: BCO-BILL-16, section «Contract», below `/v1/shop-payments`.
 - Contract for ucm and the apps: `GET shop/payments/<reference>/` and `POST shop/payments/<reference>/cancel/` below the routes of the core, present only when the module is switched on. Both answer `{reference, status, url, expires_at}`; `url` and `expires_at` are null unless `open`. Refusals: 404 `not_found`, 503 `payments_unavailable`, 429. Amounts are decimal text in CHF at the app's side, in Rappen towards BCO.
 - Decided:
@@ -47,11 +47,11 @@ WO-Format: 2
 - **A public endpoint that reveals orders.** The reference cannot be guessed, and an unknown one gets the same answer as a malformed one.
 
 ## Required evidence
-- DCM-BILL-47-T1 `src/django_core_micha/shop/tests/test_shop_payments.py` (new): BILL47-02, -04, -05 and -06, with a double of BCO: every answer and refusal of the contract, opening refused, without an answer and interrupted, two starts at once, unknown reference, money for an ended or unknown payment, failing reaction, first failure told once.
-- DCM-BILL-47-T2 `src/django_core_micha/shop/tests/test_shop_endpoints.py` (new): BILL47-03, limits per visitor, no further data, unknown reference.
+- DCM-BILL-47-T1 `src/django_core_micha/shop/tests/test_shop_payments.py` (new): BILL47-02, -04, -05 and -06, with a double of BCO: limits of order number, amount and language, every answer and refusal of the contract, opening refused, without an answer and interrupted, two starts at once, unknown reference, money for an ended or unknown payment, failing reaction, first failure told once.
+- DCM-BILL-47-T2 `src/django_core_micha/shop/tests/test_shop_endpoints.py` (new): BILL47-03, limits per visitor, no further data, unknown reference, many questions within ten seconds lead to one question to BCO.
 - DCM-BILL-47-T3 `src/django_core_micha/shop/tests/test_shop_sync.py` (new): BILL47-07 and -08, foreign environment, list of changes after a failure, simultaneous runs on PostgreSQL.
 - DCM-BILL-47-T4 `src/django_core_micha/shop/tests/test_shop_pricing.py` (new): BILL47-09 and -10 with limits, orientations, volume, missing values, threshold, rounding.
-- DCM-BILL-47-T5 `src/django_core_micha/shop/tests/test_shop_setup.py` (new), `src/django_core_micha/billing/tests/test_central_transport.py`, `src/django_core_micha/billing/tests/test_billing_migrations.py`: BILL47-01 in a process of its own without the subscription module, BILL47-11, system checks for the connection, migrations complete, the existing client unchanged.
+- DCM-BILL-47-T5 `src/django_core_micha/shop/tests/test_shop_setup.py` (new), `src/django_core_micha/billing/tests/test_central_transport.py`, `src/django_core_micha/billing/tests/test_billing_migrations.py`: BILL47-01 in a process of its own without the subscription module, BILL47-11 with every value of `ENV_TYPE`, system checks for the connection, migrations complete, the existing client unchanged.
 
 ---
 
@@ -63,7 +63,7 @@ WO-Format: 2
 - Client for BCO: `src/django_core_micha/billing/central_payments.py` (`CentralPaymentClient`, `CentralUnavailable`, `CentralRefused`, `set_transport`)
 - Connection settings: `src/django_core_micha/billing/config.py:35` (`central_payment_settings`); app name: setting `DCM_BILLING_APP`
 - Pattern for an object named by the app: `src/django_core_micha/billing/config.py` (`DCM_BILLING_PROJECTS`, `projects_setting_problem`)
-- Pattern for system checks: `src/django_core_micha/billing/apps.py` (the check of the connection, E005, lives only there)
+- Pattern for system checks: `src/django_core_micha/billing/apps.py` (the check of the connection, E005, lives only there); for a setting that is allowed in local and test environments only: `src/django_core_micha/receipts/apps.py:21`, `src/django_core_micha/receipts/fake.py:7`
 - Pattern for limits with a built-in rate: `src/django_core_micha/auth/throttles.py:45` (`DeviceActionThrottle`)
 - Pattern for an installation without a module: `tests/settings_ai_policy_only.py`, `tests/test_ai_policy_only_install.py`
 - Pattern for repeated runs and reconciliation: `src/django_core_micha/billing/purchase_checkout.py`, `src/django_core_micha/billing/purchase_sync.py`, `src/django_core_micha/billing/management/commands/billing_sync_purchases.py`
@@ -71,7 +71,7 @@ WO-Format: 2
 - Routes of the core: `src/django_core_micha/api_urls.py`
 - Scheduler and its rules for commands: `src/django_core_micha/scheduler/`
 - Test settings and collection: `tests/settings.py`, `pyproject.toml` (`testpaths`, packages, version)
-- Documents: `docs/design/billing.md` (section on the connection to BCO), `README.md`, `CHANGELOG.md`
+- Documents: `docs/design/shop.md` (new), `docs/design/billing.md` (section on the connection to BCO), `CHANGELOG.md`; the repository has no `README.md`
 - Environment: PostgreSQL; locks and unique constraints are available
 
 ---
@@ -96,6 +96,8 @@ Tier 3: general lenses and `sec_review`, concurrently.
 WO review: claude-code/sonnet (native; Codex switched off, Opus refused by the hook WS-GOV-243) · 10 raised · 10 accepted
 
 Review of the concept of the whole package (`bigler-consult/work-orders/BCO-BILL-16-concept.md`): native reviewer/sonnet · 12 raised · 12 accepted, worked into the five orders on 2027-01-01.
+
+Second review brought by the operator on 2027-01-01: 8 points for both orders, 6 on their content, all worked in.
 
 ## Verification
 
