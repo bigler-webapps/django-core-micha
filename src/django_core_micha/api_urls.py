@@ -100,6 +100,10 @@ urlpatterns = [
     path("onboarding/", include(onboarding_urls)),
 ]
 
+# The public payment routes of an app's own orders exist only where the shop module is switched on.
+if apps.is_installed("django_core_micha.shop"):
+    urlpatterns.append(path("shop/", include("django_core_micha.shop.urls")))
+
 # The optional MCP routes are selected when this URLconf is loaded.
 if apps.is_installed("django_core_micha.assistant") and getattr(settings, "DCM_ASSISTANT_MCP_ENABLED", False) is True:
     from django_core_micha.assistant.mcp_protocol import MCPTransportView

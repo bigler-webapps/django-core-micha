@@ -112,3 +112,41 @@ Second review brought by the operator on 2027-01-01: 8 points for both orders, 6
 Gate #1 approved by the operator 2027-01-01 (message in the Expertenchat: «möchtest du nicht dcm auch starten?», in answer to the offer to start this order together with the release of version 5.20.0).
 
 ## Completion
+
+Built as `django_core_micha.shop` (app label `dcm_shop`, migration `0001_initial`) for version 5.20.0; described in `docs/design/shop.md`. The BCO contract excerpt of BCO-BILL-16 was part of the implementer brief.
+
+Points of behaviour Part A does not spell out:
+- A paid amount that differs from the order leaves the payment `processing`, so no payment page is offered again; one error is logged.
+- An app provides seven reactions: `paid`, `ended`, `refunded`, `disputed`, `failed`, `unknown_paid`, `late_money`.
+- Taking back a payment that has already ended answers the stored state without asking BCO; every other taking back asks BCO.
+- A second start of an order whose payment has ended returns it without an address, also after a refused opening.
+- `shop.testing.create_test_payment` works in `local` and `test` only, like the test transport.
+
+Carried: one defect in `work-orders/carried.md` (two overlapping runs can apply an older list entry after a newer one).
+
+
+<!-- acceptance:begin -->
+Acceptance (tests, ; derived cause: none)
+
+| ID | Type | Status | Run time | Evidence | Reason |
+|---|---|---|---|---|---|
+| DCM-BILL-47-T1 | T | pass | 2027-01-01 15:01 | .claude/scratch/acceptance-DCM-BILL-47 @f05b423+6f14d7cf; scope backend, 44 tests, batched x5; shared batch wall 81.22s; reported test time 78.25s; files/classes: src.django_core_micha.billing.tests.test_billing_migrations 31.27s, src.django_core_micha.billing.tests.test_central_transport 22.74s, src.django_core_micha.shop.tests.test_shop_endpoints 1.63s, src.django_core_micha.shop.tests.test_shop_payments 13.50s, src.django_core_micha.shop.tests.test_shop_pricing 0.02s, src.django_core_micha.shop.tests.test_shop_setup 7.50s, src.django_core_micha.shop.tests.test_shop_sync 1.58s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup |  |
+| DCM-BILL-47-T2 | T | pass | 2027-01-01 15:01 | .claude/scratch/acceptance-DCM-BILL-47 @f05b423+6f14d7cf; scope backend, 12 tests, batched x5; shared batch wall 81.22s; reported test time 78.25s; files/classes: src.django_core_micha.billing.tests.test_billing_migrations 31.27s, src.django_core_micha.billing.tests.test_central_transport 22.74s, src.django_core_micha.shop.tests.test_shop_endpoints 1.63s, src.django_core_micha.shop.tests.test_shop_payments 13.50s, src.django_core_micha.shop.tests.test_shop_pricing 0.02s, src.django_core_micha.shop.tests.test_shop_setup 7.50s, src.django_core_micha.shop.tests.test_shop_sync 1.58s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup |  |
+| DCM-BILL-47-T3 | T | pass | 2027-01-01 15:01 | .claude/scratch/acceptance-DCM-BILL-47 @f05b423+6f14d7cf; scope backend, 15 tests, batched x5; shared batch wall 81.22s; reported test time 78.25s; files/classes: src.django_core_micha.billing.tests.test_billing_migrations 31.27s, src.django_core_micha.billing.tests.test_central_transport 22.74s, src.django_core_micha.shop.tests.test_shop_endpoints 1.63s, src.django_core_micha.shop.tests.test_shop_payments 13.50s, src.django_core_micha.shop.tests.test_shop_pricing 0.02s, src.django_core_micha.shop.tests.test_shop_setup 7.50s, src.django_core_micha.shop.tests.test_shop_sync 1.58s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup |  |
+| DCM-BILL-47-T4 | T | pass | 2027-01-01 15:01 | .claude/scratch/acceptance-DCM-BILL-47 @f05b423+6f14d7cf; scope backend, 13 tests, batched x5; shared batch wall 81.22s; reported test time 78.25s; files/classes: src.django_core_micha.billing.tests.test_billing_migrations 31.27s, src.django_core_micha.billing.tests.test_central_transport 22.74s, src.django_core_micha.shop.tests.test_shop_endpoints 1.63s, src.django_core_micha.shop.tests.test_shop_payments 13.50s, src.django_core_micha.shop.tests.test_shop_pricing 0.02s, src.django_core_micha.shop.tests.test_shop_setup 7.50s, src.django_core_micha.shop.tests.test_shop_sync 1.58s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup |  |
+| DCM-BILL-47-T5 | T | pass | 2027-01-01 15:01 | .claude/scratch/acceptance-DCM-BILL-47 @f05b423+6f14d7cf; scope backend, 35 tests, batched x5; shared batch wall 81.22s; reported test time 78.25s; files/classes: src.django_core_micha.billing.tests.test_billing_migrations 31.27s, src.django_core_micha.billing.tests.test_central_transport 22.74s, src.django_core_micha.shop.tests.test_shop_endpoints 1.63s, src.django_core_micha.shop.tests.test_shop_payments 13.50s, src.django_core_micha.shop.tests.test_shop_pricing 0.02s, src.django_core_micha.shop.tests.test_shop_setup 7.50s, src.django_core_micha.shop.tests.test_shop_sync 1.58s; startup is included in wall time and cannot be isolated; test times may overlap or exclude setup |  |
+<!-- acceptance:end -->
+
+<!-- closeout:begin -->
+Close-out (generated by closeout_render.py from records; edit only outside these markers)
+
+- Tier: 3
+- Tests: gate backend: affected set GREEN listed 122 green 122 red 0 flaky-known 0 (source: .claude/scratch/test-gate/django-core-micha/DCM-BILL-47/backend.json)
+- Acceptance: 5 pass, 0 fail, 0 unclear (source: django-core-micha/work-orders/DCM-BILL-47.md, acceptance block)
+- Review: agy/gemini-helium-medium, agy/gemini-helium-high · lenses: requirements, engineering, tests, sec_review · 20 raised · 11 accepted · worst accepted: defect (source: .claude/scratch/review-quality/ledger.jsonl, .claude/scratch/review-DCM-BILL-47-r1/collected.json, .claude/scratch/review-DCM-BILL-47-r1-patch-delta/collected.json)
+- Findings not accepted: 62199c81 none-for-rejected already_handled; 7541604e none-for-rejected by_design; c0cd50d6 none-for-rejected other; f1b025cb none-for-rejected other; 21573923 none-for-rejected already_handled; f4db63bd none-for-rejected by_design; 606e5ac4 none-for-rejected by_design; 222dd084 none-for-rejected by_design; 6d714964 none-for-rejected other Reasons: a non-object list answer is already refused by the client; a throttle rate set to None keeping the built-in limit follows the other built-in limits of the core; six short transactions per due row and the scan for due reactions are no issue at shop volume; the address of the payment page comes from BCO over the authenticated connection, as in the existing checkout; taking back asks BCO every time and holds the row lock on purpose (Part A); the environment check is the rule of `dcm_billing.E005`; the method and body of the shop requests are checked by the double; `expires_at` written from an older answer on a `processing` row is never shown.
+- Carried: opened d8497862; resolved none (source: django-core-micha/work-orders/carried.md)
+- Runtime/model: agy/gemini-helium-medium, agy/gemini-helium-high
+- Part B: accurate
+- Lessons learned: the Claude writer has no shell, so a hand-written migration and new tests are first run by the Orchestrator; a review patch for `--delta --diff-file` must lie inside `.claude/scratch/`.
+<!-- closeout:end -->

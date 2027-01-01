@@ -1,5 +1,9 @@
 # Changelog
 
+## 5.20.0 - 2027-01-01
+
+- DCM-BILL-47 (online payment, shipping and VAT for shop orders). Added: the opt-in module `django_core_micha.shop` (app label `dcm_shop`, works without the billing app). An app starts the payment of its own order through BCO, is told once when it is paid, ended, refunded or disputed, and can calculate shipping and included VAT. New public endpoints `GET shop/payments/<reference>/` and `POST shop/payments/<reference>/cancel/` (only with the module, limited per visitor), the command `shop_sync_payments` (every five minutes), the system checks `dcm_shop.E001` to `E003` and the settings `DCM_SHOP_REACTIONS`, `DCM_SHOP_RETURN_CONTEXT` and `DCM_SHOP_TEST_TRANSPORT`. New migration `dcm_shop.0001_initial` in the apps that switch the module on; apps that do not notice nothing. The connection settings are those of the existing connection to BCO; BCO needs BCO-BILL-16. No new dependency. See `docs/design/shop.md`.
+
 ## 5.19.1 - 2026-12-31
 
 - DCM-CHAT-31 (chat tools with optional fields on OpenAI models). Fixed: the `openai_api` route sent every tool as a strict function, so a tool with an optional field was refused. A tool is now sent as strict only when its `input_schema` meets the strict rules (the root is an object, every object at every depth has `additionalProperties: false` and lists all its properties in `required`, and only constructs the check knows are used); every other tool is sent with `strict: false` and its schema unchanged. The decision is made per tool. Note: a closed schema that uses a keyword the check does not know (for example `default` or `oneOf`) is now sent as not strict. `response_schema` stays strict; the Anthropic and subscription routes are unchanged. An app may drop a workaround for optional tool fields with this pin.

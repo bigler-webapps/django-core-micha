@@ -228,6 +228,7 @@ Accepted findings of a closing review pass that were deliberately not fixed. One
 | 2026-12-28 | DCM-SEC-16 | `src/django_core_micha/auth/services.py` (`perform_recovery_login`), `auth/recovery.py` (`mark_completed`) | the sign-in with the link reads the approved request and marks it completed without a condition, so two sign-ins with the same link at the same moment would both pass (both need the password); the sign-in is a non-goal of this order | defect |
 | 2026-12-28 | DCM-AUTH-20 | `src/django_core_micha/auth/reauthentication.py` (`install_no_resume_of_refused_change`) | the classic confirm pages still follow `next` after a confirmation: a person at a signed-in device can leave the page open with `next` pointing at a prepared provider callback (`process=connect`), which then connects if the owner confirms while the provider's code is still valid; a stored refused change is no longer run | defect |
 | 2026-12-28 | DCM-AUTH-20 | `tests/test_reauthentication_required.py` (code-try test) | no test that the right code still passes as the fifth try, nor that a limiter that cannot lock refuses | nit |
+| 2027-01-01 | DCM-BILL-47 | `src/django_core_micha/shop/states.py` (`apply_state`), `shop/sync.py` | two overlapping runs of `shop_sync_payments` can apply an older list entry after a newer one, so refunded amount and dispute go back and `refunded` can report the lower amount; entries carry no stored time to compare; no test | defect |
 
 ## Resolved
 

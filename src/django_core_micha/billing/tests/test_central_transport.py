@@ -84,3 +84,24 @@ def test_requests_name_their_client_on_the_wire(settings, monkeypatch, server):
     client.list_purchases()
     assert target.requests == [("/v1/checkouts", "Bearer synthetic"), ("/v1/purchases/", "Bearer synthetic")]
     assert target.client_names == ["django-core-micha/billing"] * 2
+
+
+def test_shop_payment_requests_on_the_wire(settings, monkeypatch, server):
+    from django_core_micha.billing import central_payments
+    target, target_url = server()
+    settings.BCO_PAYMENTS_URL = target_url
+    settings.BCO_PAYMENTS_ENVIRONMENT = "local"
+    settings.DCM_AI_POLICY_ENROLLMENT_CREDENTIAL = "synthetic"
+    monkeypatch.setattr(central_payments, "_transport", _http_transport)
+    client = CentralPaymentClient("sample")
+    client.create_shop_payment({})
+    client.shop_payment_status("ref")
+    client.expire_shop_payment("ref")
+    client.list_shop_payments(updated_since="2027-01-01T10:00:00+00:00")
+    client.list_shop_payments(updated_since="ignored", cursor="next page")
+    client.shop_availability()
+    assert [path for path, _ in target.requests] == [
+        "/v1/shop-payments", "/v1/shop-payments/status", "/v1/shop-payments/expire",
+        "/v1/shop-payments?updated_since=2027-01-01T10%3A00%3A00%2B00%3A00",
+        "/v1/shop-payments?cursor=next+page", "/v1/shop-payments/availability"]
+    assert target.client_names == ["django-core-micha/billing"] * 6

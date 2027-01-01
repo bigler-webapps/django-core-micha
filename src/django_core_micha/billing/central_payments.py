@@ -2,7 +2,7 @@
 import json
 import ipaddress
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from django.conf import settings
@@ -108,3 +108,22 @@ class CentralPaymentClient:
 
     def resume_purchase(self, purchase_id):
         return self._call("POST", f"/v1/purchases/{quote(purchase_id, safe='')}/resume", {})
+
+    # Payments of an app's own orders (django_core_micha.shop); amounts are integers in Rappen.
+
+    def create_shop_payment(self, payload):
+        return self._call("POST", "/v1/shop-payments", payload)
+
+    def shop_payment_status(self, payment_ref):
+        return self._call("POST", "/v1/shop-payments/status", {"payment_ref": payment_ref})
+
+    def expire_shop_payment(self, payment_ref):
+        return self._call("POST", "/v1/shop-payments/expire", {"payment_ref": payment_ref})
+
+    def list_shop_payments(self, updated_since=None, cursor=None):
+        """One page of the changed payments: ``{payments, next}``; ``cursor`` replaces ``updated_since``."""
+        query = {"cursor": cursor} if cursor else {"updated_since": updated_since}
+        return self._call("GET", f"/v1/shop-payments?{urlencode(query)}")
+
+    def shop_availability(self):
+        return self._call("GET", "/v1/shop-payments/availability").get("state")

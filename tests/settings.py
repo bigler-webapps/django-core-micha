@@ -20,6 +20,7 @@ INSTALLED_APPS = [
     "django_core_micha.offline",
     "django_core_micha.test_management",
     "django_core_micha.onboarding",
+    "django_core_micha.shop",
     "allauth",
     "allauth.account",
     "allauth.mfa",
@@ -76,6 +77,9 @@ DATABASES = {
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 USE_TZ = True
+
+# The app's reactions of the shop module (tests/shop_reactions.py records them).
+DCM_SHOP_REACTIONS = "tests.shop_reactions.reactions"
 
 # Deliberately distinct test rings: messaging registration rejects shared rings.
 MESSAGING_KEYRINGS = {

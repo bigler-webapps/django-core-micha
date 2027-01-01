@@ -21,6 +21,8 @@ Settings are read with `getattr(settings, name, default)`.
 
 Outside `ENV_TYPE` `local` and `test`, a missing payment URL or credential or an invalid environment is the system check error `dcm_billing.E005`. HTTP is allowed only in local or test environments for loopback, localhost, `.localhost`, `.test` or single-label service hosts; all other hosts require TLS. The client sends bearer authentication and `X-BCO-App` and `X-BCO-Environment` headers, does not follow redirects and uses a bounded timeout. Secret values must not be logged or returned.
 
+The same connection and client serve the payments of an app's own orders (`django_core_micha.shop`, below `v1/shop-payments`, see `shop.md`). That module does not need this app and checks the connection itself (`dcm_shop.E003`).
+
 The following settings are not supported. Each one still set fails the system check `dcm_ai_policy.E001` (the entries of `REMOVED_SETTINGS` in `ai_policy/checks.py` tagged `DCM-BILL-30`): `DCM_BILLING_FILE`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `DCM_BILLING_AUTOMATIC_TAX`, `DCM_BILLING_SUCCESS_URL`, `DCM_BILLING_CANCEL_URL`, `DCM_BILLING_CHECKOUT_CONTEXTS`, `DCM_BILLING_TEAM_CONTEXT`, `DCM_BILLING_PORTAL_RETURN_URL`, `DCM_BILLING_WITHDRAWAL_ENABLED`, `DCM_BILLING_DECLARATION_CONFIRM_URL`, `DCM_BILLING_CANCELLATION_URL`, `DCM_BILLING_REMINDER_ENABLED` and `DCM_BILLING_REMINDER_LANGUAGE_FALLBACK`. The check is registered by `ai_policy`, so it runs only where that app is installed and `manage.py check` runs.
 
 ## Paid and free apps

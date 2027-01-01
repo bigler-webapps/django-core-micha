@@ -129,6 +129,11 @@ def test_metering_migration_matches_models():
     call_command('makemigrations', 'dcm_billing', 'dcm_ai_policy', check=True, dry_run=True, verbosity=0)
 
 
+@pytest.mark.django_db
+def test_shop_migration_matches_models():
+    call_command('makemigrations', 'dcm_shop', check=True, dry_run=True, verbosity=0)
+
+
 @pytest.mark.django_db(transaction=True)
 def test_upgrade_keeps_a_stored_purchase_without_a_failed_renewal():
     user = get_user_model().objects.create_user(username="prior-purchase")
