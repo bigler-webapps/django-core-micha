@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "wo": "DCM-BILL-47",
+  "criteria": [
+    {
+      "id": "DCM-BILL-47-T1",
+      "type": "T",
+      "scope": "backend",
+      "select": [
+        "src/django_core_micha/shop/tests/test_shop_payments.py"
+      ]
+    },
+    {
+      "id": "DCM-BILL-47-T2",
+      "type": "T",
+      "scope": "backend",
+      "select": [
+        "src/django_core_micha/shop/tests/test_shop_endpoints.py"
+      ]
+    },
+    {
+      "id": "DCM-BILL-47-T3",
+      "type": "T",
+      "scope": "backend",
+      "select": [
+        "src/django_core_micha/shop/tests/test_shop_sync.py"
+      ]
+    },
+    {
+      "id": "DCM-BILL-47-T4",
+      "type": "T",
+      "scope": "backend",
+      "select": [
+        "src/django_core_micha/shop/tests/test_shop_pricing.py"
+      ]
+    },
+    {
+      "id": "DCM-BILL-47-T5",
+      "type": "T",
+      "scope": "backend",
+      "select": [
+        "src/django_core_micha/shop/tests/test_shop_setup.py",
+        "src/django_core_micha/billing/tests/test_central_transport.py",
+        "src/django_core_micha/billing/tests/test_billing_migrations.py"
+      ]
+    }
+  ]
+}
